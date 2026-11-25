@@ -20,6 +20,7 @@ namespace DungeonProto.MapGen.EditorTools
         public const string NarrowDoorPath = SettingsFolder + "/Socket_NarrowDoor.asset";
         public const string WideDoorPath = SettingsFolder + "/Socket_WideDoor.asset";
         public const string CatwalkPath = SettingsFolder + "/Socket_Catwalk.asset";
+        public const string PassagePath = SettingsFolder + "/Socket_Passage.asset";
 
         /// <summary>공용 격자 규격. 없으면 만든다.</summary>
         public static MapGrid Grid
@@ -35,6 +36,7 @@ namespace DungeonProto.MapGen.EditorTools
         public static SocketType NarrowDoor => LoadSocket(NarrowDoorPath);
         public static SocketType WideDoor => LoadSocket(WideDoorPath);
         public static SocketType Catwalk => LoadSocket(CatwalkPath);
+        public static SocketType Passage => LoadSocket(PassagePath);
 
         static SocketType LoadSocket(string path)
         {
@@ -101,6 +103,16 @@ namespace DungeonProto.MapGen.EditorTools
                 s.label = "윗길"; s.width = 1.6f; s.height = 2.2f; s.gizmoColor = new Color(1f, 0.75f, 0.2f);
                 AssetDatabase.CreateAsset(s, CatwalkPath);
                 created.Add(CatwalkPath);
+            }
+            // 칸막이 벽에 난 통로. 2 m 폭의 벽 판 하나를 뺀 구멍이다. 좁은 문과도 이어진다.
+            if (AssetDatabase.LoadAssetAtPath<SocketType>(PassagePath) == null)
+            {
+                var s = ScriptableObject.CreateInstance<SocketType>();
+                s.label = "통로"; s.width = 2f; s.height = 2.6f; s.gizmoColor = new Color(0.3f, 0.9f, 0.9f);
+                var narrow = AssetDatabase.LoadAssetAtPath<SocketType>(NarrowDoorPath);
+                if (narrow != null) s.alsoMatches.Add(narrow);
+                AssetDatabase.CreateAsset(s, PassagePath);
+                created.Add(PassagePath);
             }
             if (created.Count > 0) AssetDatabase.SaveAssets();
             string msg = created.Count == 0 ? "기본 에셋이 이미 있습니다." : "만든 에셋: " + string.Join(", ", created);
