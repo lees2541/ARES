@@ -25,6 +25,13 @@ namespace DungeonProto.MapGen
         [Tooltip("구역 설정에 지붕 높이가 있으면 지붕을 덮는다. 위에서 내려다보려면 끈다.")]
         public bool buildCeiling = true;
 
+        [Header("분위기 (Play 할 때만 적용)")]
+        [Tooltip("맵을 어둡게 한다: 주변광을 낮추고, 안개를 켜고, 방향광을 끈다. 손전등으로 다닌다. 기본값은 구조 루프 프로토타입과 같다.")]
+        public bool darkAtmosphere = true;
+        public Color ambientColor = new Color(0.06f, 0.065f, 0.08f);
+        public Color fogColor = new Color(0.03f, 0.035f, 0.045f);
+        [Range(0f, 0.1f)] public float fogDensity = 0.022f;
+
         const string RootName = "__Map";
 
         /// <summary>마지막으로 지은 지형. 씬을 다시 열면 비어 있다.</summary>
@@ -38,6 +45,29 @@ namespace DungeonProto.MapGen
             int seed = randomSeedOnPlay ? Random.Range(1, 999999) : settings.seed;
             Build(MapLayoutGenerator.Generate(settings, seed));
             BakeNavMesh();
+            if (darkAtmosphere) ApplyDarkAtmosphere();
+        }
+
+        /// <summary>
+        /// 맵을 어둡게 한다. 플레이 중에만 부른다 (씬의 조명 설정을 바꾸므로, 플레이를 끝내면 원래대로 돌아간다).
+        /// 주변광을 낮추고, 안개를 켜고, 하늘의 반사를 끄고, 방향광을 끄고, 카메라의 배경을 안개 색으로 채운다.
+        /// </summary>
+        public void ApplyDarkAtmosphere()
+        {
+            RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat;
+            RenderSettings.ambientLight = ambientColor;
+            RenderSettings.reflectionIntensity = 0f;
+            RenderSettings.fog = true;
+            RenderSettings.fogMode = FogMode.ExponentialSquared;
+            RenderSettings.fogColor = fogColor;
+            RenderSettings.fogDensity = fogDensity;
+            foreach (var light in FindObjectsByType<Light>(FindObjectsInactive.Exclude))
+                if (light.type == LightType.Directional) light.enabled = false;
+            foreach (var cam in FindObjectsByType<Camera>(FindObjectsInactive.Include))
+            {
+                cam.clearFlags = CameraClearFlags.SolidColor;
+                cam.backgroundColor = fogColor;
+            }
         }
 
         /// <summary>설정의 시드로 지형을 만들어 짓는다.</summary>
