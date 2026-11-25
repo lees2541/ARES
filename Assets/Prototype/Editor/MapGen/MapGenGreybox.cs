@@ -103,7 +103,7 @@ namespace DungeonProto.MapGen.EditorTools
             EditorUtility.SetDirty(settings);
             AssetDatabase.SaveAssets();
 
-            string scene = withScene ? CreateScene(settings) : "(씬은 만들지 않음)";
+            string scene = withScene ? EnsureScene(ScenePath, settings) : "(씬은 만들지 않음)";
             return $"[MapGen] 그레이박스 조각 {built.Count + 1}개를 만들었습니다 ({Folder}). 설정: {SettingsPath}. 씬: {scene}";
         }
 
@@ -197,41 +197,87 @@ namespace DungeonProto.MapGen.EditorTools
         // ───────────────────────────────── 확인용 씬
 
         /// <summary>
-        /// 확인용 씬을 만든다. 지금 열려 있는 씬은 그대로 두고, 새 씬을 잠깐 덧붙여 저장한 뒤 닫는다.
-        /// 이미 있으면 덮어쓰지 않는다.
+        /// 확인용 씬을 만들거나, 있으면 빠진 것(걷는 플레이어 등)만 채운다.
+        /// 지금 열려 있는 씬은 그대로 두고, 대상 씬을 잠깐 덧붙여 열어 저장한 뒤 닫는다.
+        /// 대상 씬이 이미 열려 있으면 건드리지 않는다 (작업 중일 수 있다).
         /// </summary>
-        static string CreateScene(MapGenSettings settings)
+        public static string EnsureScene(string path, MapGenSettings settings)
         {
-            if (AssetDatabase.LoadAssetAtPath<SceneAsset>(ScenePath) != null) return ScenePath + " (이미 있어서 그대로 둠)";
-            var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
+            if (SceneManager.GetSceneByPath(path).isLoaded) return path + " (열려 있어서 건드리지 않음)";
+            bool exists = AssetDatabase.LoadAssetAtPath<SceneAsset>(path) != null;
+            var scene = exists
+                ? EditorSceneManager.OpenScene(path, OpenSceneMode.Additive)
+                : EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
             try
             {
-                var lightGo = new GameObject("Directional Light");
-                SceneManager.MoveGameObjectToScene(lightGo, scene);
-                var light = lightGo.AddComponent<Light>();
-                light.type = LightType.Directional; light.intensity = 1.1f;
-                lightGo.transform.rotation = Quaternion.Euler(50f, 30f, 0f);
+                var roots = scene.GetRootGameObjects();
+                if (!roots.Any(r => r.GetComponentInChildren<Light>() != null && r.GetComponent<MapGenWalker>() == null))
+                {
+                    var lightGo = new GameObject("Directional Light");
+                    SceneManager.MoveGameObjectToScene(lightGo, scene);
+                    var light = lightGo.AddComponent<Light>();
+                    light.type = LightType.Directional; light.intensity = 1.1f;
+                    lightGo.transform.rotation = Quaternion.Euler(50f, 30f, 0f);
+                }
 
-                var builderGo = new GameObject("MapGen");
-                SceneManager.MoveGameObjectToScene(builderGo, scene);
-                builderGo.AddComponent<MapBuilder>().settings = settings;
+                var builder = roots.Select(r => r.GetComponent<MapBuilder>()).FirstOrDefault(c => c != null);
+                if (builder == null)
+                {
+                    var builderGo = new GameObject("MapGen");
+                    SceneManager.MoveGameObjectToScene(builderGo, scene);
+                    builder = builderGo.AddComponent<MapBuilder>();
+                }
+                if (builder.settings == null) builder.settings = settings;
 
-                // 위에서 내려다보는 카메라. 걸어 다니는 플레이어는 2단계에서 넣는다.
-                var camGo = new GameObject("Overview Camera");
-                SceneManager.MoveGameObjectToScene(camGo, scene);
-                camGo.tag = "MainCamera";
-                var cam = camGo.AddComponent<Camera>();
+                // 위에서 내려다보는 카메라. 플레이 중 Tab 으로 바꿔 본다.
+                var overviewGo = roots.FirstOrDefault(r => r.name == "Overview Camera");
+                if (overviewGo == null)
+                {
+                    overviewGo = new GameObject("Overview Camera");
+                    SceneManager.MoveGameObjectToScene(overviewGo, scene);
+                    overviewGo.AddComponent<Camera>();
+                }
+                var overview = overviewGo.GetComponent<Camera>();
+                overviewGo.tag = "Untagged";
                 float w = settings.sizeInCells.x * settings.CellSize, d = settings.sizeInCells.z * settings.CellSize;
-                cam.orthographic = true; cam.orthographicSize = Mathf.Max(w, d) * 0.55f; cam.farClipPlane = 300f;
-                camGo.transform.SetPositionAndRotation(new Vector3(w * 0.5f, 120f, d * 0.5f), Quaternion.Euler(90f, 0f, 0f));
+                overview.orthographic = true; overview.orthographicSize = Mathf.Max(w, d) * 0.55f; overview.farClipPlane = 300f;
+                overviewGo.transform.SetPositionAndRotation(new Vector3(w * 0.5f, 120f, d * 0.5f), Quaternion.Euler(90f, 0f, 0f));
 
-                EditorSceneManager.SaveScene(scene, ScenePath);
+                if (!roots.Any(r => r.GetComponent<MapGenWalker>() != null)) CreateWalker(scene, overview);
+                EditorSceneManager.SaveScene(scene, path);
             }
             finally
             {
                 EditorSceneManager.CloseScene(scene, true);
             }
-            return ScenePath;
+            return path + (exists ? " (빠진 것만 채움)" : " (새로 만듦)");
+        }
+
+        /// <summary>걷는 플레이어: 캐릭터 컨트롤러, 눈높이의 카메라, 손전등.</summary>
+        static void CreateWalker(Scene scene, Camera overview)
+        {
+            var root = new GameObject("Walker");
+            SceneManager.MoveGameObjectToScene(root, scene);
+            root.transform.position = new Vector3(2f, 0.2f, 2f);
+            var cc = root.AddComponent<CharacterController>();
+            cc.height = 1.8f; cc.radius = 0.35f; cc.center = new Vector3(0f, 0.9f, 0f);
+            cc.stepOffset = 0.4f; cc.slopeLimit = 50f;   // 캣워크 계단의 경사면이 약 37 ~ 42도다
+            var walker = root.AddComponent<MapGenWalker>();
+
+            var pivot = new GameObject("CameraPivot");
+            pivot.transform.SetParent(root.transform, false);
+            pivot.transform.localPosition = new Vector3(0f, 1.6f, 0f);
+            pivot.tag = "MainCamera";
+            var cam = pivot.AddComponent<Camera>();
+            cam.nearClipPlane = 0.05f; cam.farClipPlane = 300f; cam.fieldOfView = 70f;
+            pivot.AddComponent<AudioListener>();
+
+            var lightGo = new GameObject("Flashlight");
+            lightGo.transform.SetParent(pivot.transform, false);
+            var light = lightGo.AddComponent<Light>();
+            light.type = LightType.Spot; light.range = 30f; light.spotAngle = 75f; light.intensity = 6f;
+
+            walker.cameraPivot = pivot.transform; walker.walkCamera = cam; walker.flashlight = light; walker.overviewCamera = overview;
         }
     }
 }

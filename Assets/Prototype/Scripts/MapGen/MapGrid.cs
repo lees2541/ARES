@@ -30,7 +30,7 @@ namespace DungeonProto.MapGen
         [Min(0.5f)] public float openClearHeight = 2f;
 
         [Tooltip("개방 변의 양 끝에서 이만큼은 물체가 있어도 된다(m). 옆 변의 벽이 모서리에서 끝나는 자리다.")]
-        [Min(0f)] public float cornerAllowance = 0.3f;
+        [Min(0f)] public float cornerAllowance = 0.5f;
 
         [Tooltip("바닥을 찾을 때 층 높이에서 위아래로 봐주는 거리(m).")]
         [Min(0.01f)] public float floorTolerance = 0.3f;

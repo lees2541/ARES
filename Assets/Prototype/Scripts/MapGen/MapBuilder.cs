@@ -9,9 +9,11 @@ namespace DungeonProto.MapGen
 {
     /// <summary>
     /// 지형(MapLayout)을 씬에 짓는다. 빈 오브젝트에 붙이고 던전 설정을 연결한다.
-    /// 조각 프리팹을 놓고, 막힌 연결부에는 막음 상자를, 빈 곳을 본 변에는 벽 상자를 세운다 (1단계는 상자로만 닫는다).
+    /// 조각 프리팹을 놓고, 장면 자리에 장면을 넣고, 막힌 연결부에는 막음을, 빈 곳을 본 변에는 벽을 세우고, 지붕을 덮는다.
+    /// 막음·벽의 모양은 구역 설정의 풀에서 뽑고, 풀이 비어 있으면 상자로 대신한다.
     /// 인스펙터의 Generate / New Seed / Clear 로 미리 볼 수 있고, Play 를 누르면 다시 만들고 NavMesh 를 굽는다.
     /// </summary>
+    [DefaultExecutionOrder(-100)]
     public class MapBuilder : MonoBehaviour
     {
         public MapGenSettings settings;
@@ -20,6 +22,8 @@ namespace DungeonProto.MapGen
         public bool generateOnPlay = true;
         [Tooltip("Play 할 때마다 새 시드를 쓴다. 끄면 설정의 시드로 항상 같은 맵을 만든다.")]
         public bool randomSeedOnPlay;
+        [Tooltip("구역 설정에 지붕 높이가 있으면 지붕을 덮는다. 위에서 내려다보려면 끈다.")]
+        public bool buildCeiling = true;
 
         const string RootName = "__Map";
 
@@ -63,11 +67,16 @@ namespace DungeonProto.MapGen
 
             var s = layout.settings;
             float cs = s.CellSize, lh = s.LevelHeight;
+            // 모양을 고르는 난수는 지형의 난수와 갈라 쓴다. 모양 풀을 바꿔도 길은 그대로다.
+            var dress = new System.Random(MapLayoutGenerator.Mix(layout.seed, layout.attempt, 3));
+
             var root = new GameObject(RootName).transform;
             root.SetParent(transform, false);
             var moduleRoot = new GameObject("Modules").transform; moduleRoot.SetParent(root, false);
             var closeRoot = new GameObject("Closures").transform; closeRoot.SetParent(root, false);
 
+            // 조각과 장면
+            var slots = new List<MapSlot>();
             for (int i = 0; i < layout.modules.Count; i++)
             {
                 var m = layout.modules[i];
@@ -76,29 +85,70 @@ namespace DungeonProto.MapGen
                 go.name = $"{i:000}_{m.prefab.name}";
                 go.transform.localPosition = new Vector3(m.pivotCell.x * cs, m.pivotCell.y * lh, m.pivotCell.z * cs);
                 go.transform.localRotation = Quaternion.Euler(0f, 90f * m.rotation, 0f);
+
+                var zone = ZoneOf(s, m.zoneIndex);
+                if (zone == null || zone.sceneries.Count == 0) continue;
+                go.GetComponentsInChildren(slots);
+                for (int k = 0; k < slots.Count; k++)
+                {
+                    var slot = slots[k];
+                    if (slot.kind != MapSlotKind.Scene || slot.transform.childCount > 0) continue;
+                    if (dress.NextDouble() < zone.emptySlotChance) continue;
+                    var scenery = PickScenery(zone, slot.size, dress);
+                    if (scenery == null) continue;
+                    var sc = Spawn(scenery, slot.transform);
+                    sc.transform.localPosition = Vector3.zero;
+                    sc.transform.localRotation = Quaternion.identity;
+                }
             }
 
+            // 변: 막음, 이어진 연결부의 모양, 벽 세움
             for (int i = 0; i < layout.faces.Count; i++)
             {
                 var f = layout.faces[i];
-                if (f.result != FaceResult.Blocked && f.result != FaceResult.Closure) continue;
+                bool connector = f.result == FaceResult.Connected && f.kind == EdgeKind.Socket && (f.other < 0 || i < f.other || layout.faces[f.other].kind != EdgeKind.Socket);
+                if (f.result != FaceResult.Blocked && f.result != FaceResult.Closure && !connector) continue;
+                var zone = ZoneOf(s, layout.modules[f.module].zoneIndex);
                 var step = MapLayoutGenerator.Step(f.dir);
                 var outward = new Vector3(step.x, 0f, step.z);
                 var center = new Vector3((f.cell.x + 0.5f) * cs, f.cell.y * lh, (f.cell.z + 0.5f) * cs) + outward * (cs * 0.5f);
-                var rot = Quaternion.LookRotation(outward, Vector3.up);
-                if (f.result == FaceResult.Blocked)
+                var inward = Quaternion.LookRotation(-outward, Vector3.up);   // 모양 프리팹의 +Z 가 조각 안쪽을 본다
+                var look = zone != null ? zone.FindLook(f.socket) : null;
+
+                if (connector)
                 {
-                    // 막음: 구멍을 채우는 상자. 경계선 바로 안쪽에 둔다.
+                    var prefab = look != null ? Pick(look.connectors, dress) : null;
+                    if (prefab != null) Place(prefab, closeRoot, center, inward);
+                }
+                else if (f.result == FaceResult.Blocked)
+                {
+                    var prefab = look != null ? Pick(look.blockers, dress) : null;
+                    if (prefab != null) { Place(prefab, closeRoot, center, inward); continue; }
+                    // 상자 막음: 구멍을 채운다. 경계선 바로 안쪽에 둔다.
                     float w = f.socket != null ? f.socket.width : 1.5f;
                     float h = f.socket != null ? f.socket.height : 2.3f;
-                    Box(closeRoot, "Blocker", center - outward * 0.15f + Vector3.up * (h * 0.5f), rot, new Vector3(w, h, 0.3f), s.blockerMaterial);
+                    Box(closeRoot, "Blocker", center - outward * 0.15f + Vector3.up * (h * 0.5f), inward, new Vector3(w, h, 0.3f), s.blockerMaterial);
                 }
                 else
                 {
-                    // 벽 세움: 칸 폭의 벽. 경계선 위에 둔다.
-                    float h = s.closureWallHeight;
-                    Box(closeRoot, "Closure", center + Vector3.up * (h * 0.5f), rot, new Vector3(cs, h, 0.2f), s.closureMaterial);
+                    var prefab = zone != null ? Pick(zone.closureWalls, dress) : null;
+                    if (prefab != null) { Place(prefab, closeRoot, center, inward); continue; }
+                    // 상자 벽: 칸 폭. 경계선 위에 둔다.
+                    float h = zone != null && zone.closureWallHeight > 0f ? zone.closureWallHeight : s.closureWallHeight;
+                    Box(closeRoot, "Closure", center + Vector3.up * (h * 0.5f), inward, new Vector3(cs, h, 0.2f), s.closureMaterial);
                 }
+            }
+
+            // 지붕: 맵 전체를 덮는 판 하나
+            var firstZone = ZoneOf(s, 0);
+            if (buildCeiling && firstZone != null && firstZone.ceilingHeight > 0f)
+            {
+                var min = new Vector3Int(int.MaxValue, 0, int.MaxValue); var max = new Vector3Int(int.MinValue, 0, int.MinValue);
+                foreach (var c in layout.occupancy.Keys) { min = Vector3Int.Min(min, c); max = Vector3Int.Max(max, c); }
+                var size = new Vector3((max.x - min.x + 1) * cs, 0.2f, (max.z - min.z + 1) * cs);
+                var pos = new Vector3((min.x + max.x + 1) * 0.5f * cs, firstZone.ceilingHeight + 0.1f, (min.z + max.z + 1) * 0.5f * cs);
+                var ceiling = Box(root, "Ceiling", pos, Quaternion.identity, size, firstZone.ceilingMaterial);
+                DestroyImmediate(ceiling.GetComponent<Collider>());   // 걷는 데 필요 없다
             }
             LastBuildMs = (float)watch.Elapsed.TotalMilliseconds;
         }
@@ -117,6 +167,41 @@ namespace DungeonProto.MapGen
             LastBakeMs = (float)watch.Elapsed.TotalMilliseconds;
         }
 
+        static ZoneSettings ZoneOf(MapGenSettings s, int index) =>
+            index >= 0 && index < s.zones.Count ? s.zones[index] : null;
+
+        static GameObject Pick(List<GameObject> pool, System.Random rng)
+        {
+            if (pool == null || pool.Count == 0) return null;
+            return pool[rng.Next(pool.Count)];
+        }
+
+        /// <summary>자리에 들어가는 장면 가운데 하나를 고른다. 들어가는 것이 없으면 null.</summary>
+        static GameObject PickScenery(ZoneSettings zone, Vector3 slotSize, System.Random rng)
+        {
+            int fitting = 0;
+            for (int i = 0; i < zone.sceneries.Count; i++) if (Fits(zone.sceneries[i], slotSize)) fitting++;
+            if (fitting == 0) return null;
+            int pick = rng.Next(fitting);
+            for (int i = 0; i < zone.sceneries.Count; i++)
+                if (Fits(zone.sceneries[i], slotSize) && pick-- == 0) return zone.sceneries[i];
+            return null;
+        }
+
+        static bool Fits(GameObject scenery, Vector3 slotSize)
+        {
+            if (scenery == null) return false;
+            var info = scenery.GetComponent<MapScenery>();
+            return info != null && info.size.x <= slotSize.x + 0.01f && info.size.z <= slotSize.z + 0.01f && info.size.y <= slotSize.y + 0.01f;
+        }
+
+        static void Place(GameObject prefab, Transform parent, Vector3 position, Quaternion rotation)
+        {
+            var go = Spawn(prefab, parent);
+            go.transform.localPosition = position;
+            go.transform.localRotation = rotation;
+        }
+
         static GameObject Spawn(GameObject prefab, Transform parent)
         {
 #if UNITY_EDITOR
@@ -125,7 +210,7 @@ namespace DungeonProto.MapGen
             return Instantiate(prefab, parent);
         }
 
-        static void Box(Transform parent, string name, Vector3 center, Quaternion rotation, Vector3 size, Material material)
+        static GameObject Box(Transform parent, string name, Vector3 center, Quaternion rotation, Vector3 size, Material material)
         {
             var go = GameObject.CreatePrimitive(PrimitiveType.Cube);
             go.name = name;
@@ -134,6 +219,7 @@ namespace DungeonProto.MapGen
             go.transform.localRotation = rotation;
             go.transform.localScale = size;
             if (material != null) go.GetComponent<Renderer>().sharedMaterial = material;
+            return go;
         }
     }
 }

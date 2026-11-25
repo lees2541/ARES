@@ -308,6 +308,7 @@ namespace DungeonProto.MapGen
                         var g = shape.faces[gi];
                         if (g.dir != facing || !Compatible(f.kind, f.socket, g.kind, g.socket)) continue;
                         var origin = target - g.cell;
+                        if (origin.y != 0) continue;   // 조각은 언제나 바닥 층에 놓는다. 위층 연결부는 위층 변이 있는 조각하고만 맞는다
                         if (!Fits(ctx, shape, origin)) continue;
                         if (!pickBest) return Attach(ctx, faceIndex, shape, origin, gi);
 
@@ -336,7 +337,7 @@ namespace DungeonProto.MapGen
             if (singles.Count == 0) return;
 
             var facing = new int[4];
-            for (int y = 0; y < ctx.size.y; y++)
+            for (int y = 0; y < 1; y++)   // 1칸짜리 조각은 바닥 층에만 놓을 수 있다
                 for (int z = 0; z < ctx.size.z; z++)
                     for (int x = 0; x < ctx.size.x; x++)
                     {
@@ -459,7 +460,8 @@ namespace DungeonProto.MapGen
                 var entry = zone.modules[e];
                 if (ctx.shapes[e] == null) continue;
                 if (entry.maxCount > 0 && ctx.counts[e] >= entry.maxCount) continue;
-                if (ctx.counts[e] < entry.minCount) order.Add(e);
+                // 반드시 나와야 하는 조각은 먼저 시도한다. 다만 입구에 바로 붙지 않도록 조각이 몇 개 놓인 뒤부터다
+                if (ctx.counts[e] < entry.minCount && ctx.layout.modules.Count >= RequiredAfterModules) order.Add(e);
                 else if (entry.weight > 0f) rest.Add(e);
             }
             while (rest.Count > 0)
@@ -478,6 +480,9 @@ namespace DungeonProto.MapGen
             }
             return order;
         }
+
+        /// <summary>반드시 나와야 하는 조각을 먼저 시도하기 시작하는 시점 (그때까지 놓인 조각 수).</summary>
+        const int RequiredAfterModules = 4;
 
         static void Shuffle(List<int> list, System.Random rng)
         {
@@ -506,7 +511,10 @@ namespace DungeonProto.MapGen
                 if (!layout.occupancy.TryGetValue(n, out int neighbor) || neighbor == f.module
                     || !ctx.faceAt.TryGetValue(new FaceKey(n, (int)Opposite(f.dir)), out int gi))
                 {
-                    f.result = f.kind == EdgeKind.Wall ? FaceResult.Wall : f.kind == EdgeKind.Socket ? FaceResult.Blocked : FaceResult.Closure;
+                    // 위층에서는 벽을 세우지 않는다 (허공이거나 난간이다)
+                    f.result = f.kind == EdgeKind.Wall ? FaceResult.Wall
+                        : f.kind == EdgeKind.Socket ? FaceResult.Blocked
+                        : f.cell.y > 0 ? FaceResult.Barrier : FaceResult.Closure;
                     continue;
                 }
                 var g = layout.faces[gi];

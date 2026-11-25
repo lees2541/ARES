@@ -17,6 +17,17 @@ namespace DungeonProto.MapGen
         [Min(0)] public int maxCount;
     }
 
+    /// <summary>구역에서 연결부 유형 하나를 어떤 모양으로 보여 줄지.</summary>
+    [Serializable]
+    public class SocketLook
+    {
+        public SocketType type;
+        [Tooltip("이어진 연결부에 놓는 모양 (문틀 등). 비우면 아무것도 놓지 않는다.")]
+        public List<GameObject> connectors = new List<GameObject>();
+        [Tooltip("막힌 연결부에 놓는 모양 (닫힌 문, 난간 등). 비우면 상자로 막는다.")]
+        public List<GameObject> blockers = new List<GameObject>();
+    }
+
     /// <summary>
     /// 구역 설정. 구역 하나를 어떤 조각으로, 얼마나 넓게, 얼마나 얽히게 채울지 정한다.
     /// 값은 전부 프로토타입의 임시 값이다.
@@ -43,6 +54,29 @@ namespace DungeonProto.MapGen
         [Range(1, 6)] public int alignCandidates = 3;
         [Tooltip("서로 다른 조각의 연결부 둘 이상이 마주 보는 빈칸을 1칸짜리 조각(복도)으로 메울 확률. 메운 자리가 고리가 된다. 메움 조각은 칸 예산에 넣지 않는다.")]
         [Range(0f, 1f)] public float gapFillChance = 0.5f;
+
+        // 아래 모양 프리팹의 규칙: 원점이 변의 가운데(그 층의 바닥 높이)이고, 로컬 +Z 가 조각 안쪽을 본다. 폭은 한 칸이다.
+        [Header("모양 (비우면 상자로 대신한다)")]
+        [Tooltip("장면 풀. 조각의 장면 자리(MapSlot)에 들어갈 가구·소품 묶음. 뿌리에 MapScenery 가 있어야 한다.")]
+        public List<GameObject> sceneries = new List<GameObject>();
+        [Tooltip("장면 자리를 비워 둘 확률.")]
+        [Range(0f, 1f)] public float emptySlotChance = 0.2f;
+        [Tooltip("빈 곳을 본 변에 세우는 벽.")]
+        public List<GameObject> closureWalls = new List<GameObject>();
+        [Tooltip("상자로 벽을 세울 때의 높이(m). 0 이면 던전 설정의 값을 쓴다.")]
+        [Min(0f)] public float closureWallHeight;
+        [Tooltip("연결부 유형별 모양.")]
+        public List<SocketLook> socketLooks = new List<SocketLook>();
+        [Tooltip("지붕의 높이(m). 0 이면 지붕을 덮지 않는다. 맵 전체를 덮는 판 하나를 이 높이에 둔다.")]
+        [Min(0f)] public float ceilingHeight;
+        public Material ceilingMaterial;
+
+        public SocketLook FindLook(SocketType type)
+        {
+            for (int i = 0; i < socketLooks.Count; i++)
+                if (socketLooks[i] != null && socketLooks[i].type == type) return socketLooks[i];
+            return null;
+        }
         [Tooltip("이미 놓인 조각끼리 마주 본 연결부를 이을 확률. 클수록 고리가 많아진다.")]
         [Range(0f, 1f)] public float loopChance = 0.7f;
     }
