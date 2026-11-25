@@ -60,6 +60,8 @@ namespace DungeonProto.MapGen
         public int other = -1;
         /// <summary>조각을 놓을 때 이은 변(주 경로, 곁가지)이면 true. 고리로 이은 변은 false.</summary>
         public bool treeLink;
+        /// <summary>구역과 구역을 잇는 관문이면 true.</summary>
+        public bool gate;
 
         public bool Passable => result == FaceResult.Connected || result == FaceResult.OpenLink;
     }
@@ -89,6 +91,12 @@ namespace DungeonProto.MapGen
         public int loopModules;
         /// <summary>고리 잇기로 놓은 길의 수와 그 길에 쓴 칸의 수.</summary>
         public int loopLinks, loopLinkCells;
+        /// <summary>구역과 구역을 잇는 관문의 수.</summary>
+        public int gates;
+        /// <summary>기준점 조각의 수.</summary>
+        public int landmarks;
+        /// <summary>구역마다의 칸 수와 조각 수 (던전 설정의 구역 순서).</summary>
+        public int[] zoneCells = new int[0], zoneModules = new int[0];
         public int sockets, blockedSockets;
         /// <summary>입구에서 가장 먼 조각까지 거치는 조각 수.</summary>
         public int deepest;
@@ -102,7 +110,8 @@ namespace DungeonProto.MapGen
 
         public override string ToString()
         {
-            return $"조각 {modules}, 칸 {cells}, 공간 {spaces}, 문 {doors}, 고리 {loops} (조각 기준 {moduleLoops}), 막다른 끝 {deadEnds} (조각 기준 {moduleDeadEnds}), " +
+            string zones = zoneCells.Length > 1 ? $"구역별 칸 {string.Join(" / ", zoneCells)}, 관문 {gates}, " : "";
+            return $"조각 {modules}, 칸 {cells}, {zones}공간 {spaces}, 문 {doors}, 고리 {loops} (조각 기준 {moduleLoops}), 막다른 끝 {deadEnds} (조각 기준 {moduleDeadEnds}), " +
                    $"고리 위의 조각 {loopModules} ({LoopModuleRatio * 100f:0}%), 고리 잇기 {loopLinks}, " +
                    $"연결부 {sockets} (막힘 {blockedSockets}, {BlockedSocketRatio * 100f:0}%), 가장 깊은 곳 {deepest}, 벽 세움 {closures}, 계산 {generateMs:0.0} ms";
         }

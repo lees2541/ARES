@@ -7,6 +7,16 @@ namespace DungeonProto.MapGen
     /// 던전 설정. 생성기에 넣는 값 전부다. 같은 설정과 같은 시드는 같은 지형을 만든다.
     /// 1단계에서는 구역을 하나만 쓴다 (zones 의 첫 항목).
     /// </summary>
+    /// <summary>구역과 구역을 잇는 관문. 구역은 던전 설정의 구역 목록에서의 순서로 가리킨다.</summary>
+    [System.Serializable]
+    public class ZoneGate
+    {
+        public int from;
+        public int to;
+        [Tooltip("이 두 구역 사이에 낼 관문의 수. 첫째는 구역을 만들 때 반드시 놓고, 나머지는 자리가 있을 때만 낸다. 둘 이상이면 구역 사이에도 돌아가는 길이 생긴다.")]
+        [Min(1)] public int count = 1;
+    }
+
     [CreateAssetMenu(menuName = "Dungeon Prototype/Map Gen/Map Gen Settings", fileName = "MapGen_")]
     public class MapGenSettings : ScriptableObject
     {
@@ -21,6 +31,8 @@ namespace DungeonProto.MapGen
 
         [Header("구역")]
         public List<ZoneSettings> zones = new List<ZoneSettings>();
+        [Tooltip("구역 사이의 관문 (구역 그래프). 첫 구역에 입구가 놓이고, 나머지 구역은 여기 적힌 대로 이미 놓인 구역에서 관문을 내어 시작한다. 구역과 구역은 관문으로만 이어진다. 비우면 구역을 순서대로 하나씩 잇는다.")]
+        public List<ZoneGate> gates = new List<ZoneGate>();
 
         [Header("검증")]
         [Tooltip("검증에서 떨어졌을 때 다시 만들어 보는 횟수의 상한.")]
@@ -39,6 +51,8 @@ namespace DungeonProto.MapGen
         [Min(0.5f)] public float closureWallHeight = 3f;
         public Material closureMaterial;
         public Material blockerMaterial;
+        [Tooltip("관문에 세우는 문틀. 들어가는 구역의 색으로 빛난다. 걸으면서 구역이 바뀐 것을 알게 하려는 표시다.")]
+        public bool gateFrames = true;
 
         public float CellSize => grid != null ? grid.cellSize : MapGrid.DefaultCellSize;
         public float LevelHeight => grid != null ? grid.levelHeight : MapGrid.DefaultLevelHeight;

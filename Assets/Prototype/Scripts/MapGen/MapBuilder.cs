@@ -169,8 +169,31 @@ namespace DungeonProto.MapGen
                 }
             }
 
-            // 지붕: 맵 전체를 덮는 판 하나
-            var firstZone = ZoneOf(s, 0);
+            // 관문: 구역이 바뀌는 자리에 문틀을 세운다. 변의 쌍마다 한 번만, 번호가 큰 구역(들어가는 쪽)의 색으로.
+            if (s.gateFrames)
+            {
+                for (int i = 0; i < layout.faces.Count; i++)
+                {
+                    var f = layout.faces[i];
+                    if (!f.gate || !f.Passable || f.other < i) continue;
+                    var g = layout.faces[f.other];
+                    int zf = layout.modules[f.module].zoneIndex, zg = layout.modules[g.module].zoneIndex;
+                    var zone = ZoneOf(s, Mathf.Max(zf, zg));
+                    var step = MapLayoutGenerator.Step(f.dir);
+                    var outward = new Vector3(step.x, 0f, step.z);
+                    var center = new Vector3((f.cell.x + 0.5f) * cs, f.cell.y * lh, (f.cell.z + 0.5f) * cs) + outward * (cs * 0.5f);
+                    // 구멍의 크기: 연결부가 끼어 있으면 그 가운데 좁은 쪽, 트인 변끼리면 칸 폭
+                    float w = cs - 0.6f, h = 3f;
+                    if (f.socket != null) { w = Mathf.Min(w, f.socket.width); h = Mathf.Min(h, f.socket.height); }
+                    if (g.socket != null) { w = Mathf.Min(w, g.socket.width); h = Mathf.Min(h, g.socket.height); }
+                    BuildGateFrame(closeRoot, center, Quaternion.LookRotation(outward, Vector3.up), w, h, zone != null ? zone.color : Color.white);
+                }
+            }
+
+            // 지붕: 맵 전체를 덮는 판 하나. 구역마다 높이가 다르면 가장 높은 것을 쓴다
+            ZoneSettings firstZone = null;
+            for (int z = 0; z < s.zones.Count; z++)
+                if (s.zones[z] != null && (firstZone == null || s.zones[z].ceilingHeight > firstZone.ceilingHeight)) firstZone = s.zones[z];
             if (buildCeiling && firstZone != null && firstZone.ceilingHeight > 0f)
             {
                 var min = new Vector3Int(int.MaxValue, 0, int.MaxValue); var max = new Vector3Int(int.MinValue, 0, int.MinValue);
@@ -238,6 +261,34 @@ namespace DungeonProto.MapGen
             if (!Application.isPlaying) return (GameObject)PrefabUtility.InstantiatePrefab(prefab, parent);
 #endif
             return Instantiate(prefab, parent);
+        }
+
+        /// <summary>
+        /// 관문의 문틀. 기둥 둘과 윗막이를 구역 색으로 빛나게 만들고, 같은 색의 약한 빛을 둔다.
+        /// 구멍의 가장자리에 세우므로 지나가는 길을 막지 않는다. 콜라이더는 두지 않는다.
+        /// </summary>
+        static void BuildGateFrame(Transform parent, Vector3 center, Quaternion rotation, float width, float height, Color color)
+        {
+            var frame = new GameObject("Gate").transform;
+            frame.SetParent(parent, false);
+            frame.localPosition = center; frame.localRotation = rotation;
+            var shader = Shader.Find("Universal Render Pipeline/Lit");
+            Material material = null;
+            if (shader != null)
+            {
+                material = new Material(shader) { name = "Gate" };
+                material.SetColor("_BaseColor", color * 0.4f);
+                material.EnableKeyword("_EMISSION");
+                material.SetColor("_EmissionColor", color * 1.3f);
+            }
+            const float t = 0.16f;
+            foreach (float side in new[] { -1f, 1f })
+                DestroyImmediate(Box(frame, "Post", new Vector3(side * (width * 0.5f - t * 0.5f), height * 0.5f, 0f), Quaternion.identity, new Vector3(t, height, t), material).GetComponent<Collider>());
+            DestroyImmediate(Box(frame, "Lintel", new Vector3(0f, height - t * 0.5f, 0f), Quaternion.identity, new Vector3(width, t, t), material).GetComponent<Collider>());
+            var light = new GameObject("Light").AddComponent<Light>();
+            light.transform.SetParent(frame, false);
+            light.transform.localPosition = new Vector3(0f, Mathf.Max(1.2f, height - 0.6f), 0f);
+            light.type = LightType.Point; light.color = color; light.range = 6f; light.intensity = 2.5f; light.shadows = LightShadows.None;
         }
 
         static GameObject Box(Transform parent, string name, Vector3 center, Quaternion rotation, Vector3 size, Material material)

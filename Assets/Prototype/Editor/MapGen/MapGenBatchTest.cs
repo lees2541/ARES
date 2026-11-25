@@ -56,6 +56,16 @@ namespace DungeonProto.MapGen.EditorTools
                 Line(sb, "막다른 끝 (조각 기준)", valid.Select(l => (float)l.stats.moduleDeadEnds));
                 Line(sb, "고리 위의 조각(%)", valid.Select(l => l.stats.LoopModuleRatio * 100f));
                 Line(sb, "고리 잇기", valid.Select(l => (float)l.stats.loopLinks));
+                int zoneCount = settings.zones.Count;
+                if (zoneCount > 1)
+                {
+                    Line(sb, "관문", valid.Select(l => (float)l.stats.gates));
+                    for (int z = 0; z < zoneCount; z++)
+                    {
+                        int zi = z;
+                        Line(sb, $"구역 '{settings.zones[z].label}'의 칸 수", valid.Select(l => (float)l.stats.zoneCells[zi]));
+                    }
+                }
                 Line(sb, "가장 깊은 곳", valid.Select(l => (float)l.stats.deepest));
                 Line(sb, "막힌 연결부(%)", valid.Select(l => l.stats.BlockedSocketRatio * 100f));
                 Line(sb, "벽 세움", valid.Select(l => (float)l.stats.closures));

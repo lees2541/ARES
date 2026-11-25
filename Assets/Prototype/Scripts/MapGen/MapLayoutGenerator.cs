@@ -8,8 +8,10 @@ namespace DungeonProto.MapGen
     /// 지형 생성기. 던전 설정과 시드로 MapLayout 을 만든다. 씬의 오브젝트는 만들지 않는 계산이다.
     /// 같은 설정과 같은 시드는 같은 지형을 만든다 (시드 기반 System.Random 만 쓴다).
     ///
-    /// 순서: 입구 → 주 경로 → 곁가지 → 고리 → 닫기 → 값 계산과 검증. 검증에서 떨어지면 다음 시도용 시드로 다시 만든다.
-    /// 1단계: 구역 하나, 조각은 바닥 층에 놓는다. 걷는 묶음은 조각 하나를 한 덩어리로 본다.
+    /// 순서: 입구 → 구역마다 관문과 주 경로(뼈대) → 구역마다 곁가지와 고리 잇기 → 고리 → 닫기 → 값 계산과 검증.
+    /// 검증에서 떨어지면 다음 시도용 시드로 다시 만든다.
+    /// 조각은 바닥 층에 놓는다. 걷는 묶음은 조각 하나를 한 덩어리로 본다.
+    /// 구역과 구역은 관문으로만 이어진다. 관문은 구역에 처음 놓는 조각을 다른 구역의 빈 변에 붙여서 만든다.
     /// 설계는 Docs/02_시스템/프로토타입-던전-생성.md "생성 순서"에 있다.
     /// </summary>
     public static class MapLayoutGenerator
@@ -22,7 +24,7 @@ namespace DungeonProto.MapGen
         /// <summary>조각을 한 방향으로 돌려 놓은 모양. 칸은 가장 작은 칸이 (0, 0, 0)이 되게 옮겨 둔다.</summary>
         class ModuleShape
         {
-            public MapModule prefab; public int entryIndex; public int rotation;
+            public MapModule prefab; public int zoneIndex; public int entryIndex; public int rotation;
             public readonly List<Vector3Int> cells = new List<Vector3Int>();
             public readonly List<ShapeFace> faces = new List<ShapeFace>();
             public Vector3Int pivot;
@@ -37,12 +39,32 @@ namespace DungeonProto.MapGen
             public override int GetHashCode() => cell.GetHashCode() * 5 + dir;
         }
 
+        /// <summary>구역 하나를 채우는 동안의 상태.</summary>
+        class ZoneState
+        {
+            public int index; public ZoneSettings settings;
+            public List<ModuleShape[]> shapes; public int[] counts;
+            public int cells, modules;
+            public int budget, budgetMin, budgetMax, pathLength;
+            /// <summary>이 구역에 처음 놓인 조각 (입구, 또는 관문으로 들어온 조각). 아직 없으면 -1, 놓지 못했으면 -2.</summary>
+            public int firstModule = -1;
+            /// <summary>잇는 길에 놓을 1칸짜리 조각 (조각 풀에서의 순서).</summary>
+            public readonly List<int> linkSingles = new List<int>();
+            public System.Random linkRng; public int linkTarget, linksMade;
+        }
+
         class Context
         {
-            public MapLayout layout; public MapGenSettings settings; public ZoneSettings zone;
+            public MapLayout layout; public MapGenSettings settings;
             public Vector3Int size; public System.Random rng;
-            public List<ModuleShape[]> shapes; public int[] counts; public int cells; public int budgetMax;
+            public ZoneState[] zones;
+            /// <summary>지금 채우는 구역.</summary>
+            public ZoneState Z;
+            /// <summary>구역 쌍마다 더 낼 수 있는 관문의 수.</summary>
+            public int[,] gatesLeft;
             public readonly Dictionary<FaceKey, int> faceAt = new Dictionary<FaceKey, int>();
+
+            public int ZoneOfFace(PlacedFace f) => layout.modules[f.module].zoneIndex;
         }
 
         static readonly Vector3Int[] Steps =
@@ -80,82 +102,257 @@ namespace DungeonProto.MapGen
 
             var ctx = new Context
             {
-                layout = layout, settings = settings, zone = settings.zones[0],
+                layout = layout, settings = settings,
                 size = Vector3Int.Max(settings.sizeInCells, Vector3Int.one),
                 rng = new System.Random(Mix(seed, attempt, 1)),
             };
-            var zone = ctx.zone;
 
-            // 조각마다 네 방향으로 돌린 모양을 미리 만든다
-            ctx.shapes = new List<ModuleShape[]>();
-            for (int e = 0; e < zone.modules.Count; e++)
+            // 구역마다 조각을 네 방향으로 돌린 모양을 미리 만든다
+            int zoneCount = settings.zones.Count;
+            ctx.zones = new ZoneState[zoneCount];
+            for (int z = 0; z < zoneCount; z++)
             {
-                var entry = zone.modules[e];
-                if (entry == null || entry.prefab == null) { ctx.shapes.Add(null); continue; }
-                var four = new ModuleShape[4];
-                for (int r = 0; r < 4; r++) four[r] = BuildShape(entry.prefab, e, r);
-                ctx.shapes.Add(four);
+                var zs = settings.zones[z];
+                if (zs == null) { layout.problems.Add($"구역 {z}의 설정이 비어 있다."); return layout; }
+                var state = new ZoneState { index = z, settings = zs, shapes = new List<ModuleShape[]>(), counts = new int[zs.modules.Count] };
+                for (int e = 0; e < zs.modules.Count; e++)
+                {
+                    var entry = zs.modules[e];
+                    if (entry == null || entry.prefab == null) { state.shapes.Add(null); continue; }
+                    var four = new ModuleShape[4];
+                    for (int r = 0; r < 4; r++) four[r] = BuildShape(entry.prefab, z, e, r);
+                    state.shapes.Add(four);
+                    if (four[0].cells.Count == 1 && (zs.loopLinkPieces.Count == 0 || zs.loopLinkPieces.Contains(entry.prefab))) state.linkSingles.Add(e);
+                }
+                state.budgetMin = Mathf.Min(zs.cellBudget.x, zs.cellBudget.y);
+                state.budgetMax = Mathf.Max(zs.cellBudget.x, zs.cellBudget.y);
+                ctx.zones[z] = state;
             }
-            ctx.counts = new int[zone.modules.Count];
 
-            int budgetMin = Mathf.Min(zone.cellBudget.x, zone.cellBudget.y);
-            ctx.budgetMax = Mathf.Max(zone.cellBudget.x, zone.cellBudget.y);
-            int budget = ctx.rng.Next(budgetMin, ctx.budgetMax + 1);
-            int pathMin = Mathf.Min(zone.mainPathLength.x, zone.mainPathLength.y);
-            int pathMax = Mathf.Max(zone.mainPathLength.x, zone.mainPathLength.y);
-            int pathLength = ctx.rng.Next(pathMin, pathMax + 1);
+            // 구역 사이의 관문. 적지 않았으면 구역을 순서대로 하나씩 잇는다 (0 → 1 → 2 ...)
+            var gates = new List<ZoneGate>();
+            if (settings.gates != null)
+                foreach (var g in settings.gates)
+                    if (g != null && g.from != g.to && g.from >= 0 && g.to >= 0 && g.from < zoneCount && g.to < zoneCount) gates.Add(g);
+            if (gates.Count == 0)
+                for (int z = 1; z < zoneCount; z++) gates.Add(new ZoneGate { from = z - 1, to = z, count = 1 });
+            ctx.gatesLeft = new int[zoneCount, zoneCount];
+            foreach (var g in gates)
+            {
+                ctx.gatesLeft[g.from, g.to] += Mathf.Max(1, g.count);
+                ctx.gatesLeft[g.to, g.from] += Mathf.Max(1, g.count);
+            }
 
-            // 1. 입구: 범위의 남쪽 가운데
-            var entrance = BuildShape(settings.entrance, -1, 0);
+            // 1. 입구: 범위의 남쪽 가운데. 첫 구역에 속한다
+            StartZone(ctx, 0);
+            var entrance = BuildShape(settings.entrance, 0, -1, 0);
             GetSize(entrance, out var entranceSize);
             var entranceOrigin = new Vector3Int(Mathf.Max(0, (ctx.size.x - entranceSize.x) / 2), 0, 0);
             if (!Fits(ctx, entrance, entranceOrigin)) { layout.problems.Add("입구 조각이 범위에 들어가지 않는다."); return layout; }
-            Place(ctx, entrance, entranceOrigin, -1);
+            ctx.zones[0].firstModule = Place(ctx, entrance, entranceOrigin, -1);
 
-            // 2. 주 경로: 마지막에 놓은 조각의 빈 변에서 다음 조각을 잇는다. 막히면 붙은 조각으로 되돌아간다.
+            // 2. 뼈대: 구역마다 주 경로를 놓는다. 다음 구역은 이미 놓인 구역의 먼 쪽에 관문을 내고 거기서 시작한다.
+            //    곁가지보다 먼저 모든 구역의 주 경로를 놓아야, 앞 구역이 자리를 다 차지하기 전에 뒤 구역이 제 자리를 잡는다.
+            var order = new List<int> { 0 };
+            GrowMainPath(ctx);
+            bool progressed = true;
+            while (progressed)
+            {
+                progressed = false;
+                foreach (var g in gates)
+                {
+                    int from = g.from, to = g.to;
+                    if (ctx.zones[from].firstModule < 0 && ctx.zones[to].firstModule >= 0) { from = g.to; to = g.from; }
+                    if (ctx.zones[from].firstModule < 0 || ctx.zones[to].firstModule != -1) continue;
+                    StartZone(ctx, to);
+                    if (!PlaceGate(ctx, from, to))
+                    {
+                        layout.problems.Add($"구역 '{ctx.zones[from].settings.label}'에서 '{ctx.zones[to].settings.label}'(으)로 가는 관문을 놓지 못했다.");
+                        ctx.zones[to].firstModule = -2;   // 다시 시도하지 않는다
+                        continue;
+                    }
+                    order.Add(to);
+                    GrowMainPath(ctx);
+                    progressed = true;
+                }
+            }
+            for (int z = 0; z < zoneCount; z++)
+                if (ctx.zones[z].firstModule == -1) layout.problems.Add($"구역 '{ctx.zones[z].settings.label}'에 닿는 관문이 설정에 없다.");
+
+            // 3. 살: 구역마다 곁가지를 뻗고, 그 도중에 고리 잇기를 한다
+            for (int i = 0; i < order.Count; i++) { ctx.Z = ctx.zones[order[i]]; GrowBranches(ctx, seed, attempt); }
+
+            // 4 ~ 5. 고리와 닫기. 먼저 여러 연결부가 마주 보는 빈칸을 메우고, 맞닿은 조각끼리의 변을 정한다.
+            // 그다음 고리 잇기에서 못 채운 몫과 구역 사이에 더 낼 관문을 마저 시도하고, 남은 변을 닫는다.
+            for (int i = 0; i < order.Count; i++) { ctx.Z = ctx.zones[order[i]]; FillGaps(ctx); }
+            var loopRng = new System.Random(Mix(seed, attempt, 2));
+            ResolveFaces(ctx, loopRng, false);
+            for (int i = 0; i < order.Count; i++)
+            {
+                var Z = ctx.zones[order[i]];
+                while (Z.linksMade < Z.linkTarget && TryLink(ctx, Z.linkRng, Z, Z.index, Z.index)) Z.linksMade++;
+            }
+            LinkExtraGates(ctx, gates, new System.Random(Mix(seed, attempt, 5)));
+            ResolveFaces(ctx, loopRng, true);
+
+            // 6. 값 계산과 검증
+            Measure(ctx);
+            Validate(ctx);
+            layout.hash = Hash(layout);
+            return layout;
+        }
+
+        /// <summary>구역을 채우기 시작한다. 칸 예산과 주 경로의 길이를 뽑는다.</summary>
+        static void StartZone(Context ctx, int z)
+        {
+            var Z = ctx.zones[z];
+            ctx.Z = Z;
+            Z.budget = ctx.rng.Next(Z.budgetMin, Z.budgetMax + 1);
+            int pathMin = Mathf.Min(Z.settings.mainPathLength.x, Z.settings.mainPathLength.y);
+            int pathMax = Mathf.Max(Z.settings.mainPathLength.x, Z.settings.mainPathLength.y);
+            Z.pathLength = ctx.rng.Next(pathMin, pathMax + 1);
+        }
+
+        /// <summary>
+        /// 관문. to 구역의 첫 조각을 from 구역의 빈 변에 붙인다. from 구역의 들머리에서 먼 조각의 변부터 본다.
+        /// 붙인 두 변이 관문이 된다. 놓지 못했으면 false.
+        /// </summary>
+        static bool PlaceGate(Context ctx, int from, int to)
+        {
+            var layout = ctx.layout;
+            var depth = ModuleDistances(layout, ctx.zones[from].firstModule);
+            var faces = new List<int>();
+            for (int i = 0; i < layout.faces.Count; i++)
+            {
+                var f = layout.faces[i];
+                if (f.cell.y == 0 && layout.modules[f.module].zoneIndex == from && IsAttachable(ctx, i)) faces.Add(i);
+            }
+            Shuffle(faces, ctx.rng);   // 같은 깊이끼리의 순서를 섞는다
+            var sorted = new List<int>(faces);
+            sorted.Sort((a, b) =>
+            {
+                int byDepth = depth[layout.faces[b].module].CompareTo(depth[layout.faces[a].module]);
+                return byDepth != 0 ? byDepth : faces.IndexOf(a).CompareTo(faces.IndexOf(b));
+            });
+            ctx.Z = ctx.zones[to];
+            // 구역의 첫 조각은 갈 곳이 여럿 남는 것이어야 구역이 자란다 (startFreeFaces). 그런 자리가 없으면 아무 조각이나 놓는다
+            int need = Mathf.Max(0, ctx.Z.settings.startFreeFaces);
+            for (int pass = need > 0 ? 0 : 1; pass < 2; pass++)
+                for (int i = 0; i < sorted.Count; i++)
+                {
+                    int placed = TryAttach(ctx, sorted[i], pass == 0 ? need : 0);
+                    if (placed < 0) continue;
+                    var f = layout.faces[sorted[i]];
+                    f.gate = true; layout.faces[f.other].gate = true;
+                    ctx.Z.firstModule = placed;
+                    ctx.gatesLeft[from, to]--; ctx.gatesLeft[to, from]--;
+                    return true;
+                }
+            return false;
+        }
+
+        /// <summary>이 자리에 놓으면, 붙이는 변 말고 빈칸을 보는 지나갈 수 있는 변이 몇 개 남는지.</summary>
+        static int FreeFacesAfter(Context ctx, ModuleShape shape, Vector3Int origin, int attachFace)
+        {
+            int free = 0;
+            for (int i = 0; i < shape.faces.Count; i++)
+            {
+                if (i == attachFace) continue;
+                var sf = shape.faces[i];
+                if (!IsPassable(sf.kind) || sf.cell.y != 0) continue;
+                var n = origin + sf.cell + Steps[(int)sf.dir];
+                if (InBounds(ctx, n) && !ctx.layout.occupancy.ContainsKey(n)) free++;
+            }
+            return free;
+        }
+
+        /// <summary>start 조각에서 다른 조각까지 거치는 조각 수 (지금까지 이어진 길로). 닿지 않으면 -1.</summary>
+        static int[] ModuleDistances(MapLayout layout, int start)
+        {
+            int count = layout.modules.Count;
+            var links = new List<int>[count];
+            for (int i = 0; i < count; i++) links[i] = new List<int>();
+            for (int i = 0; i < layout.faces.Count; i++)
+            {
+                var f = layout.faces[i];
+                if (!f.Passable || f.other < 0) continue;
+                int o = layout.faces[f.other].module;
+                if (o != f.module && !links[f.module].Contains(o)) links[f.module].Add(o);
+            }
+            var dist = new int[count];
+            for (int i = 0; i < count; i++) dist[i] = -1;
+            if (start < 0 || start >= count) return dist;
+            dist[start] = 0;
+            var queue = new Queue<int>(); queue.Enqueue(start);
+            while (queue.Count > 0)
+            {
+                int m = queue.Dequeue();
+                for (int i = 0; i < links[m].Count; i++)
+                {
+                    int o = links[m][i];
+                    if (dist[o] >= 0) continue;
+                    dist[o] = dist[m] + 1;
+                    queue.Enqueue(o);
+                }
+            }
+            return dist;
+        }
+
+        /// <summary>주 경로: 마지막에 놓은 조각의 빈 변에서 다음 조각을 잇는다. 막히면 붙은 조각으로 되돌아간다 (구역 밖으로는 가지 않는다).</summary>
+        static void GrowMainPath(Context ctx)
+        {
+            var layout = ctx.layout; var Z = ctx.Z;
             var candidates = new List<int>();
-            int current = 0, backtracks = 0;
-            for (int step = 0; step < pathLength && ctx.cells < budget; step++)
+            int current = Z.firstModule, backtracks = 0;
+            for (int step = 0; step < Z.pathLength && Z.cells < Z.budget; step++)
             {
                 candidates.Clear();
                 for (int i = 0; i < layout.faces.Count; i++)
                     if (layout.faces[i].module == current && IsAttachable(ctx, i)) candidates.Add(i);
                 Shuffle(candidates, ctx.rng);
                 int placed = -1;
+                // 입구에 처음 붙는 조각도 구역의 첫 조각이다. 갈 곳이 여럿 남는 것을 먼저 찾는다
+                int need = Z.index == 0 && Z.modules == 1 ? Mathf.Max(0, Z.settings.startFreeFaces) : 0;
+                for (int i = 0; need > 0 && i < candidates.Count && placed < 0; i++)
+                    placed = TryAttach(ctx, candidates[i], need);
                 for (int i = 0; i < candidates.Count && placed < 0; i++)
                     placed = TryAttach(ctx, candidates[i]);
                 if (placed >= 0) { current = placed; continue; }
                 int parent = layout.modules[current].parent;
-                if (parent < 0 || backtracks++ >= 8) break;
+                if (parent < 0 || layout.modules[parent].zoneIndex != Z.index || backtracks++ >= 8) break;
                 current = parent;
                 step--;
             }
+        }
 
-            // 3. 곁가지: 예산을 채울 때까지 빈 변을 무작위로 골라 잇는다. 변마다 한 번만 시도하므로 반드시 끝난다.
-            // 곁가지가 뻗는 도중에 고리 잇기도 한다. 다 뻗은 뒤에는 빈 곳을 본 변이 거의 남지 않아서 이을 것이 없다.
-            // 칸 예산의 35 % 를 넘긴 뒤부터 고르게 나눠 시도한다. 이을 곳이 없었으면 조각을 조금 더 놓은 뒤에 다시 본다.
-            // 이은 길의 옆 변에서도 곁가지가 뻗는다.
+        /// <summary>
+        /// 곁가지: 구역의 칸 예산을 채울 때까지 빈 변을 무작위로 골라 잇는다. 변마다 한 번만 시도하므로 반드시 끝난다.
+        /// 뻗는 도중에 고리 잇기도 한다. 다 뻗은 뒤에는 빈 곳을 본 변이 거의 남지 않아서 이을 것이 없다.
+        /// 칸 예산의 35 % 를 넘긴 뒤부터 고르게 나눠 시도한다. 이을 곳이 없었으면 조각을 조금 더 놓은 뒤에 다시 본다.
+        /// 이은 길의 옆 변에서도 곁가지가 뻗는다.
+        /// </summary>
+        static void GrowBranches(Context ctx, int seed, int attempt)
+        {
+            var layout = ctx.layout; var Z = ctx.Z; var zone = Z.settings;
             var pool = new List<int>();
-            for (int i = 0; i < layout.faces.Count; i++) if (IsAttachable(ctx, i)) pool.Add(i);
-            var linkRng = new System.Random(Mix(seed, attempt, 4));
-            var singles = new List<int>();
-            for (int e = 0; e < ctx.shapes.Count; e++)
-                if (ctx.shapes[e] != null && ctx.shapes[e][0].cells.Count == 1
-                    && (zone.loopLinkPieces.Count == 0 || zone.loopLinkPieces.Contains(zone.modules[e].prefab))) singles.Add(e);
+            for (int i = 0; i < layout.faces.Count; i++)
+                if (ctx.ZoneOfFace(layout.faces[i]) == Z.index && IsAttachable(ctx, i)) pool.Add(i);
+            Z.linkRng = new System.Random(Mix(seed, attempt, 4 + Z.index * 16));
             int linkLo = Mathf.Max(0, Mathf.Min(zone.loopLinks.x, zone.loopLinks.y)), linkHi = Mathf.Max(zone.loopLinks.x, zone.loopLinks.y);
-            int linkTarget = linkHi > 0 && singles.Count > 0 ? linkRng.Next(linkLo, linkHi + 1) : 0;
-            float nextLinkAt = budget * 0.35f;
-            while (ctx.cells < budget && pool.Count > 0)
+            Z.linkTarget = linkHi > 0 && Z.linkSingles.Count > 0 ? Z.linkRng.Next(linkLo, linkHi + 1) : 0;
+            float nextLinkAt = Z.budget * 0.35f;
+            while (Z.cells < Z.budget && pool.Count > 0)
             {
-                if (layout.stats.loopLinks < linkTarget && ctx.cells >= nextLinkAt)
+                if (Z.linksMade < Z.linkTarget && Z.cells >= nextLinkAt)
                 {
                     int beforeLink = layout.faces.Count;
-                    if (TryLinkLoop(ctx, linkRng, singles))
+                    if (TryLink(ctx, Z.linkRng, Z, Z.index, Z.index))
                     {
+                        Z.linksMade++;
                         for (int i = beforeLink; i < layout.faces.Count; i++) if (IsAttachable(ctx, i)) pool.Add(i);
-                        nextLinkAt = Mathf.Max(ctx.cells + 1, budget * (0.35f + 0.65f * layout.stats.loopLinks / linkTarget));
+                        nextLinkAt = Mathf.Max(Z.cells + 1, Z.budget * (0.35f + 0.65f * Z.linksMade / Z.linkTarget));
                     }
-                    else nextLinkAt = ctx.cells + LinkRetryCells;
+                    else nextLinkAt = Z.cells + LinkRetryCells;
                     continue;
                 }
                 int k = ctx.rng.Next(pool.Count);
@@ -167,20 +364,26 @@ namespace DungeonProto.MapGen
                 if (TryAttach(ctx, face) < 0) continue;
                 for (int i = before; i < layout.faces.Count; i++) if (IsAttachable(ctx, i)) pool.Add(i);
             }
+        }
 
-            // 4 ~ 5. 고리와 닫기. 먼저 여러 연결부가 마주 보는 빈칸을 메우고, 맞닿은 조각끼리의 변을 정한다.
-            // 그다음 고리 잇기에서 못 채운 몫을 마저 시도하고, 남은 변을 닫는다.
-            FillGaps(ctx);
-            var loopRng = new System.Random(Mix(seed, attempt, 2));
-            ResolveFaces(ctx, loopRng, false);
-            while (layout.stats.loopLinks < linkTarget && TryLinkLoop(ctx, linkRng, singles)) { }
-            ResolveFaces(ctx, loopRng, true);
-
-            // 6. 값 계산과 검증
-            Measure(ctx);
-            Validate(ctx, budgetMin);
-            layout.hash = Hash(layout);
-            return layout;
+        /// <summary>
+        /// 구역 사이에 관문을 더 낸다 (설정의 관문 수가 2 이상인 쌍). 두 구역의 빈 변을 1칸짜리 조각의 줄로 잇는다.
+        /// 맞닿은 변끼리 바로 이어지는 경우는 ResolveFaces 가 먼저 처리한다. 자리가 없으면 내지 않는다.
+        /// </summary>
+        static void LinkExtraGates(Context ctx, List<ZoneGate> gates, System.Random rng)
+        {
+            foreach (var g in gates)
+            {
+                if (ctx.zones[g.from].firstModule < 0 || ctx.zones[g.to].firstModule < 0) continue;
+                int guard = 0;
+                while (ctx.gatesLeft[g.from, g.to] > 0 && guard++ < 8)
+                {
+                    // 길에 놓는 조각은 들어가는 쪽 구역의 것을 먼저 쓰고, 안 되면 나오는 쪽 구역의 것을 쓴다
+                    bool made = TryLink(ctx, rng, ctx.zones[g.to], g.from, g.to) || TryLink(ctx, rng, ctx.zones[g.from], g.to, g.from);
+                    if (!made) break;
+                    ctx.gatesLeft[g.from, g.to]--; ctx.gatesLeft[g.to, g.from]--;
+                }
+            }
         }
 
         // ───────────────────────────────── 모양
@@ -199,9 +402,9 @@ namespace DungeonProto.MapGen
         /// <summary>돌린 뒤의 방향. 한 번 돌리면 동 → 남 → 서 → 북 → 동 이다 (위에서 볼 때 시계 방향).</summary>
         static EdgeDir RotateDir(EdgeDir dir, int rotation) => (EdgeDir)(((int)dir + 3 * (rotation & 3)) % 4);
 
-        static ModuleShape BuildShape(MapModule prefab, int entryIndex, int rotation)
+        static ModuleShape BuildShape(MapModule prefab, int zoneIndex, int entryIndex, int rotation)
         {
-            var shape = new ModuleShape { prefab = prefab, entryIndex = entryIndex, rotation = rotation };
+            var shape = new ModuleShape { prefab = prefab, zoneIndex = zoneIndex, entryIndex = entryIndex, rotation = rotation };
             int minX = int.MaxValue, minZ = int.MaxValue;
             for (int i = 0; i < prefab.cells.Count; i++)
             {
@@ -258,7 +461,7 @@ namespace DungeonProto.MapGen
             int index = layout.modules.Count;
             var placed = new PlacedModule
             {
-                prefab = shape.prefab, entryIndex = shape.entryIndex, zoneIndex = 0,
+                prefab = shape.prefab, entryIndex = shape.entryIndex, zoneIndex = shape.zoneIndex,
                 origin = origin, rotation = shape.rotation, pivotCell = origin + shape.pivot, parent = parent,
             };
             for (int i = 0; i < shape.cells.Count; i++)
@@ -275,8 +478,10 @@ namespace DungeonProto.MapGen
                 ctx.faceAt[new FaceKey(face.cell, (int)face.dir)] = layout.faces.Count;
                 layout.faces.Add(face);
             }
-            ctx.cells += shape.cells.Count;
-            if (shape.entryIndex >= 0) ctx.counts[shape.entryIndex]++;
+            var Z = ctx.zones[shape.zoneIndex];
+            Z.cells += shape.cells.Count;
+            Z.modules++;
+            if (shape.entryIndex >= 0) Z.counts[shape.entryIndex]++;
             return index;
         }
 
@@ -300,33 +505,36 @@ namespace DungeonProto.MapGen
             return true;
         }
 
-        /// <summary>변 하나에 조각을 붙여 본다. 붙였으면 새 조각의 번호, 못 붙였으면 -1.</summary>
-        static int TryAttach(Context ctx, int faceIndex)
+        /// <summary>
+        /// 변 하나에 지금 채우는 구역의 조각을 붙여 본다. 붙였으면 새 조각의 번호, 못 붙였으면 -1.
+        /// minFreeFaces 가 0 보다 크면, 놓은 뒤에도 빈칸을 보는 변이 그만큼 남는 자리만 고른다.
+        /// </summary>
+        static int TryAttach(Context ctx, int faceIndex, int minFreeFaces = 0)
         {
-            var layout = ctx.layout;
+            var layout = ctx.layout; var Z = ctx.Z; var zone = Z.settings;
             var f = layout.faces[faceIndex];
             var target = f.cell + Steps[(int)f.dir];
             var facing = Opposite(f.dir);
 
             // 이번에는 "연결부가 더 많이 맞는 자리"를 고를지, 처음 맞는 자리에 놓을지
-            bool pickBest = ctx.rng.NextDouble() < ctx.zone.alignPreference;
+            bool pickBest = ctx.rng.NextDouble() < zone.alignPreference;
 
             // 조각은 가중치로 정한 순서대로 본다. 들어갈 수 있는 조각을 alignCandidates 종류까지 견주어
             // 점수가 가장 높은 자리에 놓는다. 종류를 전부 견주면 변이 많이 열린 조각(트인 바닥)이 늘 이겨서
             // 조각 풀의 가중치가 무너지므로, 견주는 종류의 수를 값으로 둔다.
-            int kinds = pickBest ? Mathf.Max(1, ctx.zone.alignCandidates) : 1;
+            int kinds = pickBest ? Mathf.Max(1, zone.alignCandidates) : 1;
             ModuleShape bestShape = null; var bestOrigin = Vector3Int.zero; int bestFace = -1; float bestScore = float.MinValue;
             int compared = 0;
             var order = BuildOrder(ctx);
             for (int o = 0; o < order.Count && compared < kinds; o++)
             {
-                var four = ctx.shapes[order[o]];
+                var four = Z.shapes[order[o]];
                 bool fitted = false;
                 int firstRotation = ctx.rng.Next(4);
                 for (int rr = 0; rr < 4; rr++)
                 {
                     var shape = four[(firstRotation + rr) & 3];
-                    if (ctx.cells + shape.cells.Count > ctx.budgetMax) break;
+                    if (Z.cells + shape.cells.Count > Z.budgetMax) break;
                     int firstFace = ctx.rng.Next(shape.faces.Count);
                     for (int gg = 0; gg < shape.faces.Count; gg++)
                     {
@@ -336,6 +544,7 @@ namespace DungeonProto.MapGen
                         var origin = target - g.cell;
                         if (origin.y != 0) continue;   // 조각은 언제나 바닥 층에 놓는다. 위층 연결부는 위층 변이 있는 조각하고만 맞는다
                         if (!Fits(ctx, shape, origin)) continue;
+                        if (minFreeFaces > 0 && FreeFacesAfter(ctx, shape, origin, gi) < minFreeFaces) continue;
                         if (!pickBest) return Attach(ctx, faceIndex, shape, origin, gi);
 
                         // 먼저 뽑힌 종류일수록 조금 유리하게 하고, 같은 점수끼리는 난수로 가른다
@@ -350,16 +559,16 @@ namespace DungeonProto.MapGen
         }
 
         /// <summary>
-        /// 고리를 만드는 메움. 빈칸 하나를 서로 다른 조각의 연결부(또는 개방 변) 둘 이상이 보고 있으면,
+        /// 고리를 만드는 메움. 빈칸 하나를 같은 구역의 서로 다른 조각의 연결부(또는 개방 변) 둘 이상이 보고 있으면,
         /// 그 칸에 1칸짜리 조각을 놓아 그것들을 잇는다. 둘 이상 맞는 조각과 방향이 있을 때만 놓는다.
         /// </summary>
         static void FillGaps(Context ctx)
         {
-            var zone = ctx.zone; var layout = ctx.layout;
+            var Z = ctx.Z; var zone = Z.settings; var layout = ctx.layout;
             if (zone.gapFillChance <= 0f) return;
             var singles = new List<int>();
-            for (int e = 0; e < ctx.shapes.Count; e++)
-                if (ctx.shapes[e] != null && ctx.shapes[e][0].cells.Count == 1) singles.Add(e);
+            for (int e = 0; e < Z.shapes.Count; e++)
+                if (Z.shapes[e] != null && Z.shapes[e][0].cells.Count == 1) singles.Add(e);
             if (singles.Count == 0) return;
 
             var facing = new int[4];
@@ -375,6 +584,7 @@ namespace DungeonProto.MapGen
                             facing[d] = -1;
                             if (!ctx.faceAt.TryGetValue(new FaceKey(c + Steps[d], (d + 2) % 4), out int fi)) continue;
                             var nf = layout.faces[fi];
+                            if (ctx.ZoneOfFace(nf) != Z.index) continue;
                             if (nf.result != FaceResult.Pending || (nf.kind != EdgeKind.Socket && nf.kind != EdgeKind.Open)) continue;
                             facing[d] = fi; found++;
                             if (firstModule < 0) firstModule = nf.module; else if (nf.module != firstModule) distinct = true;
@@ -387,10 +597,10 @@ namespace DungeonProto.MapGen
                         {
                             int e = singles[s];
                             var entry = zone.modules[e];
-                            if (entry.maxCount > 0 && ctx.counts[e] >= entry.maxCount) continue;
+                            if (entry.maxCount > 0 && Z.counts[e] >= entry.maxCount) continue;
                             for (int r = 0; r < 4; r++)
                             {
-                                var shape = ctx.shapes[e][r];
+                                var shape = Z.shapes[e][r];
                                 int matches = 0; float score = 0f;
                                 for (int d = 0; d < 4; d++)
                                 {
@@ -448,6 +658,7 @@ namespace DungeonProto.MapGen
         /// 이 자리에 놓았을 때 이미 놓인 조각들과 얼마나 잘 맞는지.
         /// 붙이는 변 말고도 마주 보게 되는 변이 이어질 수 있으면 점수를 주고(고리가 생길 자리),
         /// 연결부가 벽이나 맞지 않는 유형을 보게 되면 점수를 깎는다(막음이 생길 자리).
+        /// 다른 구역의 조각과는 이어지지 않으므로 맞지 않는 것으로 친다.
         /// </summary>
         static float Score(Context ctx, ModuleShape shape, Vector3Int origin, int attachFace)
         {
@@ -461,7 +672,7 @@ namespace DungeonProto.MapGen
                 if (!layout.occupancy.ContainsKey(n)) continue;
                 if (!ctx.faceAt.TryGetValue(new FaceKey(n, (int)Opposite(sf.dir)), out int gi)) continue;
                 var g = layout.faces[gi];
-                if (Compatible(sf.kind, sf.socket, g.kind, g.socket))
+                if (ctx.ZoneOfFace(g) == shape.zoneIndex && Compatible(sf.kind, sf.socket, g.kind, g.socket))
                 {
                     // 문이 이어질 자리를 높이 친다. 트인 변끼리는 조금만 친다 (트인 바닥이 뭉치기만 하는 것을 막는다)
                     score += sf.kind == EdgeKind.Open && g.kind == EdgeKind.Open ? 0.1f : 1f;
@@ -478,16 +689,16 @@ namespace DungeonProto.MapGen
         /// <summary>조각을 시도할 순서. 아직 최소 개수를 못 채운 조각이 먼저이고, 나머지는 가중치대로 섞는다.</summary>
         static List<int> BuildOrder(Context ctx)
         {
-            var zone = ctx.zone;
+            var Z = ctx.Z; var zone = Z.settings;
             var order = new List<int>();
             var rest = new List<int>();
             for (int e = 0; e < zone.modules.Count; e++)
             {
                 var entry = zone.modules[e];
-                if (ctx.shapes[e] == null) continue;
-                if (entry.maxCount > 0 && ctx.counts[e] >= entry.maxCount) continue;
-                // 반드시 나와야 하는 조각은 먼저 시도한다. 다만 입구에 바로 붙지 않도록 조각이 몇 개 놓인 뒤부터다
-                if (ctx.counts[e] < entry.minCount && ctx.layout.modules.Count >= RequiredAfterModules) order.Add(e);
+                if (Z.shapes[e] == null) continue;
+                if (entry.maxCount > 0 && Z.counts[e] >= entry.maxCount) continue;
+                // 반드시 나와야 하는 조각은 먼저 시도한다. 다만 구역의 들머리에 바로 붙지 않도록 조각이 몇 개 놓인 뒤부터다
+                if (Z.counts[e] < entry.minCount && Z.modules >= RequiredAfterModules) order.Add(e);
                 else if (entry.weight > 0f) rest.Add(e);
             }
             while (rest.Count > 0)
@@ -510,7 +721,7 @@ namespace DungeonProto.MapGen
         /// <summary>고리 잇기에서 이을 곳을 못 찾았을 때, 이만큼의 칸이 더 놓인 뒤에 다시 시도한다.</summary>
         const int LinkRetryCells = 6;
 
-        /// <summary>반드시 나와야 하는 조각을 먼저 시도하기 시작하는 시점 (그때까지 놓인 조각 수).</summary>
+        /// <summary>반드시 나와야 하는 조각을 먼저 시도하기 시작하는 시점 (그때까지 구역에 놓인 조각 수).</summary>
         const int RequiredAfterModules = 4;
 
         static void Shuffle(List<int> list, System.Random rng)
@@ -525,8 +736,9 @@ namespace DungeonProto.MapGen
         // ───────────────────────────────── 고리와 닫기
 
         /// <summary>
-        /// 아직 정해지지 않은 변을 모두 정한다.
+        /// 아직 정해지지 않은 변을 정한다.
         /// 이미 놓인 조각끼리 마주 본 변은 개방끼리면 열고, 연결부가 끼어 있으면 확률(loopChance)로 잇는다. 이것이 고리가 된다.
+        /// 다른 구역의 조각과는 잇지 않는다. 설정에서 관문을 더 낼 수 있는 구역 쌍이면 관문으로 잇는다.
         /// 빈 곳을 본 연결부는 막고, 빈 곳을 본 개방 변과 가로막이에는 벽을 세운다.
         /// closeVoid 가 false 면 맞닿은 조각끼리의 변만 정하고, 빈 곳을 본 변은 남겨 둔다 (고리 잇기가 쓴다).
         /// </summary>
@@ -550,10 +762,30 @@ namespace DungeonProto.MapGen
                 }
                 var g = layout.faces[gi];
                 f.other = gi; g.other = i;
+                int zf = ctx.ZoneOfFace(f), zg = ctx.ZoneOfFace(g);
+                bool bothOpen = f.kind == EdgeKind.Open && g.kind == EdgeKind.Open;
                 if (Compatible(f.kind, f.socket, g.kind, g.socket))
                 {
-                    if (f.kind == EdgeKind.Open && g.kind == EdgeKind.Open) { f.result = g.result = FaceResult.OpenLink; continue; }
-                    if (loopRng.NextDouble() < ctx.zone.loopChance) { f.result = g.result = FaceResult.Connected; continue; }
+                    if (zf == zg)
+                    {
+                        if (bothOpen) { f.result = g.result = FaceResult.OpenLink; continue; }
+                        if (loopRng.NextDouble() < ctx.zones[zf].settings.loopChance) { f.result = g.result = FaceResult.Connected; continue; }
+                    }
+                    else if (ctx.gatesLeft[zf, zg] > 0 && f.cell.y == 0)
+                    {
+                        // 맞닿은 두 구역 사이에 관문을 하나 더 낸다
+                        f.result = g.result = bothOpen ? FaceResult.OpenLink : FaceResult.Connected;
+                        f.gate = g.gate = true;
+                        ctx.gatesLeft[zf, zg]--; ctx.gatesLeft[zg, zf]--;
+                        continue;
+                    }
+                    else if (bothOpen)
+                    {
+                        // 서로 다른 구역의 트인 변이 맞닿았다. 한쪽이 벽을 세운다
+                        f.result = f.cell.y > 0 ? FaceResult.Barrier : FaceResult.Closure;
+                        g.result = FaceResult.Faced;
+                        continue;
+                    }
                 }
                 f.result = Alone(f.kind);
                 g.result = Alone(g.kind);
@@ -561,14 +793,18 @@ namespace DungeonProto.MapGen
         }
 
         /// <summary>
-        /// 고리 잇기 한 번. 빈 곳을 본 채 남아 있는 연결부(또는 개방 변) 둘을 골라, 그 사이의 빈칸에 1칸짜리 조각을 줄지어 놓아 잇는다.
-        /// 조각을 가지처럼 뻗어 놓기만 하면 맵이 나무 모양이 되어, 갈림에서 들어간 길로 되돌아 나와야 한다.
-        /// 이미 가까이 이어진 두 곳은 잇지 않고(loopLinkMinDetour), 멀리 돌아가야 했던 두 곳을 먼저 잇는다. 그래야 돌아가는 길이 생긴다.
-        /// 이었으면 true.
+        /// 길 잇기 한 번. 빈 곳을 본 채 남아 있는 연결부(또는 개방 변) 둘을 골라, 그 사이의 빈칸에 1칸짜리 조각을 줄지어 놓아 잇는다.
+        /// zoneA 의 변에서 시작해 zoneB 의 변에 닿는다. 길에 놓는 조각은 pieces 구역의 것이다.
+        ///
+        /// 같은 구역 안(zoneA == zoneB)에서는 고리 잇기다. 조각을 가지처럼 뻗어 놓기만 하면 맵이 나무 모양이 되어,
+        /// 갈림에서 들어간 길로 되돌아 나와야 한다. 이미 가까이 이어진 두 곳은 잇지 않고(loopLinkMinDetour),
+        /// 멀리 돌아가야 했던 두 곳을 먼저 잇는다. 그래야 돌아가는 길이 생긴다.
+        /// 구역이 다르면 관문을 하나 더 내는 것이다. 이었으면 true.
         /// </summary>
-        static bool TryLinkLoop(Context ctx, System.Random rng, List<int> singles)
+        static bool TryLink(Context ctx, System.Random rng, ZoneState pieces, int zoneA, int zoneB)
         {
-            var zone = ctx.zone; var layout = ctx.layout;
+            var zone = pieces.settings; var layout = ctx.layout;
+            if (pieces.linkSingles.Count == 0) return false;
             int maxCells = Mathf.Max(1, zone.loopLinkMaxCells);
             int minDetour = Mathf.Max(2, zone.loopLinkMinDetour);
 
@@ -586,8 +822,8 @@ namespace DungeonProto.MapGen
 
             var open = new List<int>();
             for (int i = 0; i < layout.faces.Count; i++)
-                if (layout.faces[i].cell.y == 0 && IsAttachable(ctx, i)) open.Add(i);
-            if (open.Count < 2) return false;
+                if (layout.faces[i].cell.y == 0 && ctx.ZoneOfFace(layout.faces[i]) == zoneA && IsAttachable(ctx, i)) open.Add(i);
+            if (open.Count < (zoneA == zoneB ? 2 : 1)) return false;
             Shuffle(open, rng);
 
             var dist = new int[count];
@@ -636,7 +872,7 @@ namespace DungeonProto.MapGen
                         if (ctx.faceAt.TryGetValue(new FaceKey(n, (d + 2) % 4), out int bi))
                         {
                             var b = layout.faces[bi];
-                            if (b.module == a.module || !IsAttachable(ctx, bi)) continue;
+                            if (b.module == a.module || ctx.ZoneOfFace(b) != zoneB || !IsAttachable(ctx, bi)) continue;
                             int detour = dist[b.module] < 0 ? 99 : dist[b.module];
                             if (detour < minDetour) continue;
                             float score = Mathf.Min(detour, 14) - length * 0.75f + (float)rng.NextDouble() * 2f;
@@ -644,7 +880,7 @@ namespace DungeonProto.MapGen
                             path.Clear();
                             for (var p = c; ; p = cameFrom[p]) { path.Add(p); if (p == start) break; }
                             path.Reverse();
-                            if (!PlanLoopLink(ctx, singles, a, b, path, plan, rng)) continue;
+                            if (!PlanLink(pieces, a, b, path, plan, rng)) continue;
                             bestScore = score; bestA = ai; bestB = bi;
                             bestPath.Clear(); bestPath.AddRange(path);
                             bestPlan.Clear(); bestPlan.AddRange(plan);
@@ -675,8 +911,8 @@ namespace DungeonProto.MapGen
                     if ((int)bestPlan[i].faces[k].dir == inDir) inFace = faceBase + k;
                     if ((int)bestPlan[i].faces[k].dir == outDir) outFace = faceBase + k;
                 }
-                Join(layout, previousFace, inFace);
-                if (i + 1 == bestPath.Count) Join(layout, outFace, bestB);
+                Join(ctx, previousFace, inFace);
+                if (i + 1 == bestPath.Count) Join(ctx, outFace, bestB);
                 previousFace = outFace;
                 parent = index;
             }
@@ -701,23 +937,25 @@ namespace DungeonProto.MapGen
 
         static bool IsPassable(EdgeKind kind) => kind == EdgeKind.Socket || kind == EdgeKind.Open;
 
-        /// <summary>마주 본 두 변을 잇는다 (고리로 이은 것이라 treeLink 는 두지 않는다).</summary>
-        static void Join(MapLayout layout, int faceA, int faceB)
+        /// <summary>마주 본 두 변을 잇는다 (고리로 이은 것이라 treeLink 는 두지 않는다). 구역이 다르면 관문이다.</summary>
+        static void Join(Context ctx, int faceA, int faceB)
         {
+            var layout = ctx.layout;
             var a = layout.faces[faceA]; var b = layout.faces[faceB];
             bool bothOpen = a.kind == EdgeKind.Open && b.kind == EdgeKind.Open;
             a.result = b.result = bothOpen ? FaceResult.OpenLink : FaceResult.Connected;
             a.other = faceB; b.other = faceA;
+            if (ctx.ZoneOfFace(a) != ctx.ZoneOfFace(b)) a.gate = b.gate = true;
         }
 
         /// <summary>
-        /// 고리 잇기의 길(칸의 줄)에 놓을 1칸짜리 조각과 방향을 칸마다 고른다. 놓을 수 없으면 false.
+        /// 잇는 길(칸의 줄)에 놓을 1칸짜리 조각과 방향을 칸마다 고른다. 놓을 수 없으면 false.
         /// 길을 따라 앞뒤로 지나갈 수 있어야 하고, 앞뒤의 변과 맞아야 한다. 옆이 막힌 것(확률 loopLinkSideChance 로는 옆이 하나 트인 것),
         /// 앞뒤와 같은 종류(개방끼리, 연결부끼리)인 것, 앞 칸과 같은 조각인 것을 먼저 고른다.
         /// </summary>
-        static bool PlanLoopLink(Context ctx, List<int> singles, PlacedFace a, PlacedFace b, List<Vector3Int> path, List<ModuleShape> plan, System.Random rng)
+        static bool PlanLink(ZoneState pieces, PlacedFace a, PlacedFace b, List<Vector3Int> path, List<ModuleShape> plan, System.Random rng)
         {
-            var zone = ctx.zone;
+            var zone = pieces.settings;
             plan.Clear();
             EdgeKind prevKind = a.kind; SocketType prevSocket = a.socket; int prevEntry = -1;
             int prevDir = (int)a.dir;   // 앞 변이 보는 방향. 이 칸에서 보면 반대쪽이 들어오는 변이다
@@ -728,19 +966,19 @@ namespace DungeonProto.MapGen
                 int outDir = last ? ((int)b.dir + 2) % 4 : DirBetween(path[i], path[i + 1]);
                 ModuleShape best = null; float bestScore = float.MinValue; ShapeFace bestOut = null;
                 int wantSides = rng.NextDouble() < zone.loopLinkSideChance ? 1 : 0;
-                for (int s = 0; s < singles.Count; s++)
+                for (int s = 0; s < pieces.linkSingles.Count; s++)
                 {
-                    int e = singles[s];
+                    int e = pieces.linkSingles[s];
                     var entry = zone.modules[e];
                     if (entry.maxCount > 0)
                     {
-                        int used = ctx.counts[e];
+                        int used = pieces.counts[e];
                         for (int k = 0; k < plan.Count; k++) if (plan[k].entryIndex == e) used++;
                         if (used >= entry.maxCount) continue;
                     }
                     for (int r = 0; r < 4; r++)
                     {
-                        var shape = ctx.shapes[e][r];
+                        var shape = pieces.shapes[e][r];
                         var fin = FaceToward(shape, inDir); var fout = FaceToward(shape, outDir);
                         if (fin == null || fout == null || !IsPassable(fin.kind) || !IsPassable(fout.kind)) continue;
                         if (!Compatible(fin.kind, fin.socket, prevKind, prevSocket)) continue;
@@ -792,6 +1030,7 @@ namespace DungeonProto.MapGen
                 if (f.kind == EdgeKind.Socket) { stats.sockets++; if (f.result == FaceResult.Blocked) stats.blockedSockets++; }
                 if (f.result == FaceResult.Closure) stats.closures++;
                 if (!f.Passable || f.other < 0) continue;
+                if (f.gate && f.other > i) stats.gates++;
                 int other = layout.faces[f.other].module;
                 if (other != f.module && !links[f.module].Contains(other)) links[f.module].Add(other);
             }
@@ -812,14 +1051,22 @@ namespace DungeonProto.MapGen
                 }
             }
 
-            int pairs = 0;
+            int pairs = 0, total = 0;
             for (int i = 0; i < count; i++)
             {
                 pairs += links[i].Count;
                 stats.deepest = Mathf.Max(stats.deepest, layout.modules[i].depth);
+                if (layout.modules[i].prefab != null && layout.modules[i].prefab.isLandmark) stats.landmarks++;
+            }
+            stats.zoneCells = new int[ctx.zones.Length];
+            stats.zoneModules = new int[ctx.zones.Length];
+            for (int z = 0; z < ctx.zones.Length; z++)
+            {
+                stats.zoneCells[z] = ctx.zones[z].cells; stats.zoneModules[z] = ctx.zones[z].modules;
+                total += ctx.zones[z].cells;
             }
             stats.modules = count;
-            stats.cells = ctx.cells;
+            stats.cells = total;
             stats.links = pairs / 2;
             stats.moduleLoops = stats.links - (count - 1);
             for (int i = 1; i < count; i++) if (links[i].Count == 1) stats.moduleDeadEnds++;
@@ -893,18 +1140,25 @@ namespace DungeonProto.MapGen
             return total;
         }
 
-        static void Validate(Context ctx, int budgetMin)
+        static void Validate(Context ctx)
         {
             var layout = ctx.layout; var settings = ctx.settings; var stats = layout.stats;
             int unreachable = 0;
             for (int i = 0; i < layout.modules.Count; i++) if (layout.modules[i].depth < 0) unreachable++;
             if (unreachable > 0) layout.problems.Add($"입구에서 닿지 않는 조각이 {unreachable}개 있다.");
-            if (stats.cells < budgetMin) layout.problems.Add($"칸 수 {stats.cells}이(가) 구역 예산의 최소값 {budgetMin}보다 적다.");
-            for (int e = 0; e < ctx.zone.modules.Count; e++)
+            bool many = ctx.zones.Length > 1;
+            for (int z = 0; z < ctx.zones.Length; z++)
             {
-                var entry = ctx.zone.modules[e];
-                if (entry != null && entry.prefab != null && ctx.counts[e] < entry.minCount)
-                    layout.problems.Add($"조각 '{entry.prefab.name}'이(가) {ctx.counts[e]}개뿐이다. 최소 {entry.minCount}개가 나와야 한다.");
+                var Z = ctx.zones[z];
+                if (Z.firstModule < 0) continue;   // 놓지 못한 구역은 이미 적었다
+                string who = many ? $"구역 '{Z.settings.label}'의 " : "";
+                if (Z.cells < Z.budgetMin) layout.problems.Add($"{who}칸 수 {Z.cells}이(가) 구역 예산의 최소값 {Z.budgetMin}보다 적다.");
+                for (int e = 0; e < Z.settings.modules.Count; e++)
+                {
+                    var entry = Z.settings.modules[e];
+                    if (entry != null && entry.prefab != null && Z.counts[e] < entry.minCount)
+                        layout.problems.Add($"{who}조각 '{entry.prefab.name}'이(가) {Z.counts[e]}개뿐이다. 최소 {entry.minCount}개가 나와야 한다.");
+                }
             }
             if (stats.loops < settings.minLoops) layout.problems.Add($"고리 {stats.loops}개가 최소값 {settings.minLoops}보다 적다.");
             if (settings.minLoopModuleRatio > 0f && stats.LoopModuleRatio < settings.minLoopModuleRatio)
