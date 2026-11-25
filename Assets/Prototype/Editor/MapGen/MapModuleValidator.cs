@@ -299,8 +299,10 @@ namespace DungeonProto.MapGen.EditorTools
             float tol = module.grid != null ? module.grid.floorTolerance : 0.3f;
             float cs = module.CellSize;
             var offsets = new[] { Vector2.zero, new Vector2(-0.25f, -0.25f), new Vector2(0.25f, -0.25f), new Vector2(-0.25f, 0.25f), new Vector2(0.25f, 0.25f) };
+            int upperWithout = 0, upperTotal = 0;
             foreach (var cell in module.cells)
             {
+                if (cell.y > 0) upperTotal++;
                 float floorY = cell.y * module.LevelHeight;
                 int found = 0; float nearest = float.MaxValue;
                 foreach (var o in offsets)
@@ -319,8 +321,10 @@ namespace DungeonProto.MapGen.EditorTools
                 if (found > 0) continue;
                 string near = nearest == float.MaxValue ? "아래에 아무것도 없다" : $"가장 가까운 면이 층 높이보다 {nearest:+0.##;-0.##} m";
                 if (cell.y == 0) Add(issues, IssueLevel.Error, $"0층 ({cell.x}, {cell.z}) 칸에 바닥이 없다 ({near}). 바닥의 윗면은 높이 0 에 와야 한다.");
-                else Add(issues, IssueLevel.Info, $"{cell.y}층 ({cell.x}, {cell.z}) 칸에 바닥이 없다 ({near}). 뚫려 있는 곳이면 괜찮다.");
+                else upperWithout++;
             }
+            if (upperWithout > 0)
+                Add(issues, IssueLevel.Info, $"위층 칸 {upperTotal}개 가운데 {upperWithout}개에는 층 높이의 바닥이 없다. 뚫려 있는 곳이면 괜찮다.");
         }
 
         /// <summary>연결부 구멍과 개방 변이 실제로 비어 있는지, 벽과 가로막이가 실제로 막혀 있는지 본다.</summary>
