@@ -78,6 +78,17 @@ namespace DungeonProto.MapGen
         public int loops;
         /// <summary>문이 하나뿐인 공간의 수 (입구가 있는 공간 제외).</summary>
         public int deadEnds;
+        /// <summary>조각 기준 고리. 이어진 조각 쌍 - (조각 수 - 1). 트인 변으로 이어진 통로망의 고리까지 센다.</summary>
+        public int moduleLoops;
+        /// <summary>이어진 조각이 하나뿐인 조각의 수 (입구 제외).</summary>
+        public int moduleDeadEnds;
+        /// <summary>
+        /// 고리 위에 있는 조각의 수. 그 조각을 지나 다른 길로 돌아올 수 있다는 뜻이다.
+        /// 나머지 조각은 들어간 길로 되돌아 나와야 한다. 이 비율이 낮으면 길이 한 방향으로만 나 있다고 느낀다.
+        /// </summary>
+        public int loopModules;
+        /// <summary>고리 잇기로 놓은 길의 수와 그 길에 쓴 칸의 수.</summary>
+        public int loopLinks, loopLinkCells;
         public int sockets, blockedSockets;
         /// <summary>입구에서 가장 먼 조각까지 거치는 조각 수.</summary>
         public int deepest;
@@ -87,10 +98,12 @@ namespace DungeonProto.MapGen
         public float generateMs;
 
         public float BlockedSocketRatio => sockets > 0 ? (float)blockedSockets / sockets : 0f;
+        public float LoopModuleRatio => modules > 0 ? (float)loopModules / modules : 0f;
 
         public override string ToString()
         {
-            return $"조각 {modules}, 칸 {cells}, 공간 {spaces}, 문 {doors}, 고리 {loops}, 막다른 끝 {deadEnds}, " +
+            return $"조각 {modules}, 칸 {cells}, 공간 {spaces}, 문 {doors}, 고리 {loops} (조각 기준 {moduleLoops}), 막다른 끝 {deadEnds} (조각 기준 {moduleDeadEnds}), " +
+                   $"고리 위의 조각 {loopModules} ({LoopModuleRatio * 100f:0}%), 고리 잇기 {loopLinks}, " +
                    $"연결부 {sockets} (막힘 {blockedSockets}, {BlockedSocketRatio * 100f:0}%), 가장 깊은 곳 {deepest}, 벽 세움 {closures}, 계산 {generateMs:0.0} ms";
         }
     }

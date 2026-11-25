@@ -54,6 +54,16 @@ namespace DungeonProto.MapGen
         [Range(1, 6)] public int alignCandidates = 3;
         [Tooltip("서로 다른 조각의 연결부 둘 이상이 마주 보는 빈칸을 1칸짜리 조각(복도)으로 메울 확률. 메운 자리가 고리가 된다. 메움 조각은 칸 예산에 넣지 않는다.")]
         [Range(0f, 1f)] public float gapFillChance = 0.5f;
+        [Tooltip("고리 잇기로 만들 길의 수의 범위 (최소, 최대). 곁가지를 뻗는 도중에, 빈 곳을 본 채 남은 연결부(또는 개방 변) 둘을 1칸짜리 조각의 줄로 이어 돌아가는 길을 만든다. 둘 다 0 이면 하지 않는다. 잇는 조각도 칸 예산에 들어간다.")]
+        public Vector2Int loopLinks = Vector2Int.zero;
+        [Tooltip("고리 잇기에서 잇는 길의 최대 길이(칸).")]
+        [Range(1, 8)] public int loopLinkMaxCells = 4;
+        [Tooltip("고리 잇기에서, 이미 이 조각 수 안으로 갈 수 있는 두 곳은 잇지 않는다. 클수록 크게 도는 고리만 생긴다.")]
+        [Min(2)] public int loopLinkMinDetour = 5;
+        [Tooltip("고리 잇기의 길에 놓을 1칸짜리 조각. 조각 풀에 든 것이어야 한다. 비우면 조각 풀의 1칸짜리 조각을 모두 쓴다.")]
+        public List<MapModule> loopLinkPieces = new List<MapModule>();
+        [Tooltip("고리 잇기의 길에서, 칸마다 옆이 하나 트인 조각(세 갈래)을 고를 확률. 트인 옆에서 곁가지가 뻗거나 다른 길과 이어진다. 0 이면 옆이 막힌 조각만 쓴다. 조각 풀에 세 갈래 조각이 있어야 한다.")]
+        [Range(0f, 1f)] public float loopLinkSideChance = 0.3f;
 
         // 아래 모양 프리팹의 규칙: 원점이 변의 가운데(그 층의 바닥 높이)이고, 로컬 +Z 가 조각 안쪽을 본다. 폭은 한 칸이다.
         [Header("모양 (비우면 상자로 대신한다)")]

@@ -27,6 +27,8 @@ namespace DungeonProto.MapGen
         [Min(1)] public int maxAttempts = 20;
         [Tooltip("고리 수의 최소값. 이보다 적으면 다시 만든다.")]
         [Min(0)] public int minLoops;
+        [Tooltip("고리 위에 있는 조각의 비율의 최소값. 이보다 낮으면 다시 만든다. 0 이면 보지 않는다. 이 비율이 낮은 맵은 나무 모양이라, 갈림에서 들어간 길로 되돌아 나와야 한다.")]
+        [Range(0f, 1f)] public float minLoopModuleRatio;
         [Tooltip("막다른 끝 수의 최대값. 0 이면 보지 않는다.")]
         [Min(0)] public int maxDeadEnds;
         [Tooltip("막힌 연결부 비율의 최대값. 1 이면 보지 않는다.")]

@@ -51,6 +51,11 @@ namespace DungeonProto.MapGen.EditorTools
                 Line(sb, "칸 수", valid.Select(l => (float)l.stats.cells));
                 Line(sb, "고리", valid.Select(l => (float)l.stats.loops));
                 Line(sb, "막다른 끝", valid.Select(l => (float)l.stats.deadEnds));
+                Line(sb, "공간", valid.Select(l => (float)l.stats.spaces));
+                Line(sb, "고리 (조각 기준)", valid.Select(l => (float)l.stats.moduleLoops));
+                Line(sb, "막다른 끝 (조각 기준)", valid.Select(l => (float)l.stats.moduleDeadEnds));
+                Line(sb, "고리 위의 조각(%)", valid.Select(l => l.stats.LoopModuleRatio * 100f));
+                Line(sb, "고리 잇기", valid.Select(l => (float)l.stats.loopLinks));
                 Line(sb, "가장 깊은 곳", valid.Select(l => (float)l.stats.deepest));
                 Line(sb, "막힌 연결부(%)", valid.Select(l => l.stats.BlockedSocketRatio * 100f));
                 Line(sb, "벽 세움", valid.Select(l => (float)l.stats.closures));
