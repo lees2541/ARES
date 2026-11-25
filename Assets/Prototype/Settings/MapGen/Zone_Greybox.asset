@@ -1,0 +1,67 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: d3f4ce8612670054db3103b8522ba8ee, type: 3}
+  m_Name: Zone_Greybox
+  m_EditorClassIdentifier: Assembly-CSharp::DungeonProto.MapGen.ZoneSettings
+  label: "\uADF8\uB808\uC774\uBC15\uC2A4"
+  color: {r: 0.6, g: 0.8, b: 1, a: 1}
+  modules:
+  - prefab: {fileID: 2146993078112059284, guid: 084c787cfd41fd541956a105b3e62a44, type: 3}
+    weight: 2
+    minCount: 0
+    maxCount: 0
+  - prefab: {fileID: 2164097441266313276, guid: 8605409d9deb14849970917fb12c1a51, type: 3}
+    weight: 2
+    minCount: 0
+    maxCount: 0
+  - prefab: {fileID: 6635519341196554136, guid: 9ca21f4efe279db47adf68d54e190c56, type: 3}
+    weight: 1.5
+    minCount: 0
+    maxCount: 0
+  - prefab: {fileID: 8375949559833126111, guid: 6662ece7dd935ed41be640fbea5549b9, type: 3}
+    weight: 1
+    minCount: 0
+    maxCount: 0
+  - prefab: {fileID: 8797795351425316386, guid: 109a1e1cd6e46ab4399572417e29ccbe, type: 3}
+    weight: 3
+    minCount: 0
+    maxCount: 0
+  - prefab: {fileID: 1511665242383772027, guid: 2def13a0625d7184fabd6692295d8c12, type: 3}
+    weight: 1
+    minCount: 0
+    maxCount: 0
+  - prefab: {fileID: 7632451528290292839, guid: 99cbed4387dccd448a5e5c02b24dbc87, type: 3}
+    weight: 2.5
+    minCount: 0
+    maxCount: 0
+  - prefab: {fileID: 842333348804352005, guid: 048aeac73857f8546bc0892fcecb3981, type: 3}
+    weight: 1
+    minCount: 1
+    maxCount: 2
+  - prefab: {fileID: 3706467946048029882, guid: 13a49465a2ac0f84dbdec7d883b8abb8, type: 3}
+    weight: 1.5
+    minCount: 0
+    maxCount: 0
+  - prefab: {fileID: 2344260612661046747, guid: 9f53358e2c8d90040a20e7cd20d3f694, type: 3}
+    weight: 1.5
+    minCount: 0
+    maxCount: 0
+  - prefab: {fileID: 3592086973940648422, guid: 77f4d3e456ab64540968b7f0271bad25, type: 3}
+    weight: 1.5
+    minCount: 0
+    maxCount: 0
+  cellBudget: {x: 120, y: 180}
+  mainPathLength: {x: 8, y: 12}
+  alignPreference: 0.8
+  alignCandidates: 3
+  gapFillChance: 0.5
+  loopChance: 0.7

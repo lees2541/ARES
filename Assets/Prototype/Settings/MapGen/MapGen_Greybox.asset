@@ -1,0 +1,27 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 001e0daecc0428c4689bbb69a299828c, type: 3}
+  m_Name: MapGen_Greybox
+  m_EditorClassIdentifier: Assembly-CSharp::DungeonProto.MapGen.MapGenSettings
+  grid: {fileID: 11400000, guid: 4e9f54f574b296346b8afca628fb44bb, type: 2}
+  seed: 1234
+  sizeInCells: {x: 24, y: 1, z: 24}
+  entrance: {fileID: 8899484925763167628, guid: 0970db7a87d2cfb4fa69821f5b3ab6e5, type: 3}
+  zones:
+  - {fileID: 11400000, guid: 4cc0a204d94e2cb43aa3da91af03c6f2, type: 2}
+  maxAttempts: 20
+  minLoops: 0
+  maxDeadEnds: 0
+  maxBlockedSocketRatio: 1
+  closureWallHeight: 3
+  closureMaterial: {fileID: 2100000, guid: 564bf83a373808c48b92ef1ff72f434c, type: 2}
+  blockerMaterial: {fileID: 2100000, guid: 4fdd1eff202936c4a89ca3927d9baa27, type: 2}
