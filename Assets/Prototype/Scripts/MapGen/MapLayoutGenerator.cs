@@ -673,6 +673,8 @@ namespace DungeonProto.MapGen
                         if (origin.y != 0) continue;
                         if (!Fits(ctx, shape, origin)) continue;
                         if (minFreeFaces > 0 && FreeFacesAfter(ctx, shape, origin, gi) < minFreeFaces) continue;
+                        // 곧은 통로 조각이 한 줄로 너무 길게 이어지지 않게 한다
+                        if (zone.maxStraightRun > 0 && IsStraightPiece(shape, (int)facing) && StraightRunBehind(ctx, f) >= zone.maxStraightRun) continue;
                         if (!pickBest) return Attach(ctx, faceIndex, shape, origin, gi);
 
                         // 먼저 뽑힌 종류일수록 조금 유리하게 하고, 같은 점수끼리는 난수로 가른다
@@ -684,6 +686,47 @@ namespace DungeonProto.MapGen
                 if (fitted) compared++;
             }
             return bestShape != null ? Attach(ctx, faceIndex, bestShape, bestOrigin, bestFace) : -1;
+        }
+
+        /// <summary>
+        /// 1칸짜리이고, dir 쪽과 그 맞은편이 모두 트여서 길이 곧게 지나가는 조각인지.
+        /// 옆이 더 트인 조각(세 갈래, 네 갈래)도 곧게 지나가면 친다. 옆이 막히면 곧은 복도로 보이기 때문이다.
+        /// </summary>
+        static bool IsStraightPiece(ModuleShape shape, int dir)
+        {
+            if (shape.cells.Count != 1) return false;
+            bool front = false, back = false;
+            for (int i = 0; i < shape.faces.Count; i++)
+            {
+                if (!IsPassable(shape.faces[i].kind)) continue;
+                if ((int)shape.faces[i].dir == dir) front = true;
+                if ((int)shape.faces[i].dir == (dir + 2) % 4) back = true;
+            }
+            return front && back;
+        }
+
+        /// <summary>변 f 의 조각에서 뒤로 거슬러 가며, 길이 곧게 지나가는 1칸짜리 조각이 한 줄로 몇 개 이어져 있는지 센다.</summary>
+        static int StraightRunBehind(Context ctx, PlacedFace f)
+        {
+            var layout = ctx.layout;
+            int run = 0; int dir = (int)f.dir; int module = f.module;
+            for (int guard = 0; guard < 32; guard++)
+            {
+                var pm = layout.modules[module];
+                if (pm.cells.Count != 1) break;
+                bool front = false; PlacedFace back = null;
+                for (int d = 0; d < 4; d++)
+                {
+                    if (!ctx.faceAt.TryGetValue(new FaceKey(pm.cells[0], d), out int fi) || !IsPassable(layout.faces[fi].kind)) continue;
+                    if (d == dir) front = true;
+                    if (d == (dir + 2) % 4) back = layout.faces[fi];
+                }
+                if (!front || back == null) break;
+                run++;
+                if (!back.Passable || back.other < 0) break;
+                module = layout.faces[back.other].module;
+            }
+            return run;
         }
 
         /// <summary>
@@ -896,7 +939,7 @@ namespace DungeonProto.MapGen
                 bool walled = f.cell.y > 0 && WallBetweenBelow(ctx, f.cell, (int)f.dir);
                 if (!walled && Compatible(f.kind, f.socket, g.kind, g.socket))
                 {
-                    if (zf == zg)
+                    if (zf == zg && !TooStraight(ctx, f, g, ctx.zones[zf].settings.maxStraightRun))
                     {
                         if (bothOpen) { f.result = g.result = FaceResult.OpenLink; continue; }
                         if (loopRng.NextDouble() < ctx.zones[zf].settings.loopChance) { f.result = g.result = FaceResult.Connected; continue; }
@@ -1010,6 +1053,7 @@ namespace DungeonProto.MapGen
                             path.Clear();
                             for (var p = c; ; p = cameFrom[p]) { path.Add(p); if (p == start) break; }
                             path.Reverse();
+                            if (zone.maxStraightRun > 0 && LongestStraightInPath(ctx, a, b, path) > zone.maxStraightRun) continue;
                             if (!PlanLink(pieces, a, b, path, plan, rng)) continue;
                             bestScore = score; bestA = ai; bestB = bi;
                             bestPath.Clear(); bestPath.AddRange(path);
@@ -1050,6 +1094,34 @@ namespace DungeonProto.MapGen
             layout.stats.loopLinkCells += bestPath.Count;
             return true;
         }
+
+        /// <summary>
+        /// 잇는 길에서 곧게 이어지는 칸의 가장 긴 줄. 길의 양 끝에 이미 놓여 있는 곧은 조각의 줄도 더한다.
+        /// 곧은 통로의 상한(maxStraightRun)을 잇는 길에도 지키게 하려는 것이다.
+        /// </summary>
+        static int LongestStraightInPath(Context ctx, PlacedFace a, PlacedFace b, List<Vector3Int> path)
+        {
+            int best = 0, run = 0;
+            int prevDir = (int)a.dir;
+            for (int i = 0; i < path.Count; i++)
+            {
+                bool last = i + 1 == path.Count;
+                int next = last ? ((int)b.dir + 2) % 4 : DirBetween(path[i], path[i + 1]);
+                if (next != prevDir) run = 0;
+                else
+                {
+                    run = i == 0 ? StraightRunBehind(ctx, a) + 1 : run + 1;
+                    if (last) run += StraightRunBehind(ctx, b);
+                }
+                best = Mathf.Max(best, run);
+                prevDir = next;
+            }
+            return best;
+        }
+
+        /// <summary>마주 본 두 변을 이으면 곧은 통로의 상한을 넘는지. 양쪽에 이미 놓인 곧은 조각의 줄을 더해 본다.</summary>
+        static bool TooStraight(Context ctx, PlacedFace f, PlacedFace g, int cap) =>
+            cap > 0 && f.cell.y == 0 && StraightRunBehind(ctx, f) + StraightRunBehind(ctx, g) > cap;
 
         /// <summary>붙어 있는 두 칸 사이의 방향 (from 에서 to 로).</summary>
         static int DirBetween(Vector3Int from, Vector3Int to)
