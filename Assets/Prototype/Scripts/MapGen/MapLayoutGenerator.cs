@@ -25,6 +25,8 @@ namespace DungeonProto.MapGen
         class ModuleShape
         {
             public MapModule prefab; public int zoneIndex; public int entryIndex; public int rotation;
+            /// <summary>윗길 조각이면 true. 위층에 놓고, 구역의 칸 예산에 넣지 않는다.</summary>
+            public bool upper;
             public readonly List<Vector3Int> cells = new List<Vector3Int>();
             public readonly List<ShapeFace> faces = new List<ShapeFace>();
             public Vector3Int pivot;
@@ -51,6 +53,9 @@ namespace DungeonProto.MapGen
             /// <summary>잇는 길에 놓을 1칸짜리 조각 (조각 풀에서의 순서).</summary>
             public readonly List<int> linkSingles = new List<int>();
             public System.Random linkRng; public int linkTarget, linksMade;
+            /// <summary>윗길 조각을 네 방향으로 돌린 모양, 그리고 지금까지 깐 윗길의 칸 수.</summary>
+            public readonly List<ModuleShape[]> upperShapes = new List<ModuleShape[]>();
+            public int upperCells;
         }
 
         class Context
@@ -124,6 +129,14 @@ namespace DungeonProto.MapGen
                     state.shapes.Add(four);
                     if (four[0].cells.Count == 1 && (zs.loopLinkPieces.Count == 0 || zs.loopLinkPieces.Contains(entry.prefab))) state.linkSingles.Add(e);
                 }
+                for (int u = 0; u < zs.upperPathPieces.Count; u++)
+                {
+                    var up = zs.upperPathPieces[u];
+                    if (up == null || up.cells.Count != 1) continue;
+                    var four = new ModuleShape[4];
+                    for (int r = 0; r < 4; r++) { four[r] = BuildShape(up, z, -1, r); four[r].upper = true; }
+                    state.upperShapes.Add(four);
+                }
                 state.budgetMin = Mathf.Min(zs.cellBudget.x, zs.cellBudget.y);
                 state.budgetMax = Mathf.Max(zs.cellBudget.x, zs.cellBudget.y);
                 ctx.zones[z] = state;
@@ -181,6 +194,9 @@ namespace DungeonProto.MapGen
 
             // 3. 살: 구역마다 곁가지를 뻗고, 그 도중에 고리 잇기를 한다
             for (int i = 0; i < order.Count; i++) { ctx.Z = ctx.zones[order[i]]; GrowBranches(ctx, seed, attempt); }
+
+            // 3-2. 윗길: 바닥 층을 다 놓은 뒤, 위층 연결부(계단실, 엘리베이터, 복층 조각)에서 시작해 위층 길을 깐다
+            for (int i = 0; i < order.Count; i++) LayUpperPaths(ctx, ctx.zones[order[i]], new System.Random(Mix(seed, attempt, 6 + order[i] * 16)));
 
             // 4 ~ 5. 고리와 닫기. 먼저 여러 연결부가 마주 보는 빈칸을 메우고, 맞닿은 조각끼리의 변을 정한다.
             // 그다음 고리 잇기에서 못 채운 몫과 구역 사이에 더 낼 관문을 마저 시도하고, 남은 변을 닫는다.
@@ -386,6 +402,115 @@ namespace DungeonProto.MapGen
             }
         }
 
+        // ───────────────────────────────── 윗길
+
+        /// <summary>
+        /// 윗길 얹기. 위층 연결부(계단실, 엘리베이터, 복층 조각의 위층 변)에서 시작해 1칸짜리 윗길 조각을 위층에 이어 깐다.
+        /// 아래 칸의 조각이 "위에 길을 얹을 수 있음"인 칸 위에만 깐다. 구역 설정의 upperPathCells 만큼 깔면 멈춘다.
+        /// 위층의 길은 모두 오르내리는 곳에서 뻗으므로 반드시 그곳에 닿는다.
+        /// 갈림이 많고 서로 이어지도록, 갈 곳이 남는 모양과 다른 길에 닿는 모양을 먼저 고른다. 위층도 하나의 맵처럼 길이 나게 하려는 것이다 (PM 방향).
+        /// </summary>
+        static void LayUpperPaths(Context ctx, ZoneState Z, System.Random rng)
+        {
+            var zone = Z.settings; var layout = ctx.layout;
+            if (Z.upperShapes.Count == 0 || Z.firstModule < 0) return;
+            int lo = Mathf.Max(0, Mathf.Min(zone.upperPathCells.x, zone.upperPathCells.y)), hi = Mathf.Max(zone.upperPathCells.x, zone.upperPathCells.y);
+            if (hi <= 0) return;
+            int target = rng.Next(lo, hi + 1);
+            var pool = new List<int>();
+            for (int i = 0; i < layout.faces.Count; i++) if (IsUpperAttachable(ctx, i, Z.index)) pool.Add(i);
+            while (Z.upperCells < target && pool.Count > 0)
+            {
+                int k = rng.Next(pool.Count);
+                int face = pool[k];
+                pool[k] = pool[pool.Count - 1];
+                pool.RemoveAt(pool.Count - 1);
+                if (!IsUpperAttachable(ctx, face, Z.index)) continue;
+                int before = layout.faces.Count;
+                if (!TryLayUpper(ctx, Z, face, rng)) continue;
+                for (int i = before; i < layout.faces.Count; i++) if (IsUpperAttachable(ctx, i, Z.index)) pool.Add(i);
+            }
+        }
+
+        /// <summary>위층 칸 c 에 윗길을 깔 수 있는지. 비어 있고, 바로 아래 칸에 같은 구역의 "위에 길을 얹을 수 있음" 조각이 있어야 한다.</summary>
+        static bool CanCarryUpper(Context ctx, Vector3Int c, int zoneIndex)
+        {
+            if (c.y < 1 || !InBounds(ctx, c) || ctx.layout.occupancy.ContainsKey(c)) return false;
+            if (!ctx.layout.occupancy.TryGetValue(new Vector3Int(c.x, c.y - 1, c.z), out int below)) return false;
+            var m = ctx.layout.modules[below];
+            return m.zoneIndex == zoneIndex && m.prefab != null && m.prefab.allowUpperPath;
+        }
+
+        static bool IsUpperAttachable(Context ctx, int faceIndex, int zoneIndex)
+        {
+            var f = ctx.layout.faces[faceIndex];
+            if (f.cell.y < 1 || f.result != FaceResult.Pending || !IsPassable(f.kind)) return false;
+            var t = f.cell + Steps[(int)f.dir];
+            return ctx.ZoneOfFace(f) == zoneIndex && CanCarryUpper(ctx, t, zoneIndex) && !WallBetweenBelow(ctx, f.cell, (int)f.dir);
+        }
+
+        /// <summary>
+        /// 위층 칸 c 에서 dir 쪽으로 나가는 것을 아래층의 벽이 막는지. 아래 칸의 조각이 그쪽 변을 벽으로 적었으면 막힌 것으로 본다
+        /// (창고의 벽은 지붕까지 닿는다). 위아래가 같은 조각(계단실, 엘리베이터, 복층 홀)이면 그 조각이 알아서 비워 둔 것이라 보지 않는다.
+        /// </summary>
+        static bool WallBelow(Context ctx, Vector3Int c, int dir)
+        {
+            var ground = new Vector3Int(c.x, c.y - 1, c.z);
+            if (!ctx.layout.occupancy.TryGetValue(ground, out int below)) return false;
+            if (ctx.layout.occupancy.TryGetValue(c, out int here) && here == below) return false;
+            return ctx.faceAt.TryGetValue(new FaceKey(ground, dir), out int fi) && ctx.layout.faces[fi].kind == EdgeKind.Wall;
+        }
+
+        /// <summary>위층 칸 c 에서 dir 쪽의 옆 칸으로 건너가는 길을 아래층의 벽이 막는지 (양쪽 칸 모두 본다).</summary>
+        static bool WallBetweenBelow(Context ctx, Vector3Int c, int dir) =>
+            WallBelow(ctx, c, dir) || WallBelow(ctx, c + Steps[dir], (dir + 2) % 4);
+
+        /// <summary>위층 변 하나에 윗길 조각을 붙인다. 붙였으면 true.</summary>
+        static bool TryLayUpper(Context ctx, ZoneState Z, int faceIndex, System.Random rng)
+        {
+            var layout = ctx.layout;
+            var f = layout.faces[faceIndex];
+            var target = f.cell + Steps[(int)f.dir];
+            int facing = (int)Opposite(f.dir);
+            ModuleShape best = null; int bestFace = -1; float bestScore = float.MinValue;
+            for (int e = 0; e < Z.upperShapes.Count; e++)
+                for (int r = 0; r < 4; r++)
+                {
+                    var shape = Z.upperShapes[e][r];
+                    int gi = -1;
+                    for (int i = 0; i < shape.faces.Count; i++) if ((int)shape.faces[i].dir == facing) { gi = i; break; }
+                    if (gi < 0 || !Compatible(f.kind, f.socket, shape.faces[gi].kind, shape.faces[gi].socket)) continue;
+                    float score = (float)rng.NextDouble() * 0.4f;
+                    int exits = 0;
+                    for (int i = 0; i < shape.faces.Count; i++)
+                    {
+                        if (i == gi) continue;
+                        var sf = shape.faces[i];
+                        if (!IsPassable(sf.kind)) continue;
+                        exits++;
+                        var n = target + Steps[(int)sf.dir];
+                        if (WallBetweenBelow(ctx, target, (int)sf.dir)) score -= 0.7f;   // 아래층의 벽이 가로막는다
+                        else if (ctx.faceAt.TryGetValue(new FaceKey(n, ((int)sf.dir + 2) % 4), out int hi2))
+                        {
+                            // 다른 길이나 오르내리는 곳의 남은 연결부에 닿는다 (고리가 된다). 막힌 변을 보면 난간으로 막힌다
+                            var h = layout.faces[hi2];
+                            score += h.result == FaceResult.Pending && Compatible(sf.kind, sf.socket, h.kind, h.socket) ? 1.2f : -0.7f;
+                        }
+                        else score += CanCarryUpper(ctx, n, Z.index) ? 0.5f : -0.7f;
+                    }
+                    if (exits == 0) score -= 0.3f;   // 끝 조각은 다른 모양이 다 막힐 때만 쓴다
+                    if (score > bestScore) { bestScore = score; best = shape; bestFace = gi; }
+                }
+            if (best == null) return false;
+            int faceBase = layout.faces.Count;
+            Place(ctx, best, target, f.module);
+            var placed = layout.faces[faceBase + bestFace];
+            f.result = placed.result = FaceResult.Connected;
+            f.other = faceBase + bestFace; placed.other = faceIndex;
+            f.treeLink = placed.treeLink = true;
+            return true;
+        }
+
         // ───────────────────────────────── 모양
 
         static Vector3Int RotateCell(Vector3Int c, int rotation)
@@ -479,8 +604,8 @@ namespace DungeonProto.MapGen
                 layout.faces.Add(face);
             }
             var Z = ctx.zones[shape.zoneIndex];
-            Z.cells += shape.cells.Count;
-            Z.modules++;
+            if (shape.upper) Z.upperCells += shape.cells.Count;
+            else { Z.cells += shape.cells.Count; Z.modules++; }
             if (shape.entryIndex >= 0) Z.counts[shape.entryIndex]++;
             return index;
         }
@@ -541,8 +666,11 @@ namespace DungeonProto.MapGen
                         int gi = (firstFace + gg) % shape.faces.Count;
                         var g = shape.faces[gi];
                         if (g.dir != facing || !Compatible(f.kind, f.socket, g.kind, g.socket)) continue;
+                        // 조각은 언제나 바닥 층에 놓고, 바닥 층의 변으로만 붙인다. 위층 연결부끼리 붙이면 계단실이나 엘리베이터가
+                        // 아래층 입구가 막힌 채 놓인다. 위층은 윗길 얹기와 닫는 단계가 잇는다.
+                        if (g.cell.y != 0) continue;
                         var origin = target - g.cell;
-                        if (origin.y != 0) continue;   // 조각은 언제나 바닥 층에 놓는다. 위층 연결부는 위층 변이 있는 조각하고만 맞는다
+                        if (origin.y != 0) continue;
                         if (!Fits(ctx, shape, origin)) continue;
                         if (minFreeFaces > 0 && FreeFacesAfter(ctx, shape, origin, gi) < minFreeFaces) continue;
                         if (!pickBest) return Attach(ctx, faceIndex, shape, origin, gi);
@@ -764,7 +892,9 @@ namespace DungeonProto.MapGen
                 f.other = gi; g.other = i;
                 int zf = ctx.ZoneOfFace(f), zg = ctx.ZoneOfFace(g);
                 bool bothOpen = f.kind == EdgeKind.Open && g.kind == EdgeKind.Open;
-                if (Compatible(f.kind, f.socket, g.kind, g.socket))
+                // 위층의 변은 아래층의 벽이 가로막으면 잇지 않는다
+                bool walled = f.cell.y > 0 && WallBetweenBelow(ctx, f.cell, (int)f.dir);
+                if (!walled && Compatible(f.kind, f.socket, g.kind, g.socket))
                 {
                     if (zf == zg)
                     {
@@ -1063,6 +1193,7 @@ namespace DungeonProto.MapGen
             for (int z = 0; z < ctx.zones.Length; z++)
             {
                 stats.zoneCells[z] = ctx.zones[z].cells; stats.zoneModules[z] = ctx.zones[z].modules;
+                stats.upperCells += ctx.zones[z].upperCells;
                 total += ctx.zones[z].cells;
             }
             stats.modules = count;

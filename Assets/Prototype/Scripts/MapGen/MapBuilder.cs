@@ -107,6 +107,7 @@ namespace DungeonProto.MapGen
 
             // 조각과 장면
             var slots = new List<MapSlot>();
+            var upperClears = new List<MapUpperClear>();
             for (int i = 0; i < layout.modules.Count; i++)
             {
                 var m = layout.modules[i];
@@ -115,6 +116,15 @@ namespace DungeonProto.MapGen
                 go.name = $"{i:000}_{m.prefab.name}";
                 go.transform.localPosition = new Vector3(m.pivotCell.x * cs, m.pivotCell.y * lh, m.pivotCell.z * cs);
                 go.transform.localRotation = Quaternion.Euler(0f, 90f * m.rotation, 0f);
+
+                // 위층에 길이 얹힌 칸에서는, 그 칸의 "길이 얹히면 치울 것"(선반 윗단의 짐 등)을 끈다
+                go.GetComponentsInChildren(true, upperClears);
+                for (int k = 0; k < upperClears.Count; k++)
+                {
+                    int ci = m.prefab.cells.IndexOf(upperClears[k].cell);
+                    if (ci < 0 || ci >= m.cells.Count) continue;
+                    if (layout.occupancy.TryGetValue(m.cells[ci] + Vector3Int.up, out int above) && above != i) upperClears[k].gameObject.SetActive(false);
+                }
 
                 var zone = ZoneOf(s, m.zoneIndex);
                 if (zone == null || zone.sceneries.Count == 0) continue;

@@ -67,6 +67,12 @@ namespace DungeonProto.MapGen
         [Tooltip("고리 잇기의 길에서, 칸마다 옆이 하나 트인 조각(세 갈래)을 고를 확률. 트인 옆에서 곁가지가 뻗거나 다른 길과 이어진다. 0 이면 옆이 막힌 조각만 쓴다. 조각 풀에 세 갈래 조각이 있어야 한다.")]
         [Range(0f, 1f)] public float loopLinkSideChance = 0.3f;
 
+        [Header("윗길 (위층 길)")]
+        [Tooltip("윗길 얹기에 쓰는 1칸짜리 조각 (곧은 것, 꺾인 것, 세 갈래, 네 갈래, 끝). 위층 연결부(계단실, 엘리베이터, 복층 조각)에서 시작해, 아래 조각이 '위에 길을 얹을 수 있음'인 칸 위에 깐다. 비우면 깔지 않는다.")]
+        public List<MapModule> upperPathPieces = new List<MapModule>();
+        [Tooltip("윗길로 깔 칸 수의 범위 (최소, 최대). 깔 자리가 모자라면 덜 깔린다. 구역의 칸 예산과는 따로 센다.")]
+        public Vector2Int upperPathCells = Vector2Int.zero;
+
         // 아래 모양 프리팹의 규칙: 원점이 변의 가운데(그 층의 바닥 높이)이고, 로컬 +Z 가 조각 안쪽을 본다. 폭은 한 칸이다.
         [Header("모양 (비우면 상자로 대신한다)")]
         [Tooltip("장면 풀. 조각의 장면 자리(MapSlot)에 들어갈 가구·소품 묶음. 뿌리에 MapScenery 가 있어야 한다.")]

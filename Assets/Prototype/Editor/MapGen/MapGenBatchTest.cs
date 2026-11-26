@@ -56,6 +56,11 @@ namespace DungeonProto.MapGen.EditorTools
                 Line(sb, "막다른 끝 (조각 기준)", valid.Select(l => (float)l.stats.moduleDeadEnds));
                 Line(sb, "고리 위의 조각(%)", valid.Select(l => l.stats.LoopModuleRatio * 100f));
                 Line(sb, "고리 잇기", valid.Select(l => (float)l.stats.loopLinks));
+                if (valid.Any(l => l.stats.upperCells > 0))
+                {
+                    Line(sb, "윗길(칸)", valid.Select(l => (float)l.stats.upperCells));
+                    sb.AppendLine($"  윗길이 깔린 맵 {valid.Count(l => l.stats.upperCells > 0)} / {valid.Count}");
+                }
                 int zoneCount = settings.zones.Count;
                 if (zoneCount > 1)
                 {

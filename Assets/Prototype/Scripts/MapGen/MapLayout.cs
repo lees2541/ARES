@@ -95,6 +95,8 @@ namespace DungeonProto.MapGen
         public int gates;
         /// <summary>기준점 조각의 수.</summary>
         public int landmarks;
+        /// <summary>윗길(위층 길)로 깐 칸의 수.</summary>
+        public int upperCells;
         /// <summary>구역마다의 칸 수와 조각 수 (던전 설정의 구역 순서).</summary>
         public int[] zoneCells = new int[0], zoneModules = new int[0];
         public int sockets, blockedSockets;
@@ -112,7 +114,7 @@ namespace DungeonProto.MapGen
         {
             string zones = zoneCells.Length > 1 ? $"구역별 칸 {string.Join(" / ", zoneCells)}, 관문 {gates}, " : "";
             return $"조각 {modules}, 칸 {cells}, {zones}공간 {spaces}, 문 {doors}, 고리 {loops} (조각 기준 {moduleLoops}), 막다른 끝 {deadEnds} (조각 기준 {moduleDeadEnds}), " +
-                   $"고리 위의 조각 {loopModules} ({LoopModuleRatio * 100f:0}%), 고리 잇기 {loopLinks}, " +
+                   $"고리 위의 조각 {loopModules} ({LoopModuleRatio * 100f:0}%), 고리 잇기 {loopLinks}, 윗길 {upperCells}칸, " +
                    $"연결부 {sockets} (막힘 {blockedSockets}, {BlockedSocketRatio * 100f:0}%), 가장 깊은 곳 {deepest}, 벽 세움 {closures}, 계산 {generateMs:0.0} ms";
         }
     }
