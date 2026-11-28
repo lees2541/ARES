@@ -56,6 +56,8 @@ namespace DungeonProto.MapGen.EditorTools
                 Line(sb, "막다른 끝 (조각 기준)", valid.Select(l => (float)l.stats.moduleDeadEnds));
                 Line(sb, "고리 위의 조각(%)", valid.Select(l => l.stats.LoopModuleRatio * 100f));
                 Line(sb, "고리 잇기", valid.Select(l => (float)l.stats.loopLinks));
+                Line(sb, "갈림", valid.Select(l => (float)l.stats.junctions));
+                Line(sb, "고리 크기", valid.Select(l => l.stats.loopSize));
                 if (valid.Any(l => l.stats.upperCells > 0))
                 {
                     Line(sb, "윗길(칸)", valid.Select(l => (float)l.stats.upperCells));
@@ -88,6 +90,81 @@ namespace DungeonProto.MapGen.EditorTools
             var failed = layouts.Where(l => !l.Valid).Take(5).ToList();
             foreach (var l in failed) sb.AppendLine($"  실패 시드 {l.seed}: {string.Join(" / ", l.problems)}");
             return sb.ToString();
+        }
+
+        [MenuItem(MapGenAssets.MenuRoot + "Compare Tunings")]
+        static void CompareMenu()
+        {
+            var settings = Selection.activeObject as MapGenSettings
+                ?? AssetDatabase.LoadAssetAtPath<MapGenSettings>(MapGenGreybox.SettingsPath);
+            if (settings == null) { Debug.LogWarning("[MapGen] 던전 설정을 고르거나 그레이박스 설정을 먼저 만드세요."); return; }
+            if (EditorApplication.isPlaying) { Debug.LogWarning("[MapGen] 플레이 중에는 돌리지 않는다."); return; }
+            Debug.Log(CompareTunings(settings, MapGenTuning.DefaultPresets(), 50, 1, 5));
+        }
+
+        /// <summary>
+        /// 값 묶음마다 시드 여러 개를 돌려 길 잃기 값을 견준다 (5단계). 결과는 마크다운 표다.
+        /// 값은 검증을 통과한 지형의 평균이다. 앞의 sightSeeds 개는 미리보기 씬에 지어서 시야도 잰다 (0 이면 재지 않는다).
+        /// 설정 에셋은 고치지 않는다.
+        /// </summary>
+        public static string CompareTunings(MapGenSettings settings, IList<MapGenTuning> tunings, int count, int firstSeed, int sightSeeds)
+        {
+            var sb = new StringBuilder();
+            sb.AppendLine($"[MapGen] 값 묶음 견주기: {settings.name}, 시드 {firstSeed} ~ {firstSeed + count - 1}, 시야는 앞의 {sightSeeds}개");
+            sb.AppendLine("| 값 묶음 | 통과 | 시도 | 조각 | 칸 | 고리 위의 조각 | 막다른 조각 | 갈림 | 고리 크기 | 고리 잇기 | 가장 깊은 곳 | 윗길 칸 | 바닥 시야 | 멀리 트인 방향 | 윗길 위 시야 | 구역별 시야 |");
+            sb.AppendLine("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|");
+            var work = MapGenTuning.CreateWork(settings);
+            try
+            {
+                for (int t = 0; t < tunings.Count; t++)
+                {
+                    tunings[t].Apply(settings, work);
+                    var valid = new List<MapLayout>();
+                    float attempts = 0f;
+                    double ground = 0, far = 0, upper = 0; int sightMaps = 0, upperMaps = 0;
+                    var zoneSight = new double[settings.zones.Count];
+                    for (int i = 0; i < count; i++)
+                    {
+                        var layout = MapLayoutGenerator.Generate(work, firstSeed + i);
+                        attempts += layout.attempt + 1;
+                        if (!layout.Valid) continue;
+                        valid.Add(layout);
+                        if (i >= sightSeeds) continue;
+                        var sight = MeasureSight(layout);
+                        ground += sight.groundAverage; far += sight.groundLongShare; sightMaps++;
+                        for (int z = 0; z < zoneSight.Length && z < sight.zoneAverage.Length; z++) zoneSight[z] += sight.zoneAverage[z];
+                        if (sight.upperPoints > 0) { upper += sight.upperAverage; upperMaps++; }
+                    }
+                    sb.Append($"| {tunings[t].label} | {valid.Count} / {count} | {attempts / count:0.0}번 |");
+                    if (valid.Count == 0) { sb.AppendLine(" - | - | - | - | - | - | - | - | - | - | - | - | - |"); continue; }
+                    sb.Append($" {valid.Average(l => l.stats.modules):0} | {valid.Average(l => l.stats.cells):0} | {valid.Average(l => l.stats.LoopModuleRatio) * 100f:0} % |");
+                    sb.Append($" {valid.Average(l => l.stats.moduleDeadEnds):0.0} | {valid.Average(l => l.stats.junctions):0.0} | {valid.Average(l => l.stats.loopSize):0.0} |");
+                    sb.Append($" {valid.Average(l => l.stats.loopLinks):0.0} | {valid.Average(l => l.stats.deepest):0.0} | {valid.Average(l => l.stats.upperCells):0.0} |");
+                    sb.Append(sightMaps > 0 ? $" {ground / sightMaps:0.0} m | {far / sightMaps * 100.0:0} % |" : " - | - |");
+                    sb.Append(upperMaps > 0 ? $" {upper / upperMaps:0.0} m |" : " - |");
+                    sb.AppendLine(sightMaps > 0 ? " " + string.Join(" / ", zoneSight.Select(v => (v / sightMaps).ToString("0.0"))) + " m |" : " - |");
+                }
+            }
+            finally { MapGenTuning.DestroyWork(work); }
+            return sb.ToString();
+        }
+
+        /// <summary>지형을 미리보기 씬에 지어 시야를 잰다. 열려 있는 씬은 건드리지 않는다.</summary>
+        public static MapSight MeasureSight(MapLayout layout, float maxDistance = 40f, float longDistance = 16f)
+        {
+            var scene = UnityEditor.SceneManagement.EditorSceneManager.NewPreviewScene();
+            try
+            {
+                var go = new GameObject("MapGen");
+                UnityEngine.SceneManagement.SceneManager.MoveGameObjectToScene(go, scene);
+                var builder = go.AddComponent<MapBuilder>();
+                builder.settings = layout.settings;
+                builder.buildCeiling = false;
+                builder.Build(layout);
+                Physics.SyncTransforms();
+                return MapSightProbe.Measure(layout, go.transform, scene.GetPhysicsScene(), maxDistance, longDistance);
+            }
+            finally { UnityEditor.SceneManagement.EditorSceneManager.ClosePreviewScene(scene); }
         }
 
         static void Line(StringBuilder sb, string label, IEnumerable<float> values)
