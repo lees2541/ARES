@@ -89,8 +89,20 @@ namespace DungeonProto.MapGen
         /// 나머지 조각은 들어간 길로 되돌아 나와야 한다. 이 비율이 낮으면 길이 한 방향으로만 나 있다고 느낀다.
         /// </summary>
         public int loopModules;
+        /// <summary>갈림의 수. 이어진 조각이 셋 이상인 조각이다. 어느 쪽으로 갈지 골라야 하는 곳이다.</summary>
+        public int junctions;
+        /// <summary>
+        /// 고리의 크기(평균). 고리 위의 이음마다, 그 이음을 지나 다른 길로 제자리에 돌아오는 가장 짧은 한 바퀴의 조각 수를 재서 평균한 값이다.
+        /// 작으면 방 두세 개를 도는 고리이고, 크면 멀리 돌아와야 하는 고리다. 고리가 없으면 0 이다.
+        /// </summary>
+        public float loopSize;
         /// <summary>고리 잇기로 놓은 길의 수와 그 길에 쓴 칸의 수.</summary>
         public int loopLinks, loopLinkCells;
+        /// <summary>
+        /// 고리 잇기로 만들려고 한 길의 수 (구역마다 설정의 범위에서 뽑은 값의 합).
+        /// 놓인 수가 이보다 훨씬 적으면 수를 늘려도 소용이 없다. 이을 자리가 모자란 것이다.
+        /// </summary>
+        public int loopLinkTarget;
         /// <summary>구역과 구역을 잇는 관문의 수.</summary>
         public int gates;
         /// <summary>기준점 조각의 수.</summary>
@@ -114,7 +126,7 @@ namespace DungeonProto.MapGen
         {
             string zones = zoneCells.Length > 1 ? $"구역별 칸 {string.Join(" / ", zoneCells)}, 관문 {gates}, " : "";
             return $"조각 {modules}, 칸 {cells}, {zones}공간 {spaces}, 문 {doors}, 고리 {loops} (조각 기준 {moduleLoops}), 막다른 끝 {deadEnds} (조각 기준 {moduleDeadEnds}), " +
-                   $"고리 위의 조각 {loopModules} ({LoopModuleRatio * 100f:0}%), 고리 잇기 {loopLinks}, 윗길 {upperCells}칸, " +
+                   $"고리 위의 조각 {loopModules} ({LoopModuleRatio * 100f:0}%), 갈림 {junctions}, 고리 크기 {loopSize:0.0}, 고리 잇기 {loopLinks} (목표 {loopLinkTarget}), 윗길 {upperCells}칸, " +
                    $"연결부 {sockets} (막힘 {blockedSockets}, {BlockedSocketRatio * 100f:0}%), 가장 깊은 곳 {deepest}, 벽 세움 {closures}, 계산 {generateMs:0.0} ms";
         }
     }

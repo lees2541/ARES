@@ -356,6 +356,7 @@ namespace DungeonProto.MapGen
             Z.linkRng = new System.Random(Mix(seed, attempt, 4 + Z.index * 16));
             int linkLo = Mathf.Max(0, Mathf.Min(zone.loopLinks.x, zone.loopLinks.y)), linkHi = Mathf.Max(zone.loopLinks.x, zone.loopLinks.y);
             Z.linkTarget = linkHi > 0 && Z.linkSingles.Count > 0 ? Z.linkRng.Next(linkLo, linkHi + 1) : 0;
+            layout.stats.loopLinkTarget += Z.linkTarget;
             float nextLinkAt = Z.budget * 0.35f;
             while (Z.cells < Z.budget && pool.Count > 0)
             {
@@ -1273,7 +1274,9 @@ namespace DungeonProto.MapGen
             stats.links = pairs / 2;
             stats.moduleLoops = stats.links - (count - 1);
             for (int i = 1; i < count; i++) if (links[i].Count == 1) stats.moduleDeadEnds++;
+            for (int i = 0; i < count; i++) if (links[i].Count >= 3) stats.junctions++;
             stats.loopModules = CountLoopModules(links);
+            stats.loopSize = AverageLoopSize(links);
 
             // 고리와 막다른 끝은 "공간" 단위로 센다. 개방 변으로 트여 이어진 조각들은 한 공간으로 묶고,
             // 공간과 공간을 잇는 문(이어진 연결부)만 길로 친다. 트인 바닥끼리 맞닿은 것을 고리로 세지 않기 위해서다.
@@ -1341,6 +1344,46 @@ namespace DungeonProto.MapGen
             int total = 0;
             for (int i = 0; i < n; i++) if (onLoop[i]) total++;
             return total;
+        }
+
+        /// <summary>
+        /// 고리의 크기(평균). 이음 하나를 빼고 그 양 끝을 잇는 가장 짧은 길을 찾는다. 길이 있으면 그 이음은 고리 위에 있고,
+        /// 길의 조각 수가 그 이음을 지나는 가장 작은 고리의 크기다. 고리 위의 이음마다 재서 평균한다. 고리가 없으면 0.
+        /// </summary>
+        static float AverageLoopSize(List<int>[] links)
+        {
+            int n = links.Length;
+            var dist = new int[n]; var stamp = new int[n];
+            var queue = new Queue<int>();
+            int mark = 0, loops = 0; long sum = 0;
+            for (int u = 0; u < n; u++)
+            {
+                for (int k = 0; k < links[u].Count; k++)
+                {
+                    int v = links[u][k];
+                    if (v <= u) continue;   // 이음마다 한 번만
+                    mark++;
+                    queue.Clear();
+                    stamp[u] = mark; dist[u] = 0; queue.Enqueue(u);
+                    int found = -1;
+                    while (queue.Count > 0 && found < 0)
+                    {
+                        int a = queue.Dequeue();
+                        for (int i = 0; i < links[a].Count; i++)
+                        {
+                            int b = links[a][i];
+                            if (a == u && b == v) continue;   // 뺀 이음
+                            if (stamp[b] == mark) continue;
+                            stamp[b] = mark; dist[b] = dist[a] + 1;
+                            if (b == v) { found = dist[b]; break; }
+                            queue.Enqueue(b);
+                        }
+                    }
+                    if (found < 0) continue;   // 외길이다
+                    loops++; sum += found + 1;   // 돌아오는 길의 이음 수 + 뺀 이음 = 한 바퀴의 조각 수
+                }
+            }
+            return loops > 0 ? (float)sum / loops : 0f;
         }
 
         static void Validate(Context ctx)
