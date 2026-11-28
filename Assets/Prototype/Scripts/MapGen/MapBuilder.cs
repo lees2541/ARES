@@ -32,6 +32,10 @@ namespace DungeonProto.MapGen
         public Color fogColor = new Color(0.03f, 0.035f, 0.045f);
         [Range(0f, 0.1f)] public float fogDensity = 0.022f;
 
+        [Header("값 바꿔 걷기 (5단계)")]
+        [Tooltip("Play 할 때 값을 바꿔 가며 맵을 다시 만들어 보는 패널(MapGenTuner)을 붙인다. F1 로 열고 닫는다. 설정 에셋은 바뀌지 않는다.")]
+        public bool tuningPanel = true;
+
         const string RootName = "__Map";
 
         /// <summary>마지막으로 지은 지형. 씬을 다시 열면 비어 있다.</summary>
@@ -43,9 +47,22 @@ namespace DungeonProto.MapGen
         {
             if (!generateOnPlay || settings == null) return;
             int seed = randomSeedOnPlay ? Random.Range(1, 999999) : settings.seed;
-            Build(MapLayoutGenerator.Generate(settings, seed));
+            Rebuild(settings, seed);
+            if (tuningPanel && GetComponent<MapGenTuner>() == null) gameObject.AddComponent<MapGenTuner>();
+        }
+
+        /// <summary>
+        /// 주어진 설정과 시드로 지형을 만들어 짓고, NavMesh 를 굽고, 분위기를 입힌다. 플레이 중에 맵을 통째로 다시 만들 때 쓴다.
+        /// 설정은 연결된 에셋이 아니어도 된다 (MapGenTuner 는 에셋을 복사해 값을 바꾼 것을 넘긴다).
+        /// </summary>
+        public MapLayout Rebuild(MapGenSettings useSettings, int seed)
+        {
+            var layout = MapLayoutGenerator.Generate(useSettings, seed);
+            Build(layout);
             BakeNavMesh();
-            if (darkAtmosphere) ApplyDarkAtmosphere();
+            // 씬의 조명 설정을 바꾸므로 플레이 중에만 한다
+            if (darkAtmosphere && Application.isPlaying) ApplyDarkAtmosphere();
+            return layout;
         }
 
         /// <summary>

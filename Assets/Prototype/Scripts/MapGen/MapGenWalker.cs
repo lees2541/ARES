@@ -48,14 +48,7 @@ namespace DungeonProto.MapGen
         void Start()
         {
             // MapBuilder 가 먼저 맵을 지으므로(실행 순서가 앞이다) 여기서는 시작 표식이 있다
-            var spawn = SpawnMarker.FindFirst(SpawnKind.PlayerSpawn);
-            if (spawn != null)
-            {
-                controller.enabled = false;
-                transform.position = spawn.transform.position + Vector3.up * 0.1f;
-                yaw = spawn.transform.eulerAngles.y;
-                controller.enabled = true;
-            }
+            Respawn();
             ShowOverview(false);
 
             if (flashlight != null)
@@ -69,6 +62,25 @@ namespace DungeonProto.MapGen
                 flashlight.shadows = flashlightShadows ? LightShadows.Soft : LightShadows.None;
                 flashlight.enabled = flashlightOnAtStart;
             }
+        }
+
+        /// <summary>
+        /// 맵의 플레이어 시작 표식으로 옮긴다. 플레이 중에 맵을 다시 만든 뒤에도 부른다 (MapGenTuner).
+        /// 엘리베이터가 태우는 동안 꺼 둔 이동(CharacterController)도 다시 켠다.
+        /// </summary>
+        public void Respawn()
+        {
+            if (controller == null) controller = GetComponent<CharacterController>();
+            var spawn = SpawnMarker.FindFirst(SpawnKind.PlayerSpawn);
+            controller.enabled = false;
+            if (spawn != null)
+            {
+                transform.position = spawn.transform.position + Vector3.up * 0.1f;
+                yaw = spawn.transform.eulerAngles.y;
+                pitch = 0f;
+            }
+            verticalVelocity = 0f;
+            controller.enabled = true;
         }
 
         void Update()
