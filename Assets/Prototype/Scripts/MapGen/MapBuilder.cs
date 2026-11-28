@@ -62,8 +62,15 @@ namespace DungeonProto.MapGen
             BakeNavMesh();
             // 씬의 조명 설정을 바꾸므로 플레이 중에만 한다
             if (darkAtmosphere && Application.isPlaying) ApplyDarkAtmosphere();
+            Rebuilt?.Invoke(layout);
             return layout;
         }
+
+        /// <summary>
+        /// Rebuild 가 끝났을 때 (지형을 짓고 NavMesh 를 구운 뒤). 맵 위에 무언가를 얹는 쪽(포탈, 기록한 지도 등)이
+        /// 플레이 중에 맵이 통째로 바뀐 것을 알고 다시 준비하는 데 쓴다.
+        /// </summary>
+        public event System.Action<MapLayout> Rebuilt;
 
         /// <summary>
         /// 맵을 어둡게 한다. 플레이 중에만 부른다 (씬의 조명 설정을 바꾸므로, 플레이를 끝내면 원래대로 돌아간다).

@@ -1,0 +1,60 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 94a259b461ec4e1449c945949e0b9466, type: 3}
+  m_Name: Expedition_Default
+  m_EditorClassIdentifier: Assembly-CSharp::DungeonProto.Expedition.ExpeditionSettings
+  portalCount: 5
+  portalsPerZone: {x: 1, y: 2}
+  portalMinModuleCells: 4
+  portalSpacingCells: 4
+  destinationMinDistanceCells: 6
+  destinationPortalClearCells: 2
+  sequenceLength: 0
+  teleportCooldown: 1
+  sequenceFeedback: 2
+  distinctPortalColors: 0
+  portalColor: {r: 0.7, g: 0.35, b: 1, a: 1}
+  portalSize: {x: 1.3, y: 2.2}
+  baseSize: {x: 10, y: 3.4, z: 8}
+  baseGap: 24
+  boardSize: 3
+  baseLightIntensity: 14
+  baseLightRange: 14
+  baseFloorMaterial: {fileID: 2100000, guid: 371b0eb573195fc4e97a1b6d2214fc7f, type: 2}
+  baseWallMaterial: {fileID: 2100000, guid: 564bf83a373808c48b92ef1ff72f434c, type: 2}
+  baseDeviceMaterial: {fileID: 2100000, guid: 1c593e5d40dc1a843a81ac53c48698fe, type: 2}
+  recordRadius: 9
+  recordInterval: 0.2
+  clearRecorderOnUpload: 1
+  recorderScreenShowsMap: 1
+  recorderShowsPlayer: 1
+  uploadNeedsRecorderInHand: 1
+  pixelsPerCell: 16
+  showPortalsOnMap: 1
+  mapBackground: {r: 0.07, g: 0.08, b: 0.1, a: 1}
+  mapWallColor: {r: 0.92, g: 0.93, b: 0.95, a: 1}
+  mapFloorColor: {r: 0.3, g: 0.36, b: 0.42, a: 1}
+  mapZoneTint: 0.45
+  mapPortalColor: {r: 0.85, g: 0.4, b: 1, a: 1}
+  mapPinColor: {r: 1, g: 0.3, b: 0.25, a: 1}
+  mapPlayerColor: {r: 0.3, g: 1, b: 0.5, a: 1}
+  heldMapBrightness: 0.9
+  maxPins: 8
+  pinRemoveDistance: 2.5
+  waypointMode: 2
+  waypointsThroughWalls: 1
+  waypointPrefab: {fileID: 2573343920985416712, guid: 0cb1033ae82203d4bb020461fb85b02a, type: 3}
+  waypointScale: 1
+  waypointGrowDistance: 12
+  waypointColor: {r: 0.2, g: 0.95, b: 1, a: 1}
+  debugKeys: 1
+  debugShowSequence: 0

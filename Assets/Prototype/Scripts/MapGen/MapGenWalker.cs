@@ -83,6 +83,22 @@ namespace DungeonProto.MapGen
             controller.enabled = true;
         }
 
+        /// <summary>
+        /// 주어진 자리로 바로 옮긴다 (포탈, 기지 출입). yawDegrees 는 바라볼 방향(도)이고, 위아래 시선은 정면으로 돌린다.
+        /// </summary>
+        public void Teleport(Vector3 position, float yawDegrees)
+        {
+            if (controller == null) controller = GetComponent<CharacterController>();
+            controller.enabled = false;
+            transform.position = position;
+            yaw = yawDegrees;
+            pitch = 0f;
+            transform.rotation = Quaternion.Euler(0f, yaw, 0f);
+            if (cameraPivot != null) cameraPivot.localRotation = Quaternion.identity;
+            verticalVelocity = 0f;
+            controller.enabled = true;
+        }
+
         void Update()
         {
             var keyboard = Keyboard.current;
