@@ -123,9 +123,9 @@ namespace DungeonProto.Expedition
         public Color waypointColor = new Color(0.2f, 0.95f, 1f);
 
         [Header("시험용")]
-        [Tooltip("시험용 글쇠를 켠다. F5 기지로 돌아가기, F6 다음 차례의 포탈 앞으로 가기, F7 작성기에 맵 전체를 기록하기.")]
+        [Tooltip("시험용 글쇠를 켠다. F5 기지로 돌아가기, F6 다음 차례의 포탈 앞으로 가기, F7 작성기에 맵 전체를 기록하기, F8 포탈의 차례 보기.")]
         public bool debugKeys = true;
-        [Tooltip("시험용: 화면에 포탈의 차례를 보여 준다.")]
+        [Tooltip("시험용: 시작할 때부터 포탈의 차례를 보여 준다 (포탈 위에 타는 차례의 숫자가 뜨고 벽 너머로도 보인다). 플레이 중에는 F8 로 켜고 끈다.")]
         public bool debugShowSequence;
     }
 }

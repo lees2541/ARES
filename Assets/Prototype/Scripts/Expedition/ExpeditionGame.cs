@@ -47,6 +47,14 @@ namespace DungeonProto.Expedition
         ExpeditionWaypoints waypoints;
         PortalSiteFinder sites;
         float cooldownUntil;
+        readonly List<TextMesh> orderLabels = new List<TextMesh>();
+        float nextCheatRefresh;
+
+        /// <summary>
+        /// 시험용: 포탈의 차례를 보여 주는 중인지. 포탈마다 타는 차례의 숫자가 위에 뜨고 벽 너머로도 보인다.
+        /// 설정의 debugShowSequence 로 시작할 때의 값을 정하고, 플레이 중에는 F8 로 켜고 끈다.
+        /// </summary>
+        public bool CheatSequence { get; private set; }
 
         void Start()
         {
@@ -63,6 +71,7 @@ namespace DungeonProto.Expedition
                 Debug.LogWarning("[Expedition] 설정(ExpeditionSettings)이 연결돼 있지 않아 기본값으로 진행합니다.", this);
                 settings = ScriptableObject.CreateInstance<ExpeditionSettings>();
             }
+            CheatSequence = settings.debugShowSequence;
             builder.Rebuilt += Prepare;
             if (builder.LastLayout != null) Prepare(builder.LastLayout);
         }
@@ -124,6 +133,8 @@ namespace DungeonProto.Expedition
             if (hud == null) hud = gameObject.AddComponent<ExpeditionHud>();
             hud.game = this;
 
+            orderLabels.Clear();   // 전의 것은 전의 포탈과 함께 지워졌다
+            RefreshOrderLabels();
             GoToBase();
             Touch();
         }
@@ -220,6 +231,7 @@ namespace DungeonProto.Expedition
         public PortalResult TakePortal(ExpeditionPortal portal)
         {
             var result = State.EnterPortal(portal.index);
+            RefreshOrderLabels();
             cooldownUntil = Time.time + settings.teleportCooldown;
             int length = State.plan.sequence.Length;
             if (result == PortalResult.Escaped)
@@ -340,6 +352,81 @@ namespace DungeonProto.Expedition
 
         // ───────────────────────────────── 시험용
 
+        /// <summary>시험용: 포탈의 차례 보기를 켜고 끈다.</summary>
+        public void SetCheatSequence(bool on)
+        {
+            CheatSequence = on;
+            RefreshOrderLabels();
+            Touch();
+        }
+
+        /// <summary>다음 차례의 포탈까지의 거리(m). 없으면 -1.</summary>
+        public float DistanceToNextPortal()
+        {
+            int next = State != null ? State.NextPortal : -1;
+            if (next < 0 || next >= portals.Count) return -1f;
+            return Vector3.Distance(walker.transform.position, portals[next].transform.position);
+        }
+
+        /// <summary>
+        /// 포탈 위의 차례 숫자를 지금 상태에 맞춘다. 다음에 탈 포탈은 초록, 이미 맞춘 포탈은 회색이다.
+        /// 글자는 3D 글자의 기본 머티리얼을 그대로 쓴다. 깊이 검사를 하지 않아 벽 너머로도 보인다.
+        /// </summary>
+        void RefreshOrderLabels()
+        {
+            if (!CheatSequence)
+            {
+                for (int i = 0; i < orderLabels.Count; i++) if (orderLabels[i] != null) orderLabels[i].gameObject.SetActive(false);
+                return;
+            }
+            if (orderLabels.Count != portals.Count)
+            {
+                for (int i = 0; i < orderLabels.Count; i++) if (orderLabels[i] != null) ExpeditionVisuals.Remove(orderLabels[i].gameObject);
+                orderLabels.Clear();
+                var font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+                for (int i = 0; i < portals.Count; i++)
+                {
+                    var go = new GameObject("Order");
+                    go.transform.SetParent(portals[i].transform, false);
+                    go.transform.localPosition = new Vector3(0f, settings.portalSize.y + 0.8f, 0f);
+                    var mesh = go.AddComponent<TextMesh>();
+                    mesh.font = font;
+                    mesh.fontSize = 96;
+                    mesh.characterSize = 0.08f;
+                    mesh.anchor = TextAnchor.MiddleCenter;
+                    mesh.alignment = TextAlignment.Center;
+                    if (font != null) go.GetComponent<MeshRenderer>().sharedMaterial = font.material;
+                    orderLabels.Add(mesh);
+                }
+            }
+            var sequence = State.plan.sequence;
+            for (int i = 0; i < orderLabels.Count; i++)
+            {
+                int turn = System.Array.IndexOf(sequence, portals[i].index);
+                var label = orderLabels[i];
+                label.text = turn >= 0 ? (turn + 1).ToString() : "-";
+                label.color = turn == State.Progress ? new Color(0.35f, 1f, 0.5f) : turn >= 0 && turn < State.Progress ? new Color(0.55f, 0.55f, 0.55f) : Color.white;
+                label.gameObject.SetActive(true);
+            }
+        }
+
+        void LateUpdate()
+        {
+            if (!CheatSequence || State == null || Player == null) return;
+            // 숫자가 늘 플레이어를 보게 하고, 멀리 있는 것은 거리에 맞춰 키운다
+            var eye = Player.EyePosition;
+            for (int i = 0; i < orderLabels.Count; i++)
+            {
+                var t = orderLabels[i].transform;
+                var to = t.position - eye;
+                if (to.sqrMagnitude > 0.01f) t.rotation = Quaternion.LookRotation(to, Vector3.up);
+                float scale = Mathf.Max(1f, to.magnitude / 10f);
+                if (!Mathf.Approximately(t.localScale.x, scale)) t.localScale = Vector3.one * scale;
+            }
+            // 화면의 거리 글을 가끔 새로 쓴다
+            if (Time.unscaledTime >= nextCheatRefresh) { nextCheatRefresh = Time.unscaledTime + 0.5f; Touch(); }
+        }
+
         void DebugKeys()
         {
             var keyboard = Keyboard.current;
@@ -347,6 +434,11 @@ namespace DungeonProto.Expedition
             if (keyboard.f5Key.wasPressedThisFrame) { GoToBase(); Toast("시험용: 기지로 돌아왔다."); }
             else if (keyboard.f6Key.wasPressedThisFrame) DebugGoToNextPortal();
             else if (keyboard.f7Key.wasPressedThisFrame) Toast("시험용: 작성기에 맵 전체를 기록했다 (" + DebugRecordAll() + "칸 추가).");
+            else if (keyboard.f8Key.wasPressedThisFrame)
+            {
+                SetCheatSequence(!CheatSequence);
+                Toast(CheatSequence ? "시험용: 포탈의 차례를 보여 준다. 포탈 위의 숫자가 타는 차례이고, 초록이 다음이다." : "시험용: 포탈의 차례를 숨겼다.");
+            }
         }
 
         /// <summary>시험용: 다음 차례의 포탈 앞으로 간다.</summary>

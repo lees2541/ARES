@@ -71,10 +71,12 @@ namespace DungeonProto.Expedition
             if (state.Printed == null) sb.Append("없음");
             else sb.Append(state.Printed.number).Append("번째 (").Append(state.Printed.map.Count).Append("칸, 핀 ").Append(state.Printed.pins.Count).Append("개)");
 
-            if (settings.debugShowSequence)
+            if (game.CheatSequence)
             {
-                sb.Append("\n<color=#ff9a7a>시험용 차례:");
-                for (int i = 0; i < state.plan.sequence.Length; i++) sb.Append(i > 0 ? " → " : " ").Append(state.plan.sequence[i]);
+                sb.Append("\n<color=#ff9a7a>차례 보기 (F8): 포탈 위의 숫자가 타는 차례다.");
+                float distance = game.DistanceToNextPortal();
+                if (!game.InBase && distance >= 0f)
+                    sb.Append(" 다음은 ").Append(state.Progress + 1).Append("번째, ").Append(distance.ToString("0")).Append(" m 떨어져 있다.");
                 sb.Append("</color>");
             }
 
@@ -83,7 +85,7 @@ namespace DungeonProto.Expedition
                 sb.Append("\n\n1 지도 작성기 · R 전원 · 2 출력한 지도 · 3 핀 도구\n");
                 sb.Append("마우스 오른쪽 든 것을 올려 보기 · E 쓰기 · F 손전등\n");
                 sb.Append("기지: 업데이트 기기와 출력기는 E, 벽 지도는 핀 도구를 들고 마우스 왼쪽");
-                if (settings.debugKeys) sb.Append("\n<color=#ff9a7a>시험용: F5 기지로 · F6 다음 차례의 포탈 앞으로 · F7 맵 전체 기록</color>");
+                if (settings.debugKeys) sb.Append("\n<color=#ff9a7a>시험용: F5 기지로 · F6 다음 차례의 포탈 앞으로 · F7 맵 전체 기록 · F8 포탈 차례 보기</color>");
                 sb.Append("\nH 안내 닫기");
             }
             else sb.Append("\nH 조작 안내");
