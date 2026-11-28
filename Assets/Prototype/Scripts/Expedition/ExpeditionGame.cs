@@ -45,6 +45,7 @@ namespace DungeonProto.Expedition
         readonly List<ExpeditionPortal> portals = new List<ExpeditionPortal>();
         Transform root;
         ExpeditionWaypoints waypoints;
+        PortalSiteFinder sites;
         float cooldownUntil;
 
         void Start()
@@ -89,7 +90,13 @@ namespace DungeonProto.Expedition
             portals.Clear();
 
             Frame = new MapFrame(layout);
-            var plan = PortalPlan.Generate(layout, settings);
+            // 맵을 짓고 NavMesh 를 구운 뒤라면, 걸어서 닿고 길을 막지 않는 자리만 고른다. NavMesh 가 없으면 (편집 모드) 가리지 않는다
+            Physics.SyncTransforms();
+            sites = new PortalSiteFinder(Frame, MapRoot, gameObject.scene.GetPhysicsScene(), settings, EntrancePosition(layout), walker != null ? walker.transform : null);
+            if (!sites.Ready) sites = null;
+            var plan = sites != null
+                ? PortalPlan.Generate(layout, settings, sites.HasWallSite, sites.HasOpenSite, sites.CanStand)
+                : PortalPlan.Generate(layout, settings);
             State = new ExpeditionState(layout, plan, settings);
             for (int i = 0; i < plan.notes.Count; i++) Debug.Log("[Expedition] 포탈 배치: " + plan.notes[i], this);
 
@@ -145,14 +152,29 @@ namespace DungeonProto.Expedition
             for (int i = 0; i < plan.portals.Count; i++)
             {
                 var spot = plan.portals[i];
-                var position = Refine(MapRoot.TransformPoint(Frame.CellCenter(spot.cell)));
                 var color = settings.distinctPortalColors ? Color.HSVToRGB((float)i / Mathf.Max(1, plan.portals.Count), 0.7f, 1f) : settings.portalColor;
-                var portal = ExpeditionPortal.Create(holder, "Portal_" + i, position, PickYaw(position), settings.portalSize, color);
+
+                // 자리: 벽에 붙인 자리 → 넓게 트인 자리 → (NavMesh 가 없을 때) 칸의 가운데
+                Vector3 position; float yaw;
+                var site = sites != null ? sites.Wall(spot.cell) : default;
+                if (!site.found && sites != null) site = sites.Open(spot.cell);
+                if (site.found) { position = site.position; yaw = site.yaw; }
+                else { position = Refine(MapRoot.TransformPoint(Frame.CellCenter(spot.cell))); yaw = PickYaw(position); }
+
+                var portal = ExpeditionPortal.Create(holder, "Portal_" + i, position, yaw, settings.portalSize, color);
                 portal.index = i;
-                portal.destination = Refine(MapRoot.TransformPoint(Frame.CellCenter(spot.destinationCell)));
+                var arrive = sites != null ? sites.Stand(spot.destinationCell) : default;
+                portal.destination = arrive.found ? arrive.position : Refine(MapRoot.TransformPoint(Frame.CellCenter(spot.destinationCell)));
                 portal.destinationYaw = PickYaw(portal.destination);
                 portals.Add(portal);
             }
+        }
+
+        /// <summary>던전 입구의 자리. 맵의 플레이어 시작 표식이고, 없으면 입구 조각의 첫 칸이다.</summary>
+        Vector3 EntrancePosition(MapLayout layout)
+        {
+            var spawn = SpawnMarker.FindFirst(SpawnKind.PlayerSpawn);
+            return spawn != null ? spawn.transform.position : MapRoot.TransformPoint(Frame.CellCenter(layout.modules[0].cells[0]));
         }
 
         /// <summary>칸의 가운데를 걸을 수 있는 가장 가까운 자리로 옮긴다 (가구가 가운데에 있을 수 있다). NavMesh 가 없으면 그대로 둔다.</summary>
@@ -234,8 +256,7 @@ namespace DungeonProto.Expedition
         public void EnterDungeon()
         {
             var spawn = SpawnMarker.FindFirst(SpawnKind.PlayerSpawn);
-            if (spawn != null) walker.Teleport(spawn.transform.position + Vector3.up * 0.1f, spawn.transform.eulerAngles.y);
-            else walker.Teleport(MapRoot.TransformPoint(Frame.CellCenter(State.layout.modules[0].cells[0])) + Vector3.up * 0.1f, 0f);
+            walker.Teleport(EntrancePosition(State.layout) + Vector3.up * 0.1f, spawn != null ? spawn.transform.eulerAngles.y : 0f);
             InBase = false;
             cooldownUntil = Time.time + settings.teleportCooldown;
             Flash(new Color(0.3f, 1f, 0.6f));
@@ -334,7 +355,7 @@ namespace DungeonProto.Expedition
             int next = State.NextPortal;
             if (next < 0 || next >= portals.Count) return;
             var p = portals[next].transform;
-            walker.Teleport(p.position - p.forward * 1.8f + Vector3.up * 0.1f, p.eulerAngles.y);
+            walker.Teleport(p.position - p.forward * 1.3f + Vector3.up * 0.1f, p.eulerAngles.y);
             InBase = false;
             cooldownUntil = Time.time + 0.2f;
             Toast("시험용: 다음 차례의 포탈 앞으로 왔다.");

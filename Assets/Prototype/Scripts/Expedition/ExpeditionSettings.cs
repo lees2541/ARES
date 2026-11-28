@@ -40,6 +40,10 @@ namespace DungeonProto.Expedition
         [Min(1)] public int portalMinModuleCells = 4;
         [Tooltip("포탈끼리 떨어져 있어야 하는 거리(칸). 자리가 없으면 줄여서 놓는다.")]
         [Min(0)] public int portalSpacingCells = 4;
+        [Tooltip("포탈은 벽에 등을 붙여 세운다. 벽에서 문틀까지의 거리(m).")]
+        [Range(0.2f, 1f)] public float portalWallGap = 0.4f;
+        [Tooltip("포탈 앞에 이만큼(m)은 비어 있어야 한다. 좁은 통로의 옆벽에 놓여 길을 막는 것을 막는다.")]
+        [Min(0.5f)] public float portalFrontClear = 2f;
         [Tooltip("포탈이 보내는 자리는 그 포탈에서 이만큼(칸) 넘게 떨어진 곳에서 고른다. 자리가 없으면 줄여서 고른다.")]
         [Min(0)] public int destinationMinDistanceCells = 6;
         [Tooltip("포탈이 보내는 자리는 어떤 포탈에서든 이만큼(칸) 넘게 떨어져 있어야 한다. 도착하자마자 다른 포탈에 들어가는 것을 막는다.")]
