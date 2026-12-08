@@ -10,6 +10,8 @@ namespace DungeonProto.TileGen.Core
     public class SocketDef
     {
         public string name, label;
+        /// <summary>구역 안에서만 쓰는 소켓이면 그 구역. 비어 있으면 모든 구역이 함께 쓰는 표준 소켓이다.</summary>
+        public string zone = "";
         public float width, height;
         public string[] alsoMatches = Array.Empty<string>();
     }
@@ -147,7 +149,7 @@ namespace DungeonProto.TileGen.Core
             // ---- 소켓 (문 자리의 규격)
             c.sockets.Add(new SocketDef { name = "Door", label = "문", width = 2f, height = 2.6f });
             c.sockets.Add(new SocketDef { name = "Open", label = "개방", width = 4f, height = 3.2f });
-            c.sockets.Add(new SocketDef { name = "Maze", label = "옷장 미로 통로", width = 2f, height = 2.6f });
+            c.sockets.Add(new SocketDef { name = "Maze", label = "옷장 미로 통로", zone = ZoneWardrobe, width = 2f, height = 2.6f });
 
             // ---- 조각
             TileDef T(string name, string zone, TileKind kind, int x, int z, string note = "")
@@ -170,7 +172,7 @@ namespace DungeonProto.TileGen.Core
             T("WH_DoorAdapter", ZoneWarehouse, TileKind.Corridor, 1, 1, "개방 소켓과 문 소켓을 잇는다").Door(S, 0, "Open").Door(N, 0, "Door");
             T("WH_Bay", ZoneWarehouse, TileKind.Room, 3, 2).Door(S, 1, "Open").Door(N, 1, "Open").Door(E, 0).Door(W, 1).Door(N, 0, "Open").Door(S, 2, "Open");
             T("WH_Hall", ZoneWarehouse, TileKind.Room, 4, 3).Door(S, 1, "Open").Door(N, 2, "Open").Door(E, 1).Door(W, 1).Door(N, 0)
-                .Door(S, 3, "Open").Door(E, 2, "Open").Door(W, 0, "Open");
+                .Door(S, 3, "Open").Door(E, 0, "Open").Door(W, 2, "Open");
             T("WH_Dock", ZoneWarehouse, TileKind.Room, 2, 2, "가지 끝에 놓는 막다른 방").Door(S, 0, "Open");
             T("WH_Office", ZoneWarehouse, TileKind.Room, 2, 2, "가지 끝에 놓는 막다른 방").Door(S, 1);
 
