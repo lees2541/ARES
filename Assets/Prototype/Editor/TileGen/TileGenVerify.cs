@@ -10,12 +10,12 @@ namespace DungeonProto.TileGen.EditorTools
 {
     /// <summary>
     /// 한 번에 돌리는 확인 절차. 그레이박스 세트를 만들고, 조각을 검사하고, 시드 묶음 시험을 돌리고,
-    /// 시험 씬에서 맵을 하나 만들어 위에서 본 그림을 저장한다. 결과는 프로젝트의 Temp/TileGen/ 에 남는다 (Git 에 올라가지 않는다).
+    /// 시험 씬에서 맵을 하나 만들어 위에서 본 그림을 저장한다. 결과는 프로젝트의 Logs/TileGen/ 에 남는다 (Git 에 올라가지 않는다. Temp 는 에디터가 끝날 때 지워져서 쓰지 않는다).
     /// 창 없는 에디터에서는 -executeMethod DungeonProto.TileGen.EditorTools.TileGenVerify.RunFromCommandLine 으로 부른다.
     /// </summary>
     public static class TileGenVerify
     {
-        public const string OutputFolder = "Temp/TileGen";
+        public const string OutputFolder = "Logs/TileGen";
 
         [MenuItem("Tools/Dungeon Prototype/Tile Gen/Run Full Check")]
         public static void RunMenu()
@@ -31,7 +31,8 @@ namespace DungeonProto.TileGen.EditorTools
             {
                 string report = RunAll();
                 Debug.Log(report);
-                if (report.Contains("문제:") || report.Contains("오류")) code = 2;
+                // 조각 검사의 요약 줄에는 언제나 "오류 0건"이 있으므로, 문제 줄의 "오류:"만 센다
+                if (report.Contains("문제:") || report.Contains("오류:")) code = 2;
             }
             catch (System.Exception e)
             {
@@ -179,6 +180,9 @@ namespace DungeonProto.TileGen.EditorTools
             try
             {
                 cam.targetTexture = rt;
+                // 두 번 그린다. 맵을 만든 직후의 첫 그림에는 재질의 색이 아직 넘어가지 않아
+                // 구역의 바닥 색이 뒤섞여 나왔다 (URP, 창 없는 에디터에서 확인)
+                cam.Render();
                 cam.Render();
                 RenderTexture.active = rt;
                 var tex = new Texture2D(width, height, TextureFormat.RGB24, false);

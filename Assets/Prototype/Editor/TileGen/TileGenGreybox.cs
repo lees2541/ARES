@@ -160,15 +160,14 @@ namespace DungeonProto.TileGen.EditorTools
 
         public static string CreateTestScene()
         {
-            var flow = AssetDatabase.LoadAssetAtPath<DungeonFlow>(SampleFlowPath);
-            if (flow == null)
-            {
-                Build();
-                flow = AssetDatabase.LoadAssetAtPath<DungeonFlow>(SampleFlowPath);
-            }
-            Materials mats = BuildMaterials();
+            if (AssetDatabase.LoadAssetAtPath<DungeonFlow>(SampleFlowPath) == null) Build();
 
             var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+
+            // 에셋은 새 씬을 연 뒤에 불러온다. 씬을 바꾸면 Unity 가 쓰이지 않는 에셋을 내려서,
+            // 그 전에 불러 둔 참조는 비어 버린다 (생성기의 던전 흐름 칸이 빈 채로 저장됐다)
+            var flow = AssetDatabase.LoadAssetAtPath<DungeonFlow>(SampleFlowPath);
+            Materials mats = BuildMaterials();
 
             var lightGo = new GameObject("Light");
             var light = lightGo.AddComponent<Light>();
