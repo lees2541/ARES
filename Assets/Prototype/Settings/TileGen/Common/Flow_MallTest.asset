@@ -1,0 +1,138 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: b3d9732c91cbcc847b671f5dfbfaaf01, type: 3}
+  m_Name: Flow_MallTest
+  m_EditorClassIdentifier: Assembly-CSharp::DungeonProto.TileGen.DungeonFlow
+  length: {x: 34, y: 42}
+  steps:
+  - label: "\uC785\uAD6C"
+    type: 0
+    zone: Entrance
+    nodeTileSets:
+    - {fileID: 11400000, guid: 50b5c5a906e255c49acf70667d5b778c, type: 2}
+    portalBefore: 0
+    nodeBranchArchetype: {fileID: 0}
+    lineLength: 1
+    archetypes: []
+  - label: "\uCC3D\uACE0 1"
+    type: 1
+    zone: 
+    nodeTileSets: []
+    portalBefore: 0
+    nodeBranchArchetype: {fileID: 0}
+    lineLength: 2
+    archetypes:
+    - {fileID: 11400000, guid: 7a3ca72627311924f9386fd4c842742a, type: 2}
+  - label: "\uC870\uB9BD \uC2DC\uC124"
+    type: 0
+    zone: Assembly
+    nodeTileSets:
+    - {fileID: 11400000, guid: 522f3abd70647364c860c253190ee6ca, type: 2}
+    portalBefore: 0
+    nodeBranchArchetype: {fileID: 0}
+    lineLength: 1
+    archetypes: []
+  - label: "\uCC3D\uACE0 2"
+    type: 1
+    zone: 
+    nodeTileSets: []
+    portalBefore: 0
+    nodeBranchArchetype: {fileID: 0}
+    lineLength: 2
+    archetypes:
+    - {fileID: 11400000, guid: 7a3ca72627311924f9386fd4c842742a, type: 2}
+  - label: "\uC637\uC7A5 \uC804\uC2DC\uC7A5 \uC785\uAD6C"
+    type: 0
+    zone: Wardrobe
+    nodeTileSets:
+    - {fileID: 11400000, guid: 0fc8e23da7bc2ca499df483921b8dbd2, type: 2}
+    portalBefore: 0
+    nodeBranchArchetype: {fileID: 0}
+    lineLength: 1
+    archetypes: []
+  - label: "\uC637\uC7A5 \uBBF8\uB85C"
+    type: 1
+    zone: 
+    nodeTileSets: []
+    portalBefore: 0
+    nodeBranchArchetype: {fileID: 0}
+    lineLength: 2
+    archetypes:
+    - {fileID: 11400000, guid: a8d85f3ba08e25547aab47cd35bcd15c, type: 2}
+  - label: "\uC815\uC0C1 \uD3EC\uD0C8 \uC637\uC7A5"
+    type: 0
+    zone: Wardrobe
+    nodeTileSets:
+    - {fileID: 11400000, guid: 867d34cfa82208849b348f319015b6b5, type: 2}
+    portalBefore: 0
+    nodeBranchArchetype: {fileID: 0}
+    lineLength: 1
+    archetypes: []
+  - label: "\uB9C8\uD2B8 \uC785\uAD6C"
+    type: 0
+    zone: Mart
+    nodeTileSets:
+    - {fileID: 11400000, guid: 60b990e49d0c3e547910f5b5ccad9645, type: 2}
+    portalBefore: 1
+    nodeBranchArchetype: {fileID: 0}
+    lineLength: 1
+    archetypes: []
+  - label: "\uB9C8\uD2B8 \uC548\uCABD"
+    type: 1
+    zone: 
+    nodeTileSets: []
+    portalBefore: 0
+    nodeBranchArchetype: {fileID: 0}
+    lineLength: 1.5
+    archetypes:
+    - {fileID: 11400000, guid: 94cc4ac6241326141bfe2bdd8f562228, type: 2}
+  - label: "\uB9C8\uD2B8 \uACC4\uC0B0\uB300"
+    type: 0
+    zone: Mart
+    nodeTileSets:
+    - {fileID: 11400000, guid: c65188f364a509d4e96a82d1b4ea1806, type: 2}
+    portalBefore: 0
+    nodeBranchArchetype: {fileID: 0}
+    lineLength: 1
+    archetypes: []
+  - label: "\uCC3D\uACE0 3"
+    type: 1
+    zone: 
+    nodeTileSets: []
+    portalBefore: 0
+    nodeBranchArchetype: {fileID: 0}
+    lineLength: 1.5
+    archetypes:
+    - {fileID: 11400000, guid: 7a3ca72627311924f9386fd4c842742a, type: 2}
+  - label: "\uD0C8\uCD9C \uC9C0\uC810"
+    type: 0
+    zone: Entrance
+    nodeTileSets:
+    - {fileID: 11400000, guid: cff9f5ded926e6140bb65dc9e8ed552b, type: 2}
+    portalBefore: 0
+    nodeBranchArchetype: {fileID: 0}
+    lineLength: 1
+    archetypes: []
+  injected:
+  - label: "\uCE74\uD398\uD14C\uB9AC\uC544"
+    zone: Cafeteria
+    tileSets:
+    - {fileID: 11400000, guid: 9c60dec07aec27341b16e6217b82a889, type: 2}
+    depthRange: {x: 0.05, y: 0.45}
+    onMainPath: 0
+    required: 1
+  connectionChance: 0.75
+  openZones:
+  - Entrance
+  - Warehouse
+  - Cafeteria
+  trimCorridorEnds: 1

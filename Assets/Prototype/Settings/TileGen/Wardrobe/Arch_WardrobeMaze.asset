@@ -1,0 +1,24 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 636d1b6edf2b19e4382398d63b1eabbc, type: 3}
+  m_Name: Arch_WardrobeMaze
+  m_EditorClassIdentifier: Assembly-CSharp::DungeonProto.TileGen.PathArchetype
+  zone: Wardrobe
+  tileSets:
+  - {fileID: 11400000, guid: 1e9a857ca027ac0429af52902d5ee180, type: 2}
+  branchCapSets:
+  - {fileID: 11400000, guid: bc120b59b5cc30a47ad4228cb38a07ae, type: 2}
+  branchCount: {x: 1, y: 3}
+  branchDepth: {x: 2, y: 5}
+  subBranchChance: 0.7
+  keepDeadEnds: 1
+  straighten: 0
