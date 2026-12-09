@@ -180,7 +180,9 @@ namespace DungeonProto.DungeonGen.EditorTools
                 return;
             }
 
+            int tabBefore = tab;
             tab = GUILayout.Toolbar(Mathf.Clamp(tab, 0, TabNames.Length - 1), TabNames, GUILayout.Height(24f));
+            if (tab != tabBefore) issuesRan = false; // 다른 탭에서 본 검사 결과를 남겨 두지 않는다
             using (new EditorGUILayout.HorizontalScope())
             {
                 if (tab == 0) DrawZonesTab();
