@@ -7,11 +7,13 @@ namespace DungeonProto.DungeonGen.EditorTools
     /// <summary>
     /// 맵 생성기 관리 창. 메뉴 Tools > Dungeon Prototype > Map Generator Manager.
     /// 구역과 조각, 소켓을 여기서 만들고 고치고 검사한다. 파일이 놓이는 폴더와 이름은 창이 정한다.
-    /// 던전을 실제로 만들어 보는 "테스트"와 미리보기는 생성기를 만든 뒤에 켜진다.
+    /// 지금 쓰는 것만 창에 둔다 (PM 2026-12-09). 시드와 테스트, 던전 미리보기, 던전 설정 탭,
+    /// 생성기만 읽는 구역 설정(출입구 수, 가장자리 전용, 연관 구역, 안쪽 생성 설정)과 가중치는 생성기를 만들 때 창에 넣는다.
+    /// 그 값을 담는 칸은 ZoneDefinition 에 그대로 있다.
     /// </summary>
     public class DungeonGenWindow : EditorWindow
     {
-        static readonly string[] TabNames = { "구역과 조각", "소켓", "던전 설정" };
+        static readonly string[] TabNames = { "구역과 조각", "소켓" };
         static readonly ZoneType[] ZoneTypes = { ZoneType.Base, ZoneType.Theme, ZoneType.Special };
         static readonly Color SelectedColor = new Color(0.24f, 0.48f, 0.9f, 0.45f);
 
@@ -21,7 +23,7 @@ namespace DungeonProto.DungeonGen.EditorTools
         [SerializeField] DungeonTile tileAsset;
         [SerializeField] SocketType socket;
         [SerializeField] Vector2 leftScroll, centerScroll, rightScroll;
-        [SerializeField] bool showInner, showNewZone, showNewSocket, showNewDungeon;
+        [SerializeField] bool showNewZone, showNewSocket, showNewDungeon;
 
         string newZoneName = "", newZoneCode = "";
         ZoneType newZoneType = ZoneType.Theme;
@@ -45,7 +47,7 @@ namespace DungeonProto.DungeonGen.EditorTools
         List<TileIssue> issues = new List<TileIssue>();
         string issuesTitle = "";
         bool issuesRan;
-        SerializedObject zoneSO, socketSO, dungeonSO;
+        SerializedObject zoneSO, socketSO;
 
         GUIStyle wrapMini, rowButton, paneTitle;
         Texture iconError, iconWarning, iconInfo, iconOk;
@@ -55,7 +57,7 @@ namespace DungeonProto.DungeonGen.EditorTools
         {
             var w = GetWindow<DungeonGenWindow>();
             w.titleContent = new GUIContent("맵 생성기 관리");
-            w.minSize = new Vector2(980f, 560f);
+            w.minSize = new Vector2(900f, 520f);
             w.Show();
         }
 
@@ -178,15 +180,11 @@ namespace DungeonProto.DungeonGen.EditorTools
                 return;
             }
 
-            tab = GUILayout.Toolbar(tab, TabNames, GUILayout.Height(24f));
+            tab = GUILayout.Toolbar(Mathf.Clamp(tab, 0, TabNames.Length - 1), TabNames, GUILayout.Height(24f));
             using (new EditorGUILayout.HorizontalScope())
             {
-                switch (tab)
-                {
-                    case 0: DrawZonesTab(); break;
-                    case 1: DrawSocketsTab(); break;
-                    default: DrawDungeonTab(); break;
-                }
+                if (tab == 0) DrawZonesTab();
+                else DrawSocketsTab();
                 DrawRightPane();
             }
         }
@@ -231,12 +229,12 @@ namespace DungeonProto.DungeonGen.EditorTools
                     }
                 }
                 GUILayout.FlexibleSpace();
-                using (new EditorGUI.DisabledScope(true))
-                {
-                    GUILayout.Label("시드", GUILayout.Width(30f));
-                    EditorGUILayout.IntField(0, EditorStyles.toolbarTextField, GUILayout.Width(80f));
-                    GUILayout.Button(new GUIContent("테스트", "던전을 만들어 보는 기능은 생성기를 만든 뒤에 켜진다"), EditorStyles.toolbarButton, GUILayout.Width(60f));
-                }
+                showNewDungeon = GUILayout.Toggle(showNewDungeon, "새 던전", EditorStyles.toolbarButton, GUILayout.Width(60f));
+            }
+            if (showNewDungeon && dungeon != null)
+            {
+                using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+                    DrawNewDungeonForm();
             }
         }
 
@@ -344,8 +342,6 @@ namespace DungeonProto.DungeonGen.EditorTools
 
             if (zoneSO == null || zoneSO.targetObject != zone) zoneSO = new SerializedObject(zone);
             zoneSO.Update();
-            float labelWidth = EditorGUIUtility.labelWidth;
-            EditorGUIUtility.labelWidth = 190f;
             SerializedProperty type = zoneSO.FindProperty("zoneType");
             int typeBefore = type.enumValueIndex;
 
@@ -354,48 +350,7 @@ namespace DungeonProto.DungeonGen.EditorTools
                 EditorGUILayout.TextField(new GUIContent("영문 이름", "폴더와 파일 이름에 쓴다. 만든 뒤에는 바꾸지 않는다"), zone.codeName);
             type.enumValueIndex = EditorGUILayout.Popup("유형", type.enumValueIndex, DungeonGenLabels.ZoneTypeNames);
             EditorGUILayout.PropertyField(zoneSO.FindProperty("color"), new GUIContent("색"));
-            using (new EditorGUILayout.HorizontalScope())
-            {
-                EditorGUILayout.PrefixLabel("출입구 수 (최소 ~ 최대)");
-                SerializedProperty min = zoneSO.FindProperty("minEntrances"), max = zoneSO.FindProperty("maxEntrances");
-                min.intValue = Mathf.Max(0, EditorGUILayout.IntField(min.intValue, GUILayout.Width(50f)));
-                GUILayout.Label("~", GUILayout.Width(12f));
-                max.intValue = Mathf.Max(0, EditorGUILayout.IntField(max.intValue, GUILayout.Width(50f)));
-                GUILayout.FlexibleSpace();
-            }
-            EditorGUILayout.PropertyField(zoneSO.FindProperty("edgeOnly"), new GUIContent("가장자리 전용", "맵의 바깥 가장자리에만 놓이고 주 경로의 목표가 된다"));
-            EditorGUILayout.PropertyField(zoneSO.FindProperty("relatedZones"), new GUIContent("연관 구역 (근처에 생성)"), true);
-            EditorGUILayout.PropertyField(zoneSO.FindProperty("maxTilesBetweenRelated"), new GUIContent("연관 구역과의 조각 수 상한"));
-
-            showInner = EditorGUILayout.Foldout(showInner, "안쪽 생성 설정 (생성기 단계에서 쓴다)", true);
-            if (showInner)
-            {
-                EditorGUI.indentLevel++;
-                DrawMinMax("조각 수", "tileCountMin", "tileCountMax");
-                DrawMinMax("가지 수", "branchCountMin", "branchCountMax");
-                DrawMinMax("가지 깊이", "branchDepthMin", "branchDepthMax");
-                EditorGUILayout.PropertyField(zoneSO.FindProperty("straightness"), new GUIContent("직진 성향"));
-                EditorGUILayout.PropertyField(zoneSO.FindProperty("loopChance"), new GUIContent("고리 확률"));
-                EditorGUI.indentLevel--;
-            }
-            EditorGUIUtility.labelWidth = labelWidth;
             if (zoneSO.ApplyModifiedProperties() && type.enumValueIndex != typeBefore) Reload();
-        }
-
-        void DrawMinMax(string label, string minName, string maxName)
-        {
-            using (new EditorGUILayout.HorizontalScope())
-            {
-                EditorGUILayout.PrefixLabel(label);
-                SerializedProperty min = zoneSO.FindProperty(minName), max = zoneSO.FindProperty(maxName);
-                int indent = EditorGUI.indentLevel;
-                EditorGUI.indentLevel = 0;
-                min.intValue = Mathf.Max(0, EditorGUILayout.IntField(min.intValue, GUILayout.Width(50f)));
-                GUILayout.Label("~", GUILayout.Width(12f));
-                max.intValue = Mathf.Max(min.intValue, EditorGUILayout.IntField(max.intValue, GUILayout.Width(50f)));
-                EditorGUI.indentLevel = indent;
-                GUILayout.FlexibleSpace();
-            }
         }
 
         void DrawTileTable()
@@ -416,8 +371,6 @@ namespace DungeonProto.DungeonGen.EditorTools
                 GUILayout.Label("종류", GUILayout.Width(64f));
                 GUILayout.Label("크기", GUILayout.Width(40f));
                 GUILayout.Label("소켓", GUILayout.Width(34f));
-                GUILayout.Label(new GUIContent("주 경로", "주 경로에서 뽑힐 무게. 0이면 주 경로에 놓지 않는다"), GUILayout.Width(56f));
-                GUILayout.Label(new GUIContent("가지", "가지에서 뽑힐 무게. 0이면 가지에 놓지 않는다"), GUILayout.Width(56f));
                 GUILayout.Label("", GUILayout.Width(104f));
             }
 
@@ -452,16 +405,6 @@ namespace DungeonProto.DungeonGen.EditorTools
                     GUILayout.Label(tile.footprint.x + "x" + tile.footprint.y, GUILayout.Width(40f));
                     GUILayout.Label(tile.Sockets.Length.ToString(), GUILayout.Width(34f));
 
-                    EditorGUI.BeginChangeCheck();
-                    float main = EditorGUILayout.FloatField(e.mainWeight, GUILayout.Width(56f));
-                    float branch = EditorGUILayout.FloatField(e.branchWeight, GUILayout.Width(56f));
-                    if (EditorGUI.EndChangeCheck())
-                    {
-                        Undo.RecordObject(zone, "가중치 바꾸기");
-                        e.mainWeight = Mathf.Max(0f, main);
-                        e.branchWeight = Mathf.Max(0f, branch);
-                        EditorUtility.SetDirty(zone);
-                    }
                     if (GUILayout.Button("열기", EditorStyles.miniButton, GUILayout.Width(50f)))
                     {
                         AssetDatabase.OpenAsset(tile.gameObject);
@@ -647,62 +590,7 @@ namespace DungeonProto.DungeonGen.EditorTools
             GUILayout.Label($"회색은 칸 변 하나({wallW:0.#} m)의 벽, 색칠한 곳이 소켓({socket.width:0.##} x {socket.height:0.##} m), 흰 막대가 사람.", wrapMini);
         }
 
-        // ───────── 던전 설정 탭 ─────────
-
-        void DrawDungeonTab()
-        {
-            using (new EditorGUILayout.VerticalScope())
-            {
-                centerScroll = EditorGUILayout.BeginScrollView(centerScroll);
-                GUILayout.Label(dungeon.Label, paneTitle);
-                if (dungeonSO == null || dungeonSO.targetObject != dungeon) dungeonSO = new SerializedObject(dungeon);
-                dungeonSO.Update();
-                EditorGUILayout.PropertyField(dungeonSO.FindProperty("displayName"), new GUIContent("이름"));
-                dungeonSO.ApplyModifiedProperties();
-                using (new EditorGUI.DisabledScope(true))
-                {
-                    EditorGUILayout.TextField("영문 이름", dungeon.codeName);
-                    EditorGUILayout.TextField("폴더", DungeonGenProject.DungeonFolder(dungeon));
-                }
-                EditorGUILayout.HelpBox("주 경로의 수와 길이, 층의 범위, 가지, 규모, 구역 배치는 생성기를 만들 때 이 탭에 생긴다.", MessageType.Info);
-
-                EditorGUILayout.Space();
-                GUILayout.Label("구역", EditorStyles.boldLabel);
-                foreach (ZoneDefinition z in zones)
-                {
-                    using (new EditorGUILayout.HorizontalScope())
-                    {
-                        GUILayout.Space(6f);
-                        Rect r = GUILayoutUtility.GetRect(14f, 16f, GUILayout.Width(14f));
-                        Color c = z.color; c.a = 1f;
-                        EditorGUI.DrawRect(new Rect(r.x, r.y + 3f, 12f, 12f), c);
-                        GUILayout.Label(z.Label, GUILayout.Width(160f));
-                        GUILayout.Label(DungeonGenLabels.ZoneTypeName(z.zoneType), GUILayout.Width(80f));
-                        GUILayout.Label($"조각 {z.tiles.Count}개", GUILayout.Width(70f));
-                        GUILayout.Label($"출입구 {z.minEntrances}~{z.maxEntrances}", GUILayout.Width(80f));
-                        GUILayout.Label(z.edgeOnly ? "가장자리 전용" : "", GUILayout.Width(90f));
-                        GUILayout.FlexibleSpace();
-                    }
-                }
-
-                EditorGUILayout.Space();
-                GUILayout.Label("규격 (모든 던전이 함께 쓴다)", EditorStyles.boldLabel);
-                DungeonGenSettings s = DungeonGenProject.Settings;
-                using (new EditorGUI.DisabledScope(true))
-                {
-                    EditorGUILayout.FloatField("칸 한 변 (m)", s.cellSize);
-                    EditorGUILayout.FloatField("층 높이 (m)", s.levelHeight);
-                    EditorGUILayout.TextField("데이터 루트", DungeonGenProject.Root);
-                }
-                if (GUILayout.Button("규격 에셋 보기", GUILayout.Width(120f))) EditorGUIUtility.PingObject(s);
-                EditorGUILayout.LabelField("규격을 바꾸면 이미 만든 조각이 전부 맞지 않게 된다. 바꾸기 전에 PM과 상의한다.", wrapMini);
-
-                EditorGUILayout.Space();
-                showNewDungeon = EditorGUILayout.Foldout(showNewDungeon, "새 던전 만들기", true);
-                if (showNewDungeon) DrawNewDungeonForm();
-                EditorGUILayout.EndScrollView();
-            }
-        }
+        // ───────── 새 던전 ─────────
 
         void DrawNewDungeonForm()
         {
@@ -718,6 +606,7 @@ namespace DungeonProto.DungeonGen.EditorTools
                 {
                     dungeon = DungeonGenProject.CreateDungeon(newDungeonName, code);
                     newDungeonName = newDungeonCode = "";
+                    showNewDungeon = false;
                     zone = null;
                     tileAsset = null;
                     Reload();
@@ -726,22 +615,22 @@ namespace DungeonProto.DungeonGen.EditorTools
             }
         }
 
-        // ───────── 오른쪽: 조각 미리보기와 검사 결과 ─────────
+        // ───────── 오른쪽: 고른 조각과 검사 결과 ─────────
 
         void DrawRightPane()
         {
             using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox, GUILayout.Width(300f)))
             {
                 rightScroll = EditorGUILayout.BeginScrollView(rightScroll);
-                GUILayout.Label("미리보기", paneTitle);
-                GUILayout.Label("던전 미리보기는 생성기를 만든 뒤에 여기에 나온다. 지금은 고른 조각을 위에서 본 모습을 보여 준다.", wrapMini);
+                GUILayout.Label("고른 조각", paneTitle);
 
                 DungeonTile live = LiveTile();
                 // 표에서 고른 조각은 "구역과 조각" 탭에서만 보여 준다. 열려 있는 조각은 어느 탭에서나 보여 준다
                 DungeonTile current = live != null ? live : (tab == 0 ? tileAsset : null);
-                if (current != null)
+                if (current == null)
+                    GUILayout.Label("조각 표에서 조각을 누르거나, 씬이나 프리팹 편집 화면에서 조각을 고르면 위에서 본 모습이 여기에 나온다.", wrapMini);
+                else
                 {
-                    EditorGUILayout.Space();
                     GUILayout.Label(current.name + (live != null ? "  (열려 있는 조각)" : ""), EditorStyles.boldLabel);
                     DrawTileDiagram(current);
                     Vector2 size = current.SizeMeters;

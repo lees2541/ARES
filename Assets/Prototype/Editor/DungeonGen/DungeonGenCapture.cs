@@ -85,14 +85,14 @@ namespace DungeonProto.DungeonGen.EditorTools
                 switch (step++)
                 {
                     case 0: Shot(window, "window_1_zones.png"); SetTab(1); break;
-                    case 1: Shot(window, "window_2_sockets.png"); SetTab(2); break;
-                    case 2: Shot(window, "window_3_dungeon.png"); SetTab(0);
+                    case 1: Shot(window, "window_2_sockets.png"); SetTab(0); break;
+                    case 2:
                         TileCreateWindow.Open(window, dungeon, baseZone);
                         popup = EditorWindow.GetWindow<TileCreateWindow>(true, "조각 생성", true);
                         popup.position = new Rect(120f, 80f, 440f, 600f);
                         break;
-                    case 3: Shot(popup, "window_4_create.png"); popup.Close(); ShowMall(); break;
-                    case 4: if (mallShown) Shot(window, "window_5_mall.png"); break;
+                    case 3: Shot(popup, "window_3_create.png"); popup.Close(); ShowMall(); break;
+                    case 4: if (mallShown) Shot(window, "window_4_mall.png"); break;
                     default:
                         EditorApplication.update -= Tick;
                         window.Close();
