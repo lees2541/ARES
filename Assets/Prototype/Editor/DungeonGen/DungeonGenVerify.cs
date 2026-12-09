@@ -84,6 +84,18 @@ namespace DungeonProto.DungeonGen.EditorTools
                 ExpectNoProblems(TileValidator.ValidateZone(dungeon, special), "특수 구역 검사");
                 ExpectNoProblems(TileValidator.ValidateDungeon(dungeon), "던전 검사");
 
+                // 씬에 놓은 조각도 에셋과 같은 결과가 나와야 한다 (소켓이 조각 프리팹을 거쳐 소켓 프리팹으로 이어진다)
+                if (start != null)
+                {
+                    UnityEngine.SceneManagement.Scene scene = UnityEditor.SceneManagement.EditorSceneManager.NewPreviewScene();
+                    try
+                    {
+                        var placed = (GameObject)PrefabUtility.InstantiatePrefab(start.gameObject, scene);
+                        ExpectNoProblems(TileValidator.Validate(placed.GetComponent<DungeonTile>()), "씬에 놓은 조각도 검사를 통과한다");
+                    }
+                    finally { UnityEditor.SceneManagement.EditorSceneManager.ClosePreviewScene(scene); }
+                }
+
                 if (deadEnd != null) NegativeTests(deadEnd);
                 RegisterTests(s, tempAssets, theme, baseZone, door);
                 SocketChangeTest(baseZone);

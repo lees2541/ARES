@@ -94,6 +94,18 @@ namespace DungeonProto.DungeonGen.EditorTools
             return false;
         }
 
+        /// <summary>
+        /// go 가 prefab 을 놓은 것(인스턴스)인지 본다.
+        /// 조각을 씬에 놓았거나 조각의 변형(Variant)이면 소켓의 바로 위 원본은 조각 프리팹 안의 소켓이고, 그 위에 소켓 프리팹이 있다.
+        /// 그래서 바로 위 원본만 보지 않고 원본을 끝까지 따라 올라가며 찾는다.
+        /// </summary>
+        static bool IsInstanceOf(GameObject go, GameObject prefab)
+        {
+            for (GameObject source = PrefabUtility.GetCorrespondingObjectFromSource(go); source != null; source = PrefabUtility.GetCorrespondingObjectFromSource(source))
+                if (source == prefab) return true;
+            return false;
+        }
+
         static void CheckSockets(DungeonTile tile, DungeonGenSettings s, Vector2 size, List<TileIssue> issues)
         {
             TileSocket[] sockets = tile.Sockets;
@@ -118,8 +130,7 @@ namespace DungeonProto.DungeonGen.EditorTools
                 }
                 if (socket.type.socketPrefab != null)
                 {
-                    GameObject source = PrefabUtility.GetCorrespondingObjectFromSource(socket.gameObject);
-                    if (source != socket.type.socketPrefab)
+                    if (!IsInstanceOf(socket.gameObject, socket.type.socketPrefab))
                         issues.Add(new TileIssue(IssueLevel.Warning, $"{label}: \"{socket.type.Label}\" 소켓 프리팹을 놓은 것이 아니다. 소켓 설정을 바꿔도 따라 바뀌지 않는다.", socket));
                 }
                 Vector3 scale = socket.transform.lossyScale;
