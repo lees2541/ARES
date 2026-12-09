@@ -1,0 +1,45 @@
+using UnityEngine;
+
+namespace DungeonProto.DungeonGen
+{
+    /// <summary>소켓의 유형. 연결 소켓은 같은 구역의 조각끼리, 출입 소켓은 기본 구역과 테마 구역 사이를 잇는다.</summary>
+    public enum SocketKind
+    {
+        /// <summary>연결 소켓: 같은 구역끼리.</summary>
+        Connect,
+        /// <summary>출입 소켓: 서로 다른 구역끼리. "구역 입구" 조각에만 둔다.</summary>
+        Entrance,
+    }
+
+    /// <summary>
+    /// 소켓 한 종류의 설정. 같은 SocketType 끼리만 붙는다.
+    /// 관리 툴의 소켓 탭에서 만들고 고친다. 손으로 값을 고친 뒤에는 툴에서 "바꾼 내용 적용"을 눌러야 소켓 프리팹에 반영된다.
+    /// </summary>
+    public class SocketType : ScriptableObject
+    {
+        [Tooltip("화면에 보이는 이름")]
+        public string displayName = "소켓";
+
+        public SocketKind kind = SocketKind.Connect;
+
+        [Tooltip("너비(m)")]
+        public float width = 2f;
+
+        [Tooltip("높이(m)")]
+        public float height = 2.6f;
+
+        [Tooltip("씬에서 보이는 반투명 상자의 색")]
+        public Color color = new Color(0.2f, 0.82f, 0.88f, 0.4f);
+
+        [Tooltip("다른 조각과 이어졌을 때 켤 것 (문틀 등). 두 조각 중 한쪽 것만 켠다. 비워 두면 아무것도 놓지 않는다.")]
+        public GameObject connectedPrefab;
+
+        [Tooltip("어디와도 이어지지 않았을 때 놓을 프리팹 (막는 벽 등). 조각의 소켓마다 다른 것으로 바꿀 수 있다.")]
+        public GameObject blockerPrefab;
+
+        [Tooltip("조각에 놓는 소켓 프리팹. 툴이 만든다.")]
+        public GameObject socketPrefab;
+
+        public string Label => string.IsNullOrEmpty(displayName) ? name : displayName;
+    }
+}

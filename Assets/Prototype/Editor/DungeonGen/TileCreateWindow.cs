@@ -1,0 +1,419 @@
+using System.Collections.Generic;
+using UnityEditor;
+using UnityEngine;
+
+namespace DungeonProto.DungeonGen.EditorTools
+{
+    /// <summary>화면에 쓰는 한글 이름.</summary>
+    public static class DungeonGenLabels
+    {
+        public static readonly string[] KindNames = { "시작", "통로", "방", "막다른 방", "구역 입구", "특수", "층 이동" };
+        public static readonly string[] ZoneTypeNames = { "기본 구역", "테마 구역", "특수 구역" };
+        public static readonly string[] SocketKindNames = { "연결 소켓 (같은 구역끼리)", "출입 소켓 (다른 구역과)" };
+        public static readonly string[] EdgeNames = { "남쪽 (z = 0)", "동쪽 (+X 끝)", "북쪽 (+Z 끝)", "서쪽 (x = 0)" };
+        public static readonly string[] AlignNames = { "가운데에 맞춤", "모서리에 맞춤", "원본의 원점 그대로" };
+
+        public static string Kind(TileKind kind) => KindNames[(int)kind];
+        public static string ZoneTypeName(ZoneType type) => ZoneTypeNames[(int)type];
+    }
+
+    /// <summary>
+    /// 겉 크기를 위에서 본 그림에 소켓 자리를 눌러 고르는 부분. 조각 생성 창과 기존 프리팹 등록 창이 함께 쓴다.
+    /// 칸 변마다 소켓을 하나 둘 수 있다. 왼쪽 클릭은 소켓 바꾸기(없음 포함), 오른쪽 클릭은 층 바꾸기.
+    /// </summary>
+    public class SocketSlotEditor
+    {
+        public readonly List<SocketSlot> slots = new List<SocketSlot>();
+        const int MaxLevel = 3;
+        static readonly TileEdge[] Edges = { TileEdge.South, TileEdge.East, TileEdge.North, TileEdge.West };
+        static GUIStyle centered;
+
+        public void Reset(TileKind kind, Vector2Int footprint, SocketType connect, SocketType entrance)
+        {
+            slots.Clear();
+            slots.AddRange(TileFactory.DefaultSlots(kind, footprint, connect, entrance));
+        }
+
+        public void Clear() => slots.Clear();
+
+        /// <summary>겉 크기가 바뀌어 없어진 자리를 뺀다.</summary>
+        public void Trim(Vector2Int footprint)
+        {
+            slots.RemoveAll(s => s.index >= TileFactory.EdgeCells(s.edge, footprint));
+        }
+
+        int Find(TileEdge edge, int index)
+        {
+            for (int i = 0; i < slots.Count; i++)
+                if (slots[i].edge == edge && slots[i].index == index) return i;
+            return -1;
+        }
+
+        public void Draw(Vector2Int footprint, List<SocketType> types)
+        {
+            if (centered == null)
+                centered = new GUIStyle(EditorStyles.miniLabel) { alignment = TextAnchor.MiddleCenter };
+
+            const float pad = 26f;
+            float cell = Mathf.Clamp(200f / Mathf.Max(footprint.x, footprint.y), 26f, 56f);
+            float w = footprint.x * cell, d = footprint.y * cell;
+            Rect area = GUILayoutUtility.GetRect(w + pad * 2f, d + pad * 2f, GUILayout.ExpandWidth(false));
+            float x0 = area.x + pad, y0 = area.y + pad;
+
+            EditorGUI.DrawRect(new Rect(x0 - 1f, y0 - 1f, w + 2f, d + 2f), new Color(0f, 0f, 0f, 0.55f));
+            for (int i = 0; i < footprint.x; i++)
+                for (int j = 0; j < footprint.y; j++)
+                    EditorGUI.DrawRect(new Rect(x0 + i * cell + 1f, y0 + j * cell + 1f, cell - 2f, cell - 2f), new Color(0.42f, 0.44f, 0.47f, 1f));
+
+            Event e = Event.current;
+            foreach (TileEdge edge in Edges)
+            {
+                int n = TileFactory.EdgeCells(edge, footprint);
+                for (int i = 0; i < n; i++)
+                {
+                    Rect r = SlotRect(edge, i, x0, y0, w, d, cell);
+                    int at = Find(edge, i);
+                    if (at >= 0 && slots[at].type != null)
+                    {
+                        Color c = slots[at].type.color; c.a = 1f;
+                        EditorGUI.DrawRect(r, c);
+                        if (slots[at].level > 0) GUI.Label(r, "L" + slots[at].level, centered);
+                    }
+                    else
+                    {
+                        EditorGUI.DrawRect(r, new Color(0.16f, 0.16f, 0.17f, 1f));
+                    }
+
+                    if (e.type == EventType.MouseDown && r.Contains(e.mousePosition))
+                    {
+                        if (e.button == 0) CycleType(edge, i, at, types);
+                        else if (e.button == 1 && at >= 0) CycleLevel(at);
+                        e.Use();
+                        GUI.changed = true;
+                    }
+                }
+            }
+            EditorGUILayout.LabelField("위쪽이 북(+Z), 오른쪽이 동(+X). 왼쪽 클릭: 소켓 바꾸기, 오른쪽 클릭: 층 바꾸기", EditorStyles.miniLabel);
+        }
+
+        static Rect SlotRect(TileEdge edge, int index, float x0, float y0, float w, float d, float cell)
+        {
+            const float thick = 16f, gap = 4f;
+            float span = cell - 8f;
+            switch (edge)
+            {
+                case TileEdge.South: return new Rect(x0 + (index + 0.5f) * cell - span * 0.5f, y0 + d + gap, span, thick);
+                case TileEdge.North: return new Rect(x0 + (index + 0.5f) * cell - span * 0.5f, y0 - gap - thick, span, thick);
+                case TileEdge.East: return new Rect(x0 + w + gap, y0 + d - (index + 0.5f) * cell - span * 0.5f, thick, span);
+                default: return new Rect(x0 - gap - thick, y0 + d - (index + 0.5f) * cell - span * 0.5f, thick, span);
+            }
+        }
+
+        void CycleType(TileEdge edge, int index, int at, List<SocketType> types)
+        {
+            if (types.Count == 0) return;
+            if (at < 0)
+            {
+                slots.Add(new SocketSlot(edge, index, 0, types[0]));
+                return;
+            }
+            int next = types.IndexOf(slots[at].type) + 1;
+            if (next >= types.Count) slots.RemoveAt(at);
+            else { SocketSlot s = slots[at]; s.type = types[next]; slots[at] = s; }
+        }
+
+        void CycleLevel(int at)
+        {
+            SocketSlot s = slots[at];
+            s.level = (s.level + 1) % (MaxLevel + 1);
+            slots[at] = s;
+        }
+
+        /// <summary>소켓 색의 뜻을 한 줄씩 보여 준다.</summary>
+        public static void DrawLegend(List<SocketType> types)
+        {
+            foreach (SocketType t in types)
+            {
+                Rect r = EditorGUILayout.GetControlRect(false, 16f);
+                Color c = t.color; c.a = 1f;
+                EditorGUI.DrawRect(new Rect(r.x, r.y + 2f, 12f, 12f), c);
+                GUI.Label(new Rect(r.x + 18f, r.y, r.width - 18f, r.height),
+                    $"{t.Label}  ({t.width:0.##} x {t.height:0.##} m, {(t.kind == SocketKind.Entrance ? "출입" : "연결")})", EditorStyles.miniLabel);
+            }
+            Rect w = EditorGUILayout.GetControlRect(false, 16f);
+            EditorGUI.DrawRect(new Rect(w.x, w.y + 2f, 12f, 12f), new Color(0.16f, 0.16f, 0.17f, 1f));
+            GUI.Label(new Rect(w.x + 18f, w.y, w.width - 18f, w.height), "소켓 없음 (벽)", EditorStyles.miniLabel);
+        }
+    }
+
+    /// <summary>"조각 생성" 창. 구역, 종류, 겉 크기, 소켓을 고르면 바닥판과 둘레 벽, 소켓이 놓인 조각 프리팹을 만든다.</summary>
+    public class TileCreateWindow : EditorWindow
+    {
+        DungeonGenWindow owner;
+        DungeonDefinition dungeon;
+        List<ZoneDefinition> zones = new List<ZoneDefinition>();
+        List<SocketType> sockets = new List<SocketType>();
+        List<SocketType> connectTypes = new List<SocketType>();
+        readonly List<Vector2Int> sizes = new List<Vector2Int>();
+        string[] sizeNames = new string[0];
+
+        int zoneIndex, sizeIndex, connectIndex;
+        TileKind kind = TileKind.Room;
+        Vector2Int custom = new Vector2Int(3, 5);
+        bool ceiling;
+        bool openAfter = true;
+        string displayName = "";
+        Vector2 scroll;
+        readonly SocketSlotEditor slotEditor = new SocketSlotEditor();
+
+        public static void Open(DungeonGenWindow owner, DungeonDefinition dungeon, ZoneDefinition zone)
+        {
+            var w = CreateInstance<TileCreateWindow>();
+            w.titleContent = new GUIContent("조각 생성");
+            w.owner = owner;
+            w.dungeon = dungeon;
+            w.Load(zone);
+            w.minSize = new Vector2(420f, 620f);
+            w.ShowUtility();
+        }
+
+        void Load(ZoneDefinition zone)
+        {
+            DungeonGenSettings s = DungeonGenProject.Settings;
+            zones = DungeonGenProject.Zones(dungeon);
+            zoneIndex = Mathf.Max(0, zones.IndexOf(zone));
+            sockets = DungeonGenProject.Sockets();
+            sockets.RemoveAll(t => t.socketPrefab == null || t.width > s.cellSize);
+            connectTypes = sockets.FindAll(t => t.kind == SocketKind.Connect);
+
+            sizes.Clear();
+            foreach (Vector2Int f in s.footprints)
+            {
+                sizes.Add(f);
+                if (f.x != f.y) sizes.Add(new Vector2Int(f.y, f.x));
+            }
+            sizeNames = new string[sizes.Count];
+            for (int i = 0; i < sizes.Count; i++)
+                sizeNames[i] = $"{sizes[i].x} x {sizes[i].y} 칸  ({sizes[i].x * s.cellSize:0.#} x {sizes[i].y * s.cellSize:0.#} m)";
+
+            if (zone != null && zone.zoneType == ZoneType.Special) kind = TileKind.Special;
+            ResetSlots();
+        }
+
+        Vector2Int Footprint => kind == TileKind.Special ? custom : sizes[Mathf.Clamp(sizeIndex, 0, sizes.Count - 1)];
+        SocketType Connect => connectTypes.Count > 0 ? connectTypes[Mathf.Clamp(connectIndex, 0, connectTypes.Count - 1)] : null;
+        SocketType Entrance => sockets.Find(t => t.kind == SocketKind.Entrance);
+
+        void ResetSlots() => slotEditor.Reset(kind, Footprint, Connect, Entrance);
+
+        void OnGUI()
+        {
+            DungeonGenSettings s = DungeonGenProject.Settings;
+            if (s == null || dungeon == null || zones.Count == 0)
+            {
+                EditorGUILayout.HelpBox("구역이 없다. 관리 창에서 구역을 먼저 만든다.", MessageType.Info);
+                return;
+            }
+
+            scroll = EditorGUILayout.BeginScrollView(scroll);
+            var zoneNames = new string[zones.Count];
+            for (int i = 0; i < zones.Count; i++) zoneNames[i] = zones[i].Label;
+            zoneIndex = EditorGUILayout.Popup("구역", Mathf.Clamp(zoneIndex, 0, zones.Count - 1), zoneNames);
+            ZoneDefinition zone = zones[zoneIndex];
+
+            EditorGUI.BeginChangeCheck();
+            kind = (TileKind)EditorGUILayout.Popup("종류", (int)kind, DungeonGenLabels.KindNames);
+            if (kind == TileKind.Special)
+            {
+                custom = EditorGUILayout.Vector2IntField("겉 크기 (칸, 자유)", custom);
+                custom = new Vector2Int(Mathf.Clamp(custom.x, 1, 16), Mathf.Clamp(custom.y, 1, 16));
+                EditorGUILayout.LabelField(" ", $"{custom.x * s.cellSize:0.#} x {custom.y * s.cellSize:0.#} m", EditorStyles.miniLabel);
+            }
+            else
+            {
+                sizeIndex = EditorGUILayout.Popup("겉 크기", sizeIndex, sizeNames);
+            }
+            if (connectTypes.Count > 0)
+            {
+                var names = new string[connectTypes.Count];
+                for (int i = 0; i < names.Length; i++) names[i] = connectTypes[i].Label;
+                connectIndex = EditorGUILayout.Popup("기본 소켓", Mathf.Clamp(connectIndex, 0, names.Length - 1), names);
+            }
+            if (EditorGUI.EndChangeCheck()) ResetSlots();
+
+            EditorGUILayout.Space();
+            EditorGUILayout.LabelField("소켓 자리", EditorStyles.boldLabel);
+            slotEditor.Draw(Footprint, sockets);
+            SocketSlotEditor.DrawLegend(sockets);
+            if (GUILayout.Button("처음 배치로 되돌리기", GUILayout.Width(160f))) ResetSlots();
+
+            if (kind == TileKind.ZoneEntrance && Entrance == null)
+                EditorGUILayout.HelpBox("출입 소켓이 없다. 소켓 탭에서 출입 소켓을 먼저 만든다.", MessageType.Error);
+            if (kind == TileKind.LevelChange)
+                EditorGUILayout.HelpBox("위층 소켓 앞에는 발판만 만들어 둔다. 계단이나 경사는 직접 만든다.", MessageType.None);
+
+            EditorGUILayout.Space();
+            ceiling = EditorGUILayout.Toggle("천장도 만들기", ceiling);
+            displayName = EditorGUILayout.TextField("표시 이름 (한글 가능)", displayName);
+            EditorGUILayout.LabelField("파일 이름 (자동)", TileFactory.NextTileName(zone, kind, Footprint) + ".prefab");
+            EditorGUILayout.LabelField("저장 위치 (자동)", DungeonGenProject.TilesFolder(zone), EditorStyles.miniLabel);
+            openAfter = EditorGUILayout.Toggle("만든 뒤 프리팹 열기", openAfter);
+            EditorGUILayout.HelpBox("평평한 바닥판과 둘레 벽, 소켓을 만들어 둔다. 만든 것은 출발점이다. 테두리와 소켓 자리만 지키면 바닥과 벽을 고치거나 지워도 된다.", MessageType.None);
+            EditorGUILayout.EndScrollView();
+
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                GUILayout.FlexibleSpace();
+                if (GUILayout.Button("취소", GUILayout.Width(80f))) { Close(); return; }
+                using (new EditorGUI.DisabledScope(slotEditor.slots.Count == 0))
+                {
+                    if (GUILayout.Button("생성", GUILayout.Width(100f)))
+                    {
+                        var o = new TileCreateOptions
+                        {
+                            zone = zone, kind = kind, footprint = Footprint, displayName = displayName, ceiling = ceiling,
+                            sockets = new List<SocketSlot>(slotEditor.slots),
+                        };
+                        DungeonTile tile = TileFactory.Create(o);
+                        if (tile == null)
+                        {
+                            EditorUtility.DisplayDialog("조각 생성", "조각을 만들지 못했다. Console 창을 확인한다.", "확인");
+                            return;
+                        }
+                        if (owner != null) owner.OnTileAdded(zone, tile);
+                        if (openAfter) AssetDatabase.OpenAsset(tile.gameObject);
+                        Close();
+                        GUIUtility.ExitGUI();
+                    }
+                }
+            }
+            EditorGUILayout.Space();
+        }
+    }
+
+    /// <summary>
+    /// "기존 프리팹 등록" 창. 이미 만들어 둔 프리팹이나 모델을 조각으로 올린다.
+    /// 원본은 옮기거나 바꾸지 않고, 원본을 담은 새 조각 프리팹을 구역의 Tiles 폴더에 만든다.
+    /// </summary>
+    public class TileRegisterWindow : EditorWindow
+    {
+        DungeonGenWindow owner;
+        DungeonDefinition dungeon;
+        List<ZoneDefinition> zones = new List<ZoneDefinition>();
+        List<SocketType> sockets = new List<SocketType>();
+
+        GameObject source;
+        int zoneIndex;
+        TileKind kind = TileKind.Room;
+        Vector2Int footprint = new Vector2Int(1, 1);
+        RegisterAlign align = RegisterAlign.Center;
+        string displayName = "";
+        Vector2 scroll;
+        readonly SocketSlotEditor slotEditor = new SocketSlotEditor();
+
+        public static void Open(DungeonGenWindow owner, DungeonDefinition dungeon, ZoneDefinition zone)
+        {
+            var w = CreateInstance<TileRegisterWindow>();
+            w.titleContent = new GUIContent("기존 프리팹 등록");
+            w.owner = owner;
+            w.dungeon = dungeon;
+            w.zones = DungeonGenProject.Zones(dungeon);
+            w.zoneIndex = Mathf.Max(0, w.zones.IndexOf(zone));
+            w.sockets = DungeonGenProject.Sockets();
+            w.sockets.RemoveAll(t => t.socketPrefab == null);
+            if (zone != null && zone.zoneType == ZoneType.Special) w.kind = TileKind.Special;
+            w.minSize = new Vector2(420f, 620f);
+            w.ShowUtility();
+        }
+
+        void OnGUI()
+        {
+            DungeonGenSettings s = DungeonGenProject.Settings;
+            if (s == null || dungeon == null || zones.Count == 0)
+            {
+                EditorGUILayout.HelpBox("구역이 없다. 관리 창에서 구역을 먼저 만든다.", MessageType.Info);
+                return;
+            }
+
+            scroll = EditorGUILayout.BeginScrollView(scroll);
+            EditorGUI.BeginChangeCheck();
+            source = (GameObject)EditorGUILayout.ObjectField("원본 프리팹", source, typeof(GameObject), true);
+            if (EditorGUI.EndChangeCheck() && source != null)
+            {
+                footprint = TileFactory.SuggestFootprint(source, s.cellSize);
+                slotEditor.Clear();
+            }
+
+            var zoneNames = new string[zones.Count];
+            for (int i = 0; i < zones.Count; i++) zoneNames[i] = zones[i].Label;
+            zoneIndex = EditorGUILayout.Popup("구역", Mathf.Clamp(zoneIndex, 0, zones.Count - 1), zoneNames);
+            ZoneDefinition zone = zones[zoneIndex];
+
+            bool alreadyTile = source != null && source.GetComponent<DungeonTile>() != null && EditorUtility.IsPersistent(source);
+            if (alreadyTile)
+            {
+                EditorGUILayout.HelpBox("이미 조각이다. 새로 만들지 않고 이 구역의 조각 목록에만 올린다.", MessageType.Info);
+            }
+            else
+            {
+                kind = (TileKind)EditorGUILayout.Popup("종류", (int)kind, DungeonGenLabels.KindNames);
+                EditorGUI.BeginChangeCheck();
+                footprint = EditorGUILayout.Vector2IntField("겉 크기 (칸)", footprint);
+                footprint = new Vector2Int(Mathf.Clamp(footprint.x, 1, 16), Mathf.Clamp(footprint.y, 1, 16));
+                if (EditorGUI.EndChangeCheck()) slotEditor.Trim(footprint);
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    EditorGUILayout.LabelField(" ", $"{footprint.x * s.cellSize:0.#} x {footprint.y * s.cellSize:0.#} m", EditorStyles.miniLabel);
+                    using (new EditorGUI.DisabledScope(source == null))
+                        if (GUILayout.Button("원본 크기에 맞추기", GUILayout.Width(130f)))
+                        {
+                            footprint = TileFactory.SuggestFootprint(source, s.cellSize);
+                            slotEditor.Trim(footprint);
+                        }
+                }
+                if (kind != TileKind.Special && !s.IsStandardFootprint(footprint))
+                    EditorGUILayout.HelpBox("규격에 없는 크기다. 규격에 없는 크기는 \"특수\" 조각만 쓸 수 있다.", MessageType.Warning);
+                align = (RegisterAlign)EditorGUILayout.Popup("놓는 자리", (int)align, DungeonGenLabels.AlignNames);
+
+                EditorGUILayout.Space();
+                EditorGUILayout.LabelField("소켓 자리 (문이나 통로가 있는 칸 변을 누른다)", EditorStyles.boldLabel);
+                slotEditor.Draw(footprint, sockets);
+                SocketSlotEditor.DrawLegend(sockets);
+
+                EditorGUILayout.Space();
+                displayName = EditorGUILayout.TextField("표시 이름 (한글 가능)", displayName);
+                EditorGUILayout.LabelField("파일 이름 (자동)", TileFactory.NextTileName(zone, kind, footprint) + ".prefab");
+                EditorGUILayout.LabelField("저장 위치 (자동)", DungeonGenProject.TilesFolder(zone), EditorStyles.miniLabel);
+                EditorGUILayout.HelpBox("원본은 옮기거나 바꾸지 않는다. 원본을 담은 새 조각 프리팹을 만든다. 벽은 만들지 않으므로 소켓 자리가 원본의 문과 맞는지 등록한 뒤 검사 결과와 씬에서 확인한다.", MessageType.None);
+            }
+            EditorGUILayout.EndScrollView();
+
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                GUILayout.FlexibleSpace();
+                if (GUILayout.Button("취소", GUILayout.Width(80f))) { Close(); return; }
+                using (new EditorGUI.DisabledScope(source == null))
+                {
+                    if (GUILayout.Button("등록", GUILayout.Width(100f)))
+                    {
+                        var o = new TileRegisterOptions
+                        {
+                            source = source, zone = zone, kind = kind, footprint = footprint, displayName = displayName, align = align,
+                            sockets = new List<SocketSlot>(slotEditor.slots),
+                        };
+                        DungeonTile tile = TileFactory.RegisterExisting(o);
+                        if (tile == null)
+                        {
+                            EditorUtility.DisplayDialog("기존 프리팹 등록", "등록하지 못했다. Console 창을 확인한다.", "확인");
+                            return;
+                        }
+                        if (owner != null) owner.OnTileAdded(zone, tile);
+                        Close();
+                        GUIUtility.ExitGUI();
+                    }
+                }
+            }
+            EditorGUILayout.Space();
+        }
+    }
+}

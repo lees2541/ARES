@@ -1,0 +1,418 @@
+using System.Collections.Generic;
+using System.IO;
+using System.Text;
+using UnityEditor;
+#if UNITY_2021_2_OR_NEWER
+using UnityEditor.SceneManagement;
+#else
+using UnityEditor.Experimental.SceneManagement;
+#endif
+using UnityEngine;
+
+namespace DungeonProto.DungeonGen.EditorTools
+{
+    /// <summary>
+    /// 던전 생성기 데이터(규격, 소켓, 던전, 구역)를 찾고 만드는 곳. 폴더와 파일 이름을 여기서 정한다.
+    /// <code>
+    /// &lt;루트&gt;/DungeonGenSettings.asset
+    /// &lt;루트&gt;/Sockets/                               소켓 유형, 소켓 프리팹, 기본 막음
+    /// &lt;루트&gt;/Dungeons/&lt;던전&gt;/                       던전 설정
+    /// &lt;루트&gt;/Dungeons/&lt;던전&gt;/Zones/&lt;구역&gt;/          구역 설정
+    /// &lt;루트&gt;/Dungeons/&lt;던전&gt;/Zones/&lt;구역&gt;/Tiles/    조각 프리팹
+    /// </code>
+    /// 루트는 DungeonGenSettings 에셋이 놓인 폴더다. 폴더를 통째로 옮기면 루트가 바뀐다.
+    /// </summary>
+    public static class DungeonGenProject
+    {
+        public const string DefaultRoot = "Assets/Prototype/DungeonGen";
+        const string SettingsFile = "DungeonGenSettings.asset";
+        const string ProtoMaterials = "Assets/Prototype/Materials";
+
+        static DungeonGenSettings cachedSettings;
+
+        // ───────── 규격과 루트 ─────────
+
+        /// <summary>규격 에셋. 없으면 null.</summary>
+        public static DungeonGenSettings Settings
+        {
+            get
+            {
+                if (cachedSettings != null) return cachedSettings;
+                string[] guids = AssetDatabase.FindAssets("t:DungeonGenSettings");
+                if (guids.Length == 0) return null;
+                cachedSettings = AssetDatabase.LoadAssetAtPath<DungeonGenSettings>(AssetDatabase.GUIDToAssetPath(guids[0]));
+                return cachedSettings;
+            }
+        }
+
+        /// <summary>루트 폴더. 규격 에셋이 없으면 기본 위치.</summary>
+        public static string Root
+        {
+            get
+            {
+                DungeonGenSettings s = Settings;
+                if (s == null) return DefaultRoot;
+                return Path.GetDirectoryName(AssetDatabase.GetAssetPath(s)).Replace('\\', '/');
+            }
+        }
+
+        public static string SocketsFolder => Root + "/Sockets";
+        public static string DungeonsFolder => Root + "/Dungeons";
+        public static string DungeonFolder(DungeonDefinition dungeon) => FolderOf(dungeon);
+        public static string ZoneFolder(ZoneDefinition zone) => FolderOf(zone);
+        public static string TilesFolder(ZoneDefinition zone) => FolderOf(zone) + "/Tiles";
+
+        static string FolderOf(Object asset) => Path.GetDirectoryName(AssetDatabase.GetAssetPath(asset)).Replace('\\', '/');
+
+        /// <summary>규격 에셋과 처음 넣어 둘 소켓 셋을 만든다. 이미 있으면 그대로 둔다.</summary>
+        public static DungeonGenSettings EnsureSettings()
+        {
+            DungeonGenSettings s = Settings;
+            if (s == null)
+            {
+                EnsureFolder(DefaultRoot);
+                s = ScriptableObject.CreateInstance<DungeonGenSettings>();
+                AssetDatabase.CreateAsset(s, DefaultRoot + "/" + SettingsFile);
+                cachedSettings = s;
+            }
+            if (s.floorMaterial == null) s.floorMaterial = AssetDatabase.LoadAssetAtPath<Material>(ProtoMaterials + "/Proto_Floor.mat");
+            if (s.wallMaterial == null) s.wallMaterial = AssetDatabase.LoadAssetAtPath<Material>(ProtoMaterials + "/Proto_Wall.mat");
+            EditorUtility.SetDirty(s);
+
+            if (Sockets().Count == 0)
+            {
+                CreateSocket("문", "Door", SocketKind.Connect, 2f, 2.6f, new Color(0.5f, 0.82f, 0.54f, 0.4f));
+                CreateSocket("넓은 통로", "WidePassage", SocketKind.Connect, 4f, 3.2f, new Color(0.2f, 0.82f, 0.88f, 0.4f));
+                CreateSocket("구역 입구", "ZoneEntrance", SocketKind.Entrance, 4f, 3.2f, new Color(1f, 0.54f, 0.82f, 0.4f));
+            }
+            AssetDatabase.SaveAssets();
+            return s;
+        }
+
+        // ───────── 찾기 ─────────
+
+        public static List<SocketType> Sockets() => FindAll<SocketType>(SocketsFolder);
+
+        public static List<DungeonDefinition> Dungeons() => FindAll<DungeonDefinition>(DungeonsFolder);
+
+        /// <summary>던전의 구역. 유형(기본, 테마, 특수) 순, 그 안에서는 이름 순.</summary>
+        public static List<ZoneDefinition> Zones(DungeonDefinition dungeon)
+        {
+            var list = dungeon != null ? FindAll<ZoneDefinition>(DungeonFolder(dungeon)) : new List<ZoneDefinition>();
+            list.Sort((a, b) => a.zoneType != b.zoneType
+                ? a.zoneType.CompareTo(b.zoneType)
+                : string.CompareOrdinal(a.codeName, b.codeName));
+            return list;
+        }
+
+        static List<T> FindAll<T>(string folder) where T : Object
+        {
+            var list = new List<T>();
+            if (!AssetDatabase.IsValidFolder(folder)) return list;
+            string[] guids = AssetDatabase.FindAssets("t:" + typeof(T).Name, new[] { folder });
+            foreach (string guid in guids)
+            {
+                T asset = AssetDatabase.LoadAssetAtPath<T>(AssetDatabase.GUIDToAssetPath(guid));
+                if (asset != null && !list.Contains(asset)) list.Add(asset);
+            }
+            list.Sort((a, b) => string.CompareOrdinal(AssetDatabase.GetAssetPath(a), AssetDatabase.GetAssetPath(b)));
+            return list;
+        }
+
+        /// <summary>루트 아래의 조각 프리팹 전부 (구역의 목록에 없는 것도 포함).</summary>
+        public static List<DungeonTile> AllTiles()
+        {
+            var list = new List<DungeonTile>();
+            if (!AssetDatabase.IsValidFolder(Root)) return list;
+            foreach (string guid in AssetDatabase.FindAssets("t:Prefab", new[] { Root }))
+            {
+                var go = AssetDatabase.LoadAssetAtPath<GameObject>(AssetDatabase.GUIDToAssetPath(guid));
+                if (go == null) continue;
+                var tile = go.GetComponent<DungeonTile>();
+                if (tile != null) list.Add(tile);
+            }
+            return list;
+        }
+
+        /// <summary>이 소켓 유형을 쓰는 조각과, 조각마다 쓰는 곳의 수.</summary>
+        public static List<KeyValuePair<DungeonTile, int>> TilesUsing(SocketType socket)
+        {
+            var result = new List<KeyValuePair<DungeonTile, int>>();
+            foreach (DungeonTile tile in AllTiles())
+            {
+                int count = 0;
+                foreach (TileSocket s in tile.Sockets)
+                    if (s.type == socket) count++;
+                if (count > 0) result.Add(new KeyValuePair<DungeonTile, int>(tile, count));
+            }
+            return result;
+        }
+
+        // ───────── 만들기 ─────────
+
+        public static DungeonDefinition CreateDungeon(string displayName, string codeName)
+        {
+            codeName = CodeName(codeName, "Dungeon");
+            string folder = DungeonsFolder + "/" + codeName;
+            string path = folder + "/" + codeName + ".asset";
+            var existing = AssetDatabase.LoadAssetAtPath<DungeonDefinition>(path);
+            if (existing != null) return existing;
+            EnsureFolder(folder);
+            var dungeon = ScriptableObject.CreateInstance<DungeonDefinition>();
+            dungeon.displayName = string.IsNullOrEmpty(displayName) ? codeName : displayName;
+            dungeon.codeName = codeName;
+            AssetDatabase.CreateAsset(dungeon, path);
+            AssetDatabase.SaveAssets();
+            return dungeon;
+        }
+
+        public static ZoneDefinition CreateZone(DungeonDefinition dungeon, string displayName, string codeName, ZoneType type, Color color)
+        {
+            codeName = CodeName(codeName, "Zone");
+            string folder = DungeonFolder(dungeon) + "/Zones/" + codeName;
+            string path = folder + "/" + codeName + ".asset";
+            var zone = AssetDatabase.LoadAssetAtPath<ZoneDefinition>(path);
+            if (zone == null)
+            {
+                EnsureFolder(folder);
+                zone = ScriptableObject.CreateInstance<ZoneDefinition>();
+                zone.displayName = string.IsNullOrEmpty(displayName) ? codeName : displayName;
+                zone.codeName = codeName;
+                zone.zoneType = type;
+                zone.color = color;
+                AssetDatabase.CreateAsset(zone, path);
+            }
+            SyncZones(dungeon);
+            AssetDatabase.SaveAssets();
+            return zone;
+        }
+
+        /// <summary>던전의 구역 목록을 폴더의 내용과 맞춘다.</summary>
+        public static void SyncZones(DungeonDefinition dungeon)
+        {
+            List<ZoneDefinition> found = Zones(dungeon);
+            bool same = found.Count == dungeon.zones.Count;
+            for (int i = 0; same && i < found.Count; i++) same = found[i] == dungeon.zones[i];
+            if (same) return;
+            dungeon.zones = found;
+            EditorUtility.SetDirty(dungeon);
+        }
+
+        /// <summary>구역을 지운다. 폴더째 휴지통으로 보낸다 (조각 프리팹 포함).</summary>
+        public static void DeleteZone(DungeonDefinition dungeon, ZoneDefinition zone)
+        {
+            string folder = ZoneFolder(zone);
+            AssetDatabase.MoveAssetToTrash(folder);
+            if (dungeon != null) SyncZones(dungeon);
+            AssetDatabase.SaveAssets();
+        }
+
+        /// <summary>소켓 유형과 그 소켓 프리팹, 기본 막음을 만든다.</summary>
+        public static SocketType CreateSocket(string displayName, string codeName, SocketKind kind, float width, float height, Color color)
+        {
+            codeName = CodeName(codeName, "Socket");
+            EnsureFolder(SocketsFolder);
+            string path = SocketsFolder + "/" + codeName + ".asset";
+            var socket = AssetDatabase.LoadAssetAtPath<SocketType>(path);
+            if (socket == null)
+            {
+                socket = ScriptableObject.CreateInstance<SocketType>();
+                socket.displayName = string.IsNullOrEmpty(displayName) ? codeName : displayName;
+                socket.kind = kind;
+                socket.width = width;
+                socket.height = height;
+                socket.color = color;
+                AssetDatabase.CreateAsset(socket, path);
+            }
+            RebuildSocketAssets(socket);
+            AssetDatabase.SaveAssets();
+            return socket;
+        }
+
+        /// <summary>
+        /// 소켓 유형의 값(크기, 색)을 소켓 프리팹과 재질, 기본 막음에 반영한다.
+        /// 조각 안의 소켓은 이 프리팹의 인스턴스라서 함께 바뀐다.
+        /// </summary>
+        public static void RebuildSocketAssets(SocketType socket)
+        {
+            DungeonGenSettings s = Settings;
+            float thickness = s != null ? s.socketThickness : 0.2f;
+            string code = Path.GetFileNameWithoutExtension(AssetDatabase.GetAssetPath(socket));
+            string folder = FolderOf(socket);
+
+            // 반투명 재질
+            string matPath = folder + "/Socket_" + code + "_Mat.mat";
+            var mat = AssetDatabase.LoadAssetAtPath<Material>(matPath);
+            if (mat == null)
+            {
+                mat = NewTransparentMaterial();
+                AssetDatabase.CreateAsset(mat, matPath);
+            }
+            SetColor(mat, socket.color);
+            EditorUtility.SetDirty(mat);
+
+            // 소켓 프리팹: 위치가 소켓 아래쪽 가운데, +Z 가 조각의 바깥. 상자는 조각 안쪽으로 두께만큼 들어간다.
+            string prefabPath = folder + "/Socket_" + code + ".prefab";
+            GameObject root = File.Exists(prefabPath) ? PrefabUtility.LoadPrefabContents(prefabPath) : new GameObject("Socket_" + code);
+            try
+            {
+                var comp = root.GetComponent<TileSocket>();
+                if (comp == null) comp = root.AddComponent<TileSocket>();
+                comp.type = socket;
+                Transform visual = root.transform.Find(TileSocket.VisualName);
+                if (visual == null)
+                {
+                    GameObject cube = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                    cube.name = TileSocket.VisualName;
+                    Object.DestroyImmediate(cube.GetComponent<Collider>());
+                    cube.tag = "EditorOnly";
+                    visual = cube.transform;
+                    visual.SetParent(root.transform, false);
+                }
+                visual.localPosition = new Vector3(0f, socket.height * 0.5f, -thickness * 0.5f);
+                visual.localRotation = Quaternion.identity;
+                visual.localScale = new Vector3(socket.width, socket.height, thickness);
+                var renderer = visual.GetComponent<MeshRenderer>();
+                renderer.sharedMaterial = mat;
+                renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                renderer.receiveShadows = false;
+                socket.socketPrefab = PrefabUtility.SaveAsPrefabAsset(root, prefabPath);
+            }
+            finally
+            {
+                UnloadOrDestroy(root);
+            }
+
+            // 기본 막음: 소켓 구멍을 채우는 벽. 이미 다른 것을 넣어 두었으면 건드리지 않는다.
+            string blockerPath = folder + "/Blocker_" + code + ".prefab";
+            var defaultBlocker = AssetDatabase.LoadAssetAtPath<GameObject>(blockerPath);
+            if (socket.blockerPrefab == null || socket.blockerPrefab == defaultBlocker)
+            {
+                GameObject blockerRoot = File.Exists(blockerPath) ? PrefabUtility.LoadPrefabContents(blockerPath) : new GameObject("Blocker_" + code);
+                try
+                {
+                    Transform wall = blockerRoot.transform.Find("Wall");
+                    if (wall == null)
+                    {
+                        GameObject cube = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                        cube.name = "Wall";
+                        wall = cube.transform;
+                        wall.SetParent(blockerRoot.transform, false);
+                    }
+                    float wallT = s != null ? s.wallThickness : 0.2f;
+                    wall.localPosition = new Vector3(0f, socket.height * 0.5f, -wallT * 0.5f);
+                    wall.localScale = new Vector3(socket.width, socket.height, wallT);
+                    if (s != null && s.wallMaterial != null) wall.GetComponent<MeshRenderer>().sharedMaterial = s.wallMaterial;
+                    socket.blockerPrefab = PrefabUtility.SaveAsPrefabAsset(blockerRoot, blockerPath);
+                }
+                finally
+                {
+                    UnloadOrDestroy(blockerRoot);
+                }
+            }
+            EditorUtility.SetDirty(socket);
+        }
+
+        /// <summary>소켓 유형과 그 프리팹, 재질, 기본 막음을 휴지통으로 보낸다. 쓰는 조각이 있으면 지우지 않고 false.</summary>
+        public static bool DeleteSocket(SocketType socket)
+        {
+            if (TilesUsing(socket).Count > 0) return false;
+            string code = Path.GetFileNameWithoutExtension(AssetDatabase.GetAssetPath(socket));
+            string folder = FolderOf(socket);
+            foreach (string file in new[] { "Socket_" + code + ".prefab", "Socket_" + code + "_Mat.mat", "Blocker_" + code + ".prefab", code + ".asset" })
+            {
+                string path = folder + "/" + file;
+                if (File.Exists(path)) AssetDatabase.MoveAssetToTrash(path);
+            }
+            AssetDatabase.SaveAssets();
+            return true;
+        }
+
+        // ───────── 도우미 ─────────
+
+        /// <summary>
+        /// 조각이 저장된 프리팹 에셋의 경로. 에셋 자체, 프리팹 편집 화면에 열린 것, 씬에 놓인 인스턴스 모두에서 찾는다. 없으면 빈 문자열.
+        /// </summary>
+        public static string AssetPathOf(GameObject tileRoot)
+        {
+            if (tileRoot == null) return "";
+            if (EditorUtility.IsPersistent(tileRoot)) return AssetDatabase.GetAssetPath(tileRoot);
+            PrefabStage stage = PrefabStageUtility.GetCurrentPrefabStage();
+            if (stage != null && stage.prefabContentsRoot == tileRoot) return stage.assetPath;
+            if (PrefabUtility.IsPartOfPrefabInstance(tileRoot))
+                return PrefabUtility.GetPrefabAssetPathOfNearestInstanceRoot(tileRoot);
+            return "";
+        }
+
+        /// <summary>LoadPrefabContents 로 연 것은 닫고, 새로 만든 것은 지운다.</summary>
+        public static void UnloadOrDestroy(GameObject root)
+        {
+            if (root == null) return;
+            if (EditorSceneManagerUtil.IsPreviewSceneObject(root)) PrefabUtility.UnloadPrefabContents(root);
+            else Object.DestroyImmediate(root);
+        }
+
+        static Material NewTransparentMaterial()
+        {
+            // 프로토타입의 유리 재질이 이미 반투명으로 맞춰져 있으니 그것을 본뜬다
+            var glass = AssetDatabase.LoadAssetAtPath<Material>(ProtoMaterials + "/Proto_Glass.mat");
+            if (glass != null) return new Material(glass);
+
+            Shader shader = Shader.Find("Universal Render Pipeline/Unlit");
+            if (shader == null) shader = Shader.Find("Sprites/Default");
+            var mat = new Material(shader);
+            if (mat.HasProperty("_Surface")) mat.SetFloat("_Surface", 1f);
+            if (mat.HasProperty("_SrcBlend")) mat.SetFloat("_SrcBlend", (float)UnityEngine.Rendering.BlendMode.SrcAlpha);
+            if (mat.HasProperty("_DstBlend")) mat.SetFloat("_DstBlend", (float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+            if (mat.HasProperty("_ZWrite")) mat.SetFloat("_ZWrite", 0f);
+            mat.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+            mat.SetOverrideTag("RenderType", "Transparent");
+            mat.renderQueue = (int)UnityEngine.Rendering.RenderQueue.Transparent;
+            return mat;
+        }
+
+        static void SetColor(Material mat, Color color)
+        {
+            if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", color);
+            if (mat.HasProperty("_Color")) mat.SetColor("_Color", color);
+        }
+
+        /// <summary>폴더가 없으면 위에서부터 차례로 만든다.</summary>
+        public static void EnsureFolder(string path)
+        {
+            path = path.Replace('\\', '/').TrimEnd('/');
+            if (AssetDatabase.IsValidFolder(path)) return;
+            string parent = Path.GetDirectoryName(path).Replace('\\', '/');
+            EnsureFolder(parent);
+            AssetDatabase.CreateFolder(parent, Path.GetFileName(path));
+        }
+
+        /// <summary>파일 이름에 쓸 수 있게 영문자와 숫자만 남긴다. 남는 것이 없으면 fallback.</summary>
+        public static string CodeName(string text, string fallback)
+        {
+            var sb = new StringBuilder();
+            bool upper = true;
+            foreach (char c in text ?? "")
+            {
+                bool letter = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+                bool digit = c >= '0' && c <= '9';
+                if (letter || (digit && sb.Length > 0))
+                {
+                    sb.Append(upper && letter ? char.ToUpperInvariant(c) : c);
+                    upper = false;
+                }
+                else upper = true;
+            }
+            return sb.Length > 0 ? sb.ToString() : fallback;
+        }
+    }
+
+    /// <summary>프리팹 내용을 연 미리보기 씬의 오브젝트인지 가린다.</summary>
+    static class EditorSceneManagerUtil
+    {
+        public static bool IsPreviewSceneObject(GameObject go)
+        {
+            return go != null && UnityEditor.SceneManagement.EditorSceneManager.IsPreviewSceneObject(go);
+        }
+    }
+}
