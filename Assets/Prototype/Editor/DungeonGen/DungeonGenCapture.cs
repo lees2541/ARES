@@ -89,9 +89,10 @@ namespace DungeonProto.DungeonGen.EditorTools
                     case 2: Shot(window, "window_3_dungeon.png"); SetTab(0);
                         TileCreateWindow.Open(window, dungeon, baseZone);
                         popup = EditorWindow.GetWindow<TileCreateWindow>(true, "조각 생성", true);
-                        popup.position = new Rect(120f, 80f, 440f, 680f);
+                        popup.position = new Rect(120f, 80f, 440f, 600f);
                         break;
-                    case 3: Shot(popup, "window_4_create.png"); popup.Close(); break;
+                    case 3: Shot(popup, "window_4_create.png"); popup.Close(); ShowMall(); break;
+                    case 4: if (mallShown) Shot(window, "window_5_mall.png"); break;
                     default:
                         EditorApplication.update -= Tick;
                         window.Close();
@@ -108,6 +109,18 @@ namespace DungeonProto.DungeonGen.EditorTools
                 Cleanup();
                 if (exitWhenDone) EditorApplication.Exit(1);
             }
+        }
+
+        static bool mallShown;
+
+        /// <summary>실제 데이터(복합 쇼핑몰)가 있으면 그것을 고른 모습도 찍는다.</summary>
+        static void ShowMall()
+        {
+            var mall = AssetDatabase.LoadAssetAtPath<DungeonDefinition>(DungeonGenProject.DungeonsFolder + "/Mall/Mall.asset");
+            mallShown = mall != null;
+            if (!mallShown) return;
+            window.SelectDungeon(mall);
+            window.Focus();
         }
 
         static void SetTab(int tab)

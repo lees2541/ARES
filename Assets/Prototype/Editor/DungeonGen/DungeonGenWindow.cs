@@ -88,7 +88,8 @@ namespace DungeonProto.DungeonGen.EditorTools
             {
                 if (e == null || e.tile == null || tileStatus.ContainsKey(e.tile)) continue;
                 IssueLevel? worst = TileValidator.Worst(TileValidator.Validate(e.tile));
-                tileStatus[e.tile] = worst.HasValue ? (int)worst.Value : -1;
+                // 알림만 있는 조각은 통과로 보여 준다 (알림은 참고라서 표의 아이콘을 바꾸지 않는다)
+                tileStatus[e.tile] = worst.HasValue && worst.Value != IssueLevel.Info ? (int)worst.Value : -1;
             }
         }
 
@@ -100,6 +101,18 @@ namespace DungeonProto.DungeonGen.EditorTools
             tab = 0;
             Reload();
             ShowIssues(TileValidator.Validate(tile), tile.name);
+            Repaint();
+        }
+
+        /// <summary>던전을 골라 "구역과 조각" 탭을 보여 준다.</summary>
+        public void SelectDungeon(DungeonDefinition target)
+        {
+            dungeon = target;
+            zone = null;
+            tileAsset = null;
+            tab = 0;
+            issuesRan = false;
+            Reload();
             Repaint();
         }
 
@@ -331,6 +344,8 @@ namespace DungeonProto.DungeonGen.EditorTools
 
             if (zoneSO == null || zoneSO.targetObject != zone) zoneSO = new SerializedObject(zone);
             zoneSO.Update();
+            float labelWidth = EditorGUIUtility.labelWidth;
+            EditorGUIUtility.labelWidth = 190f;
             SerializedProperty type = zoneSO.FindProperty("zoneType");
             int typeBefore = type.enumValueIndex;
 
@@ -363,6 +378,7 @@ namespace DungeonProto.DungeonGen.EditorTools
                 EditorGUILayout.PropertyField(zoneSO.FindProperty("loopChance"), new GUIContent("고리 확률"));
                 EditorGUI.indentLevel--;
             }
+            EditorGUIUtility.labelWidth = labelWidth;
             if (zoneSO.ApplyModifiedProperties() && type.enumValueIndex != typeBefore) Reload();
         }
 
@@ -656,6 +672,7 @@ namespace DungeonProto.DungeonGen.EditorTools
                 {
                     using (new EditorGUILayout.HorizontalScope())
                     {
+                        GUILayout.Space(6f);
                         Rect r = GUILayoutUtility.GetRect(14f, 16f, GUILayout.Width(14f));
                         Color c = z.color; c.a = 1f;
                         EditorGUI.DrawRect(new Rect(r.x, r.y + 3f, 12f, 12f), c);
@@ -720,7 +737,8 @@ namespace DungeonProto.DungeonGen.EditorTools
                 GUILayout.Label("던전 미리보기는 생성기를 만든 뒤에 여기에 나온다. 지금은 고른 조각을 위에서 본 모습을 보여 준다.", wrapMini);
 
                 DungeonTile live = LiveTile();
-                DungeonTile current = live != null ? live : tileAsset;
+                // 표에서 고른 조각은 "구역과 조각" 탭에서만 보여 준다. 열려 있는 조각은 어느 탭에서나 보여 준다
+                DungeonTile current = live != null ? live : (tab == 0 ? tileAsset : null);
                 if (current != null)
                 {
                     EditorGUILayout.Space();

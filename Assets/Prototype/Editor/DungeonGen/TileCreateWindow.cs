@@ -13,6 +13,17 @@ namespace DungeonProto.DungeonGen.EditorTools
         public static readonly string[] EdgeNames = { "남쪽 (z = 0)", "동쪽 (+X 끝)", "북쪽 (+Z 끝)", "서쪽 (x = 0)" };
         public static readonly string[] AlignNames = { "가운데에 맞춤", "모서리에 맞춤", "원본의 원점 그대로" };
 
+        static GUIStyle wrapMini;
+        /// <summary>줄이 넘어가는 작은 글씨. 긴 경로를 잘리지 않게 보여 줄 때 쓴다.</summary>
+        public static GUIStyle WrapMini
+        {
+            get
+            {
+                if (wrapMini == null) wrapMini = new GUIStyle(EditorStyles.miniLabel) { wordWrap = true };
+                return wrapMini;
+            }
+        }
+
         public static string Kind(TileKind kind) => KindNames[(int)kind];
         public static string ZoneTypeName(ZoneType type) => ZoneTypeNames[(int)type];
     }
@@ -173,7 +184,7 @@ namespace DungeonProto.DungeonGen.EditorTools
             w.owner = owner;
             w.dungeon = dungeon;
             w.Load(zone);
-            w.minSize = new Vector2(420f, 620f);
+            w.minSize = new Vector2(420f, 540f);
             w.ShowUtility();
         }
 
@@ -256,7 +267,7 @@ namespace DungeonProto.DungeonGen.EditorTools
             ceiling = EditorGUILayout.Toggle("천장도 만들기", ceiling);
             displayName = EditorGUILayout.TextField("표시 이름 (한글 가능)", displayName);
             EditorGUILayout.LabelField("파일 이름 (자동)", TileFactory.NextTileName(zone, kind, Footprint) + ".prefab");
-            EditorGUILayout.LabelField("저장 위치 (자동)", DungeonGenProject.TilesFolder(zone), EditorStyles.miniLabel);
+            EditorGUILayout.LabelField("저장 위치 (자동): " + DungeonGenProject.TilesFolder(zone), DungeonGenLabels.WrapMini);
             openAfter = EditorGUILayout.Toggle("만든 뒤 프리팹 열기", openAfter);
             EditorGUILayout.HelpBox("평평한 바닥판과 둘레 벽, 소켓을 만들어 둔다. 만든 것은 출발점이다. 테두리와 소켓 자리만 지키면 바닥과 벽을 고치거나 지워도 된다.", MessageType.None);
             EditorGUILayout.EndScrollView();
@@ -383,7 +394,7 @@ namespace DungeonProto.DungeonGen.EditorTools
                 EditorGUILayout.Space();
                 displayName = EditorGUILayout.TextField("표시 이름 (한글 가능)", displayName);
                 EditorGUILayout.LabelField("파일 이름 (자동)", TileFactory.NextTileName(zone, kind, footprint) + ".prefab");
-                EditorGUILayout.LabelField("저장 위치 (자동)", DungeonGenProject.TilesFolder(zone), EditorStyles.miniLabel);
+                EditorGUILayout.LabelField("저장 위치 (자동): " + DungeonGenProject.TilesFolder(zone), DungeonGenLabels.WrapMini);
                 EditorGUILayout.HelpBox("원본은 옮기거나 바꾸지 않는다. 원본을 담은 새 조각 프리팹을 만든다. 벽은 만들지 않으므로 소켓 자리가 원본의 문과 맞는지 등록한 뒤 검사 결과와 씬에서 확인한다.", MessageType.None);
             }
             EditorGUILayout.EndScrollView();
