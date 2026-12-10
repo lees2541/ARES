@@ -2,8 +2,10 @@ using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
 using UnityEditor;
+using UnityEditor.SceneManagement;
 using UnityEditorInternal;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 
 namespace DungeonProto.DungeonGen.EditorTools
 {
@@ -56,10 +58,27 @@ namespace DungeonProto.DungeonGen.EditorTools
         /// </summary>
         public static void RunAllFromCommandLine()
         {
-            try { DungeonGenVerify.Run(); }
+            try
+            {
+                OpenSavedScene();
+                DungeonGenVerify.Run();
+            }
             catch (System.Exception e) { Debug.LogException(e); }
             thenPlayCheck = true;
             RunFromCommandLine();
+        }
+
+        /// <summary>
+        /// 열린 씬이 저장되지 않은 새 씬이면 내 PC 전용 폴더의 시험 씬(Play 확인이 쓰는 그 씬)을 새로 만들어 연다.
+        /// 창 있는 에디터를 명령줄로 띄우면 열린 씬이 저장되지 않은 새 씬이고, 자체 검사의 "씬에 놓기"는 그런 씬 옆에 시험 씬을 열지 않고
+        /// 건너뛴다 (메뉴에서 돌릴 때 저장하지 않은 씬을 지키려는 것). 이어 돌릴 때는 지킬 씬이 없으므로 저장된 씬을 먼저 열어 그 검사도 돌게 한다.
+        /// </summary>
+        static void OpenSavedScene()
+        {
+            if (!string.IsNullOrEmpty(SceneManager.GetActiveScene().path)) return;
+            Scene scene = EditorSceneManager.NewScene(NewSceneSetup.DefaultGameObjects, NewSceneMode.Single);
+            DungeonGenProject.EnsureFolder(DungeonGenProject.LocalRoot);
+            EditorSceneManager.SaveScene(scene, DungeonGenPlayCheck.ScenePath);
         }
 
         /// <summary>화면 찍기가 끝난 뒤. 이어서 돌리는 중이면 Play 확인으로 넘어가고(끝나면 Play 확인이 에디터를 닫는다), 아니면 에디터를 닫는다.</summary>

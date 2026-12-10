@@ -21,7 +21,7 @@ namespace DungeonProto.DungeonGen.EditorTools
         const string ReportKey = "DungeonGen.PlayCheck.Report";
         const string FailKey = "DungeonGen.PlayCheck.Failures";
         const string OutFolder = "Logs/DungeonGen";
-        const string ScenePath = DungeonGenProject.LocalRoot + "/PlayCheck.unity";
+        internal const string ScenePath = DungeonGenProject.LocalRoot + "/PlayCheck.unity";
         const int Seed = 20261210;
 
         static double phaseStart, lastWalkTick;
