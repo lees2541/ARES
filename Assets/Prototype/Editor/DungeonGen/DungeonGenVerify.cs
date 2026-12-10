@@ -1,13 +1,16 @@
 using System.Collections.Generic;
 using System.IO;
 using System.Text;
+using DungeonProto.DungeonGen.Layout;
 using UnityEditor;
+using UnityEditor.SceneManagement;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 
 namespace DungeonProto.DungeonGen.EditorTools
 {
     /// <summary>
-    /// 관리 툴의 자체 점검. 임시 던전을 만들어 조각 생성, 검사, 기존 프리팹 등록, 소켓 변경이 제대로 되는지 보고 임시로 만든 것을 지운다.
+    /// 관리 툴의 자체 점검. 임시 던전을 만들어 조각 생성, 검사, 기존 프리팹 등록, 소켓 변경, 던전 생성과 씬에 놓기가 제대로 되는지 보고 임시로 만든 것을 지운다.
     /// 메뉴 Tools > Dungeon Prototype > Map Generator Self Check, 또는 창 없는 에디터에서
     /// <c>-executeMethod DungeonProto.DungeonGen.EditorTools.DungeonGenVerify.RunFromCommandLine</c>.
     /// 결과는 Console 과 Logs/DungeonGen/report.txt 에 남는다.
@@ -19,6 +22,9 @@ namespace DungeonProto.DungeonGen.EditorTools
 
         static StringBuilder report;
         static int failures;
+        // 창 없는 에디터에서 시험 씬을 새로 열면(NewSceneMode.Single) Unity 가 쓰지 않는 에셋을 내린다.
+        // 지역 변수만 가리키는 에셋도 내려가므로(그 뒤로는 null 로 보인다), 점검이 끝날 때까지 쓰는 에셋을 여기에 잡아 둔다.
+        static readonly List<Object> held = new List<Object>();
 
         public static void RunFromCommandLine()
         {
@@ -54,6 +60,7 @@ namespace DungeonProto.DungeonGen.EditorTools
                 ZoneDefinition baseZone = DungeonGenProject.CreateZone(dungeon, "검사 기본", "VBase", ZoneType.Base, Color.gray);
                 ZoneDefinition theme = DungeonGenProject.CreateZone(dungeon, "검사 테마", "VTheme", ZoneType.Theme, Color.cyan);
                 ZoneDefinition special = DungeonGenProject.CreateZone(dungeon, "검사 특수", "VSpecial", ZoneType.Special, Color.yellow);
+                held.AddRange(new Object[] { s, door, wide, entrance, dungeon, baseZone, theme, special });
                 Check(dungeon.zones.Count == 3, "던전의 구역 목록이 폴더와 맞는다 (3개)");
                 Check(DungeonGenProject.TilesFolder(theme).EndsWith("/Dungeons/" + TempCode + "/Zones/VTheme/Tiles"), "구역의 조각 폴더가 자동으로 정해진다");
 
@@ -96,6 +103,8 @@ namespace DungeonProto.DungeonGen.EditorTools
                     finally { UnityEditor.SceneManagement.EditorSceneManager.ClosePreviewScene(scene); }
                 }
 
+                GeneratorTests(s, dungeon, baseZone, theme, special, door, wide, entrance, tempAssets);
+
                 if (deadEnd != null) NegativeTests(deadEnd);
                 RegisterTests(s, tempAssets, theme, baseZone, door);
                 SocketChangeTest(baseZone);
@@ -106,6 +115,7 @@ namespace DungeonProto.DungeonGen.EditorTools
             }
             finally
             {
+                held.Clear();
                 if (tempAssets != null) Cleanup(tempAssets);
             }
             return Finish();
@@ -125,6 +135,151 @@ namespace DungeonProto.DungeonGen.EditorTools
             });
             if (tile == null) Fail($"조각을 만들지 못했다: {kind} {footprint.x}x{footprint.y}");
             return tile;
+        }
+
+        // ───────── 던전 생성과 씬에 놓기 ─────────
+
+        static void GeneratorTests(DungeonGenSettings s, DungeonDefinition dungeon, ZoneDefinition baseZone, ZoneDefinition theme, ZoneDefinition special,
+            SocketType door, SocketType wide, SocketType entrance, string tempAssets)
+        {
+            // 생성에 더 필요한 조각: 이음 통로로 쓸 1x1 통로, 기본 구역의 작은 구역 입구, 테마 구역 안쪽 조각
+            Make(baseZone, TileKind.Corridor, new Vector2Int(1, 1), door, entrance, false);
+            Make(baseZone, TileKind.ZoneEntrance, new Vector2Int(1, 1), door, entrance, false);
+            Make(theme, TileKind.Room, new Vector2Int(2, 2), wide, entrance, false);
+            Make(theme, TileKind.Corridor, new Vector2Int(1, 1), wide, entrance, false);
+            Make(theme, TileKind.DeadEnd, new Vector2Int(1, 1), wide, entrance, false);
+            theme.tileCountMin = 4;
+            theme.tileCountMax = 6;
+            special.edgeOnly = true; // 주 경로 하나의 목표가 된다
+            EditorUtility.SetDirty(theme);
+            EditorUtility.SetDirty(special);
+
+            DungeonLayoutSource source = DungeonLayoutSource.Build(dungeon, s);
+            Check(source.notes.Count == 0, "조각의 소켓을 전부 규격대로 읽는다" + (source.notes.Count > 0 ? " (" + source.notes[0] + ")" : ""));
+            int read = 0, onPrefabs = 0;
+            foreach (ZoneSpec zone in source.spec.zones)
+                foreach (TileSpec tile in zone.tiles) read += tile.sockets.Count;
+            foreach (DungeonTile prefab in source.tilePrefabs) onPrefabs += prefab.Sockets.Length;
+            Check(read == onPrefabs && read > 0, $"읽은 소켓 수가 프리팹의 소켓 수와 같다 ({read}개)");
+
+            int ok = 0, goals = 0, themes = 0;
+            string firstProblem = "";
+            LayoutResult first = null;
+            for (int seed = 1; seed <= 20; seed++)
+            {
+                LayoutResult r = LayoutGenerator.Generate(source.spec, seed);
+                if (seed == 1) first = r;
+                if (r.Ok) ok++;
+                else if (firstProblem.Length == 0) firstProblem = $" (시드 {seed}: {(r.problems.Count > 0 ? r.problems[0] : "조각 없음")})";
+                bool goal = false, themed = false;
+                foreach (PlacedTile t in r.tiles)
+                {
+                    if (t.role == TileRole.Goal) goal = true;
+                    if (t.role == TileRole.ZoneEntrance) themed = true;
+                }
+                if (goal) goals++;
+                if (themed) themes++;
+            }
+            Check(ok == 20, $"시드 20개가 모두 규칙을 지킨 배치가 된다 ({ok}개)" + firstProblem);
+            Check(goals == 20, $"가장자리 전용 특수 구역이 주 경로의 목표로 놓인다 ({goals}/20)");
+            Check(themes == 20, $"테마 구역이 기본 구역의 구역 입구에 붙는다 ({themes}/20)");
+            LayoutResult again = LayoutGenerator.Generate(DungeonLayoutSource.Build(dungeon, s).spec, 1);
+            Check(first != null && Fingerprint(first) == Fingerprint(again), "같은 시드는 같은 배치가 된다");
+
+            SceneTests(dungeon, tempAssets);
+        }
+
+        static string Fingerprint(LayoutResult r)
+        {
+            var sb = new StringBuilder();
+            foreach (PlacedTile t in r.tiles)
+                sb.Append(t.spec.id).Append(',').Append(t.cellX).Append(',').Append(t.cellZ).Append(',').Append(t.rotation).Append(',').Append(t.level).Append(';');
+            foreach (LayoutConnection c in r.connections)
+                sb.Append(c.tileA).Append('-').Append(c.socketA).Append('-').Append(c.tileB).Append('-').Append(c.socketB).Append(';');
+            return sb.ToString();
+        }
+
+        static TileSocket SocketOf(GeneratedDungeon root, LayoutResult result, int tile, int socket)
+        {
+            var instance = root.transform.GetChild(tile).GetComponent<DungeonTile>();
+            return instance.Sockets[result.tiles[tile].spec.sockets[socket].sourceIndex];
+        }
+
+        static bool HasChild(Transform parent, string prefix)
+        {
+            foreach (Transform child in parent)
+                if (child.name.StartsWith(prefix)) return true;
+            return false;
+        }
+
+        /// <summary>실제 씬에 놓아 본다: 조각의 자리와 회전, 막음, 그리고 씬 파일에 저장되지 않는지.</summary>
+        static void SceneTests(DungeonDefinition dungeon, string tempAssets)
+        {
+            Scene previous = SceneManager.GetActiveScene();
+            bool additive = !Application.isBatchMode;
+            if (additive && string.IsNullOrEmpty(previous.path))
+            {
+                report.AppendLine("  건너뜀  씬에 놓기 (지금 열린 씬이 저장되지 않은 새 씬이라 옆에 시험 씬을 열 수 없다. 씬을 저장한 뒤 다시 돌린다)");
+                return;
+            }
+            Scene scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, additive ? NewSceneMode.Additive : NewSceneMode.Single);
+            try
+            {
+                DungeonGenProject.EnsureFolder(tempAssets);
+                string scenePath = tempAssets + "/VerifyScene.unity";
+                EditorSceneManager.SaveScene(scene, scenePath);
+
+                GeneratedDungeon root = DungeonSceneImport.BuildInto(scene, dungeon, 1, true, out LayoutResult result, out string error);
+                Check(root != null, "씬에 던전을 만든다" + (root == null ? " (" + error + ")" : ""));
+                if (root == null) return;
+                Check(root.gameObject.scene == scene && root.transform.childCount == result.tiles.Count, $"배치의 조각이 전부 고른 씬에 놓인다 ({result.tiles.Count}개)");
+
+                int apart = 0;
+                foreach (LayoutConnection c in result.connections)
+                {
+                    Transform a = SocketOf(root, result, c.tileA, c.socketA).transform, b = SocketOf(root, result, c.tileB, c.socketB).transform;
+                    if (Vector3.Distance(a.position, b.position) > 0.01f || Vector3.Dot(a.forward, b.forward) > -0.99f) apart++;
+                }
+                Check(apart == 0, $"이어진 소켓 {result.connections.Count}쌍이 실제로 같은 자리에서 마주 본다" + (apart > 0 ? $" (어긋난 것 {apart}쌍)" : ""));
+
+                int open = 0, blocked = 0, wronglyBlocked = 0, visible = 0;
+                foreach (PlacedTile t in result.tiles)
+                {
+                    for (int k = 0; k < t.spec.sockets.Count; k++)
+                    {
+                        Transform socket = SocketOf(root, result, t.index, k).transform;
+                        bool hasBlocker = HasChild(socket, "Blocker ");
+                        if (t.linkTile[k] < 0) { open++; if (hasBlocker) blocked++; }
+                        else if (hasBlocker) wronglyBlocked++;
+                        Transform visual = socket.Find(TileSocket.VisualName);
+                        if (visual != null && visual.gameObject.activeSelf) visible++;
+                    }
+                }
+                Check(open == blocked && wronglyBlocked == 0, $"이어지지 않은 소켓 {open}곳에만 막음이 놓인다");
+                Check(visible == 0, "소켓의 반투명 상자는 만든 맵에서 보이지 않는다");
+                Check(!scene.isDirty, "던전을 만들어도 씬이 고친 것으로 표시되지 않는다");
+
+                // 다른 것을 고쳐 씬을 저장해도 만든 던전은 씬 파일에 들어가지 않아야 한다
+                SceneManager.SetActiveScene(scene);
+                new GameObject("VerifyKeep");
+                EditorSceneManager.MarkSceneDirty(scene);
+                EditorSceneManager.SaveScene(scene);
+                string text = File.ReadAllText(scenePath);
+                Check(text.Contains("VerifyKeep") && !text.Contains("VBase_") && !text.Contains("VTheme_"), "씬을 저장해도 만든 던전은 씬 파일에 들어가지 않는다");
+                Check(DungeonSceneImport.FindRoot(scene) != null, "씬을 저장한 뒤에도 만든 던전은 씬에 그대로 보인다");
+
+                DungeonSceneImport.DestroyRoots(scene);
+                Check(DungeonSceneImport.FindRoot(scene) == null, "지우면 씬에서 사라진다");
+            }
+            finally
+            {
+                if (additive)
+                {
+                    if (previous.IsValid() && previous.isLoaded) SceneManager.SetActiveScene(previous);
+                    EditorSceneManager.CloseScene(scene, true);
+                }
+                else EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            }
         }
 
         static void CheckSockets(DungeonGenSettings s)
