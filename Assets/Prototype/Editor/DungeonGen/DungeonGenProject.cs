@@ -25,6 +25,11 @@ namespace DungeonProto.DungeonGen.EditorTools
     public static class DungeonGenProject
     {
         public const string DefaultRoot = "Assets/Prototype/DungeonGen";
+        /// <summary>
+        /// 내 PC 에만 두는 던전의 자리 (예시 던전 등). Assets/Test 는 .gitignore 대상이라 Git 에 올라가지 않는다.
+        /// 여기에 만든 던전도 관리 창의 던전 목록에 나온다.
+        /// </summary>
+        public const string LocalRoot = "Assets/Test/DungeonGen";
         const string SettingsFile = "DungeonGenSettings.asset";
         const string ProtoMaterials = "Assets/Prototype/Materials";
 
@@ -93,7 +98,20 @@ namespace DungeonProto.DungeonGen.EditorTools
 
         public static List<SocketType> Sockets() => FindAll<SocketType>(SocketsFolder);
 
-        public static List<DungeonDefinition> Dungeons() => FindAll<DungeonDefinition>(DungeonsFolder);
+        /// <summary>던전 전부. 루트의 것 다음에 내 PC 전용(<see cref="LocalRoot"/>)의 것이 온다.</summary>
+        public static List<DungeonDefinition> Dungeons()
+        {
+            List<DungeonDefinition> list = FindAll<DungeonDefinition>(DungeonsFolder);
+            foreach (DungeonDefinition local in FindAll<DungeonDefinition>(LocalRoot + "/Dungeons"))
+                if (!list.Contains(local)) list.Add(local);
+            return list;
+        }
+
+        /// <summary>내 PC 전용 던전인지 (Git 에 올라가지 않는 자리에 있는지).</summary>
+        public static bool IsLocal(Object asset)
+        {
+            return asset != null && AssetDatabase.GetAssetPath(asset).StartsWith(LocalRoot + "/");
+        }
 
         /// <summary>던전의 구역. 유형(기본, 테마, 특수) 순, 그 안에서는 이름 순.</summary>
         public static List<ZoneDefinition> Zones(DungeonDefinition dungeon)
@@ -123,8 +141,11 @@ namespace DungeonProto.DungeonGen.EditorTools
         public static List<DungeonTile> AllTiles()
         {
             var list = new List<DungeonTile>();
-            if (!AssetDatabase.IsValidFolder(Root)) return list;
-            foreach (string guid in AssetDatabase.FindAssets("t:Prefab", new[] { Root }))
+            var folders = new List<string>();
+            if (AssetDatabase.IsValidFolder(Root)) folders.Add(Root);
+            if (AssetDatabase.IsValidFolder(LocalRoot)) folders.Add(LocalRoot);
+            if (folders.Count == 0) return list;
+            foreach (string guid in AssetDatabase.FindAssets("t:Prefab", folders.ToArray()))
             {
                 var go = AssetDatabase.LoadAssetAtPath<GameObject>(AssetDatabase.GUIDToAssetPath(guid));
                 if (go == null) continue;
@@ -150,10 +171,13 @@ namespace DungeonProto.DungeonGen.EditorTools
 
         // ───────── 만들기 ─────────
 
-        public static DungeonDefinition CreateDungeon(string displayName, string codeName)
+        public static DungeonDefinition CreateDungeon(string displayName, string codeName) => CreateDungeon(displayName, codeName, false);
+
+        /// <summary>던전을 만든다. local 을 켜면 내 PC 전용 자리(<see cref="LocalRoot"/>)에 만든다.</summary>
+        public static DungeonDefinition CreateDungeon(string displayName, string codeName, bool local)
         {
             codeName = CodeName(codeName, "Dungeon");
-            string folder = DungeonsFolder + "/" + codeName;
+            string folder = (local ? LocalRoot + "/Dungeons" : DungeonsFolder) + "/" + codeName;
             string path = folder + "/" + codeName + ".asset";
             var existing = AssetDatabase.LoadAssetAtPath<DungeonDefinition>(path);
             if (existing != null) return existing;

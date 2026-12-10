@@ -1,0 +1,164 @@
+using System.Collections.Generic;
+using DungeonProto.DungeonGen.Layout;
+using UnityEngine;
+
+namespace DungeonProto.DungeonGen
+{
+    /// <summary>
+    /// 에셋(던전 설정, 구역 설정, 조각 프리팹)을 읽어 배치 계산에 넣을 값(<see cref="DungeonSpec"/>)으로 바꾼다.
+    /// 배치 결과의 조각 번호에서 실제 프리팹을 찾는 표도 가지고 있다.
+    /// </summary>
+    public sealed class DungeonLayoutSource
+    {
+        public readonly DungeonSpec spec = new DungeonSpec();
+        public DungeonGenSettings settings;
+        /// <summary>구역 번호(ZoneSpec.id) 순서의 구역 설정.</summary>
+        public readonly List<ZoneDefinition> zones = new List<ZoneDefinition>();
+        /// <summary>조각 번호(TileSpec.id) 순서의 조각 프리팹.</summary>
+        public readonly List<DungeonTile> tilePrefabs = new List<DungeonTile>();
+        /// <summary>읽으면서 알게 된 것 (규격에 맞지 않아 뺀 소켓 등).</summary>
+        public readonly List<string> notes = new List<string>();
+
+        public float CellSize => settings != null ? settings.cellSize : 8f;
+        public float LevelHeight => settings != null ? settings.levelHeight : 4f;
+
+        public static DungeonLayoutSource Build(DungeonDefinition dungeon, DungeonGenSettings settings)
+        {
+            var source = new DungeonLayoutSource { settings = settings };
+            DungeonSpec spec = source.spec;
+            spec.name = dungeon.Label;
+            spec.mainPathCount = Mathf.Max(1, dungeon.mainPathCount);
+            spec.mainPathLengthMin = Mathf.Max(1, dungeon.mainPathLengthMin);
+            spec.mainPathLengthMax = Mathf.Max(spec.mainPathLengthMin, dungeon.mainPathLengthMax);
+            spec.levelMin = Mathf.Min(dungeon.levelMin, dungeon.levelMax);
+            spec.levelMax = Mathf.Max(dungeon.levelMin, dungeon.levelMax);
+            spec.branchCountMin = Mathf.Max(0, dungeon.branchCountMin);
+            spec.branchCountMax = Mathf.Max(spec.branchCountMin, dungeon.branchCountMax);
+            spec.branchDepthMin = Mathf.Max(1, dungeon.branchDepthMin);
+            spec.branchDepthMax = Mathf.Max(spec.branchDepthMin, dungeon.branchDepthMax);
+            spec.straightness = Mathf.Clamp01(dungeon.straightness);
+            spec.loopChance = Mathf.Clamp01(dungeon.loopChance);
+            spec.useBridges = dungeon.useBridges;
+            spec.maxBridgeCells = Mathf.Max(0, dungeon.maxBridgeCells);
+            spec.maxExtentCells = Mathf.Max(4, dungeon.maxExtentCells);
+            spec.maxAttempts = Mathf.Max(1, dungeon.maxAttempts);
+
+            // 조각에 적힌 규격을 쓴다 (넘겨받은 것이 없을 때)
+            for (int z = 0; z < dungeon.zones.Count && source.settings == null; z++)
+            {
+                ZoneDefinition zone = dungeon.zones[z];
+                if (zone == null) continue;
+                for (int t = 0; t < zone.tiles.Count && source.settings == null; t++)
+                    if (zone.tiles[t] != null && zone.tiles[t].tile != null) source.settings = zone.tiles[t].tile.settings;
+            }
+
+            var socketTypes = new List<SocketType>();
+            for (int z = 0; z < dungeon.zones.Count; z++)
+            {
+                ZoneDefinition zone = dungeon.zones[z];
+                if (zone == null) continue;
+                var zoneSpec = new ZoneSpec
+                {
+                    id = source.zones.Count,
+                    name = zone.Label,
+                    type = (LayoutZoneType)(int)zone.zoneType,
+                    edgeOnly = zone.edgeOnly,
+                    minEntrances = Mathf.Max(1, zone.minEntrances),
+                    maxEntrances = Mathf.Max(Mathf.Max(1, zone.minEntrances), zone.maxEntrances),
+                    maxTilesBetweenRelated = Mathf.Max(0, zone.maxTilesBetweenRelated),
+                    tileCountMin = Mathf.Max(1, zone.tileCountMin),
+                    tileCountMax = Mathf.Max(Mathf.Max(1, zone.tileCountMin), zone.tileCountMax),
+                    branchCountMin = Mathf.Max(0, zone.branchCountMin),
+                    branchCountMax = Mathf.Max(Mathf.Max(0, zone.branchCountMin), zone.branchCountMax),
+                    branchDepthMin = Mathf.Max(1, zone.branchDepthMin),
+                    branchDepthMax = Mathf.Max(Mathf.Max(1, zone.branchDepthMin), zone.branchDepthMax),
+                    straightness = Mathf.Clamp01(zone.straightness),
+                    loopChance = Mathf.Clamp01(zone.loopChance),
+                };
+                source.zones.Add(zone);
+                spec.zones.Add(zoneSpec);
+
+                for (int t = 0; t < zone.tiles.Count; t++)
+                {
+                    ZoneTileEntry entry = zone.tiles[t];
+                    if (entry == null || entry.tile == null) continue;
+                    DungeonTile tile = entry.tile;
+                    var tileSpec = new TileSpec
+                    {
+                        id = source.tilePrefabs.Count,
+                        name = tile.name,
+                        zoneId = zoneSpec.id,
+                        kind = (LayoutTileKind)(int)tile.kind,
+                        width = Mathf.Max(1, tile.footprint.x),
+                        depth = Mathf.Max(1, tile.footprint.y),
+                        allowRotation = tile.allowRotation,
+                        oncePerDungeon = tile.oncePerDungeon,
+                        edgeOnly = tile.edgeOnly,
+                        mainWeight = Mathf.Max(0f, entry.mainWeight),
+                        branchWeight = Mathf.Max(0f, entry.branchWeight),
+                    };
+                    source.ReadSockets(tile, tileSpec, socketTypes);
+                    source.tilePrefabs.Add(tile);
+                    zoneSpec.tiles.Add(tileSpec);
+                }
+            }
+
+            // 연관 구역은 구역 번호로 바꿔 적는다
+            for (int z = 0; z < source.zones.Count; z++)
+            {
+                ZoneDefinition zone = source.zones[z];
+                if (zone.relatedZones == null) continue;
+                for (int r = 0; r < zone.relatedZones.Count; r++)
+                {
+                    int other = source.zones.IndexOf(zone.relatedZones[r]);
+                    if (other >= 0 && other != z && !spec.zones[z].related.Contains(other)) spec.zones[z].related.Add(other);
+                }
+            }
+            return source;
+        }
+
+        /// <summary>
+        /// 조각 프리팹의 소켓을 반 칸 단위의 자리로 읽는다. 칸 변 위에 있지 않거나 바깥을 보지 않는 소켓은 빼고 알린다
+        /// (그런 소켓은 관리 툴의 조각 검사에서도 잡힌다).
+        /// </summary>
+        void ReadSockets(DungeonTile tile, TileSpec tileSpec, List<SocketType> socketTypes)
+        {
+            float half = CellSize * 0.5f;
+            TileSocket[] sockets = tile.Sockets;
+            for (int i = 0; i < sockets.Length; i++)
+            {
+                TileSocket socket = sockets[i];
+                if (socket.type == null || !IsActiveUnder(socket.transform, tile.transform)) continue;
+                Vector3 p = tile.transform.InverseTransformPoint(socket.transform.position);
+                Vector3 f = tile.transform.InverseTransformDirection(socket.transform.forward);
+                int dx = 0, dz = 0;
+                if (Mathf.Abs(f.x) > Mathf.Abs(f.z)) dx = f.x > 0f ? 1 : -1; else dz = f.z > 0f ? 1 : -1;
+                int hx = Mathf.RoundToInt(p.x / half), hz = Mathf.RoundToInt(p.z / half);
+                int level = Mathf.RoundToInt(p.y / LevelHeight);
+                bool onGrid = Mathf.Abs(p.x - hx * half) < 0.05f * CellSize && Mathf.Abs(p.z - hz * half) < 0.05f * CellSize
+                    && Mathf.Abs(p.y - level * LevelHeight) < 0.05f * LevelHeight;
+                bool onEdge = (dx > 0 && hx == tileSpec.width * 2) || (dx < 0 && hx == 0) || (dz > 0 && hz == tileSpec.depth * 2) || (dz < 0 && hz == 0);
+                bool along = dx != 0 ? hz > 0 && hz < tileSpec.depth * 2 : hx > 0 && hx < tileSpec.width * 2;
+                if (!onGrid || !onEdge || !along || level < 0)
+                {
+                    notes.Add($"{tile.name}: 소켓 \"{socket.name}\"의 자리가 규격에 맞지 않아 배치 계산에서 뺐다 (막음으로 막힌다). 조각 검사를 돌려 본다.");
+                    continue;
+                }
+                int typeId = socketTypes.IndexOf(socket.type);
+                if (typeId < 0) { typeId = socketTypes.Count; socketTypes.Add(socket.type); }
+                tileSpec.sockets.Add(new SocketSpec
+                {
+                    hx = hx, hz = hz, dx = dx, dz = dz, level = level,
+                    typeId = typeId, entrance = socket.type.kind == SocketKind.Entrance, sourceIndex = i,
+                });
+            }
+        }
+
+        static bool IsActiveUnder(Transform t, Transform root)
+        {
+            for (; t != null && t != root; t = t.parent)
+                if (!t.gameObject.activeSelf) return false;
+            return true;
+        }
+    }
+}

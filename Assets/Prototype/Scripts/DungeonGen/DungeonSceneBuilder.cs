@@ -1,0 +1,107 @@
+using DungeonProto.DungeonGen.Layout;
+using UnityEngine;
+
+namespace DungeonProto.DungeonGen
+{
+    /// <summary>
+    /// 배치 계산의 결과대로 조각 프리팹을 실제로 놓는다. 편집 중에도, Play 중에도 쓸 수 있다.
+    /// 이어진 소켓에는 한쪽 조각의 문틀을 켜고, 이어지지 않은 소켓에는 막음을 놓는다.
+    /// </summary>
+    public static class DungeonSceneBuilder
+    {
+        static readonly int BaseColor = Shader.PropertyToID("_BaseColor");
+        static readonly int LegacyColor = Shader.PropertyToID("_Color");
+
+        /// <summary>
+        /// 던전을 만든다. 돌려주는 오브젝트의 아래에 조각이 전부 들어 있다.
+        /// tintFloors 를 켜면 툴이 만든 바닥판("Floor")을 구역 색으로 칠해 구역을 구분해 볼 수 있다 (재질은 바꾸지 않는다).
+        /// </summary>
+        public static GeneratedDungeon Build(DungeonDefinition dungeon, DungeonLayoutSource source, LayoutResult result, bool tintFloors)
+        {
+            var rootObject = new GameObject($"생성된 던전: {dungeon.Label} (시드 {result.seed}, 저장되지 않음)");
+            var root = rootObject.AddComponent<GeneratedDungeon>();
+            root.dungeon = dungeon;
+            root.seed = result.seed;
+            root.tileCount = result.tiles.Count;
+
+            float cell = source.CellSize, levelHeight = source.LevelHeight;
+            MaterialPropertyBlock block = tintFloors ? new MaterialPropertyBlock() : null;
+            bool startFound = false;
+
+            for (int i = 0; i < result.tiles.Count; i++)
+            {
+                PlacedTile placed = result.tiles[i];
+                DungeonTile prefab = source.tilePrefabs[placed.spec.id];
+                GameObject instance = Object.Instantiate(prefab.gameObject, rootObject.transform);
+                instance.name = $"{i:000} {prefab.name}";
+                instance.transform.localPosition = new Vector3(placed.OriginX * cell, placed.level * levelHeight, placed.OriginZ * cell);
+                instance.transform.localRotation = Quaternion.Euler(0f, 90f * placed.rotation, 0f);
+
+                var tile = instance.GetComponent<DungeonTile>();
+                tile.ApplySeed(LayoutRandom.Mix(result.seed, 1000 + i));
+
+                // 소켓: 프리팹과 같은 순서로 나온다
+                TileSocket[] sockets = tile.Sockets;
+                var handled = new bool[sockets.Length];
+                for (int s = 0; s < placed.spec.sockets.Count; s++)
+                {
+                    int at = placed.spec.sockets[s].sourceIndex;
+                    if (at < 0 || at >= sockets.Length) continue;
+                    handled[at] = true;
+                    FinishSocket(sockets[at], placed.linkTile[s] >= 0, placed.showsFrame[s]);
+                }
+                for (int s = 0; s < sockets.Length; s++)
+                    if (!handled[s]) FinishSocket(sockets[s], false, false);
+
+                if (tintFloors && placed.zoneId >= 0 && placed.zoneId < source.zones.Count)
+                    TintFloors(instance, source.zones[placed.zoneId].color, block);
+
+                if (placed.role == TileRole.Start && !startFound)
+                {
+                    startFound = true;
+                    root.startPosition = instance.transform.TransformPoint(new Vector3(placed.spec.width * cell * 0.5f, 0f, placed.spec.depth * cell * 0.5f));
+                    root.startYaw = instance.transform.eulerAngles.y;
+                    foreach (SpawnMarker marker in instance.GetComponentsInChildren<SpawnMarker>(true))
+                    {
+                        if (marker.kind != SpawnKind.PlayerSpawn) continue;
+                        root.startPosition = marker.transform.position;
+                        root.startYaw = marker.transform.eulerAngles.y;
+                        break;
+                    }
+                }
+            }
+            return root;
+        }
+
+        static void FinishSocket(TileSocket socket, bool connected, bool showsFrame)
+        {
+            // 반투명 상자는 조각을 만들 때만 본다
+            Transform visual = socket.transform.Find(TileSocket.VisualName);
+            if (visual != null) visual.gameObject.SetActive(false);
+            if (!socket.gameObject.activeInHierarchy) return;
+
+            GameObject prefab = null;
+            if (!connected) prefab = socket.Blocker;
+            else if (showsFrame && socket.type != null) prefab = socket.type.connectedPrefab;
+            if (prefab == null) return;
+            GameObject piece = Object.Instantiate(prefab, socket.transform);
+            piece.name = (connected ? "Frame " : "Blocker ") + prefab.name;
+            piece.transform.localPosition = Vector3.zero;
+            piece.transform.localRotation = Quaternion.identity;
+        }
+
+        static void TintFloors(GameObject instance, Color zoneColor, MaterialPropertyBlock block)
+        {
+            Color color = Color.Lerp(zoneColor, Color.white, 0.25f);
+            color.a = 1f;
+            foreach (MeshRenderer renderer in instance.GetComponentsInChildren<MeshRenderer>(true))
+            {
+                if (renderer.gameObject.name != "Floor") continue;
+                renderer.GetPropertyBlock(block);
+                block.SetColor(BaseColor, color);
+                block.SetColor(LegacyColor, color);
+                renderer.SetPropertyBlock(block);
+            }
+        }
+    }
+}
