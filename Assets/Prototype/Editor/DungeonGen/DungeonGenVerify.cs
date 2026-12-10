@@ -22,6 +22,9 @@ namespace DungeonProto.DungeonGen.EditorTools
 
         static StringBuilder report;
         static int failures;
+        // 창 없는 에디터에서 시험 씬을 새로 열면(NewSceneMode.Single) Unity 가 쓰지 않는 에셋을 내린다.
+        // 지역 변수만 가리키는 에셋도 내려가므로(그 뒤로는 null 로 보인다), 점검이 끝날 때까지 쓰는 에셋을 여기에 잡아 둔다.
+        static readonly List<Object> held = new List<Object>();
 
         public static void RunFromCommandLine()
         {
@@ -57,6 +60,7 @@ namespace DungeonProto.DungeonGen.EditorTools
                 ZoneDefinition baseZone = DungeonGenProject.CreateZone(dungeon, "검사 기본", "VBase", ZoneType.Base, Color.gray);
                 ZoneDefinition theme = DungeonGenProject.CreateZone(dungeon, "검사 테마", "VTheme", ZoneType.Theme, Color.cyan);
                 ZoneDefinition special = DungeonGenProject.CreateZone(dungeon, "검사 특수", "VSpecial", ZoneType.Special, Color.yellow);
+                held.AddRange(new Object[] { s, door, wide, entrance, dungeon, baseZone, theme, special });
                 Check(dungeon.zones.Count == 3, "던전의 구역 목록이 폴더와 맞는다 (3개)");
                 Check(DungeonGenProject.TilesFolder(theme).EndsWith("/Dungeons/" + TempCode + "/Zones/VTheme/Tiles"), "구역의 조각 폴더가 자동으로 정해진다");
 
@@ -111,6 +115,7 @@ namespace DungeonProto.DungeonGen.EditorTools
             }
             finally
             {
+                held.Clear();
                 if (tempAssets != null) Cleanup(tempAssets);
             }
             return Finish();

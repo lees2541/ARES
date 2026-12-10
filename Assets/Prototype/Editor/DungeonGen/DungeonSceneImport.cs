@@ -43,7 +43,7 @@ namespace DungeonProto.DungeonGen.EditorTools
             EditorApplication.playModeStateChanged += OnPlayModeChanged;
             EditorSceneManager.sceneOpened += OnSceneOpened;
             EditorSceneManager.sceneClosing += OnSceneClosing;
-            if (!Application.isBatchMode) EditorApplication.delayCall += RestoreIfMissing;
+            if (!Application.isBatchMode) RestoreOnNextTick();
         }
 
         // ───────── 지금 상태 ─────────
@@ -202,10 +202,27 @@ namespace DungeonProto.DungeonGen.EditorTools
                 Debug.LogWarning("던전을 다시 만들지 못했다: " + error);
         }
 
+        /// <summary>
+        /// 다음 에디터 틱에 <see cref="RestoreIfMissing"/> 을 한 번 부른다.
+        /// EditorApplication.delayCall 은 에디터가 맨 앞 창이 아닐 때(다른 프로그램을 보고 있을 때) 불리지 않아, 에디터로 돌아올 때까지 맵이 다시 만들어지지 않았다.
+        /// update 는 그때도 불린다.
+        /// </summary>
+        static void RestoreOnNextTick()
+        {
+            EditorApplication.update -= RestoreOnce;
+            EditorApplication.update += RestoreOnce;
+        }
+
+        static void RestoreOnce()
+        {
+            EditorApplication.update -= RestoreOnce;
+            RestoreIfMissing();
+        }
+
         static void OnSceneOpened(Scene scene, OpenSceneMode mode)
         {
             if (!HasImport || scene.path != ScenePath) return;
-            EditorApplication.delayCall += RestoreIfMissing;
+            RestoreOnNextTick();
         }
 
         static void OnSceneClosing(Scene scene, bool removingScene)
@@ -226,7 +243,7 @@ namespace DungeonProto.DungeonGen.EditorTools
                     BuildForPlay();
                     break;
                 case PlayModeStateChange.EnteredEditMode:
-                    EditorApplication.delayCall += RestoreIfMissing;
+                    RestoreOnNextTick();
                     break;
             }
         }

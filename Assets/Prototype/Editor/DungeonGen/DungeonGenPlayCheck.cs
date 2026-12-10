@@ -27,6 +27,9 @@ namespace DungeonProto.DungeonGen.EditorTools
         static double phaseStart;
         static Vector3 walkFrom;
         static bool walking;
+        // 시험 씬을 새로 열면(NewSceneMode.Single) Unity 가 쓰지 않는 에셋을 내린다. 지역 변수만 가리키는 에셋도 내려가
+        // 그 뒤로는 null 로 보이므로, 예시 던전을 정적 필드에 잡아 둔다.
+        static DungeonDefinition sample;
 
         static DungeonGenPlayCheck()
         {
@@ -41,7 +44,7 @@ namespace DungeonProto.DungeonGen.EditorTools
             {
                 SessionState.SetString(ReportKey, "");
                 SessionState.SetInt(FailKey, 0);
-                DungeonDefinition sample = DungeonGenSample.Create();
+                sample = DungeonGenSample.Create();
                 Check(sample != null, "예시 던전을 만든다 (" + DungeonGenProject.LocalRoot + ")");
                 if (sample == null) { Finish(); return; }
 
@@ -86,7 +89,7 @@ namespace DungeonProto.DungeonGen.EditorTools
                 if (phase == "play")
                 {
                     if (!EditorApplication.isPlaying) { if (elapsed > 120.0) { Check(false, "Play 에 들어가지 못했다"); Finish(); } return; }
-                    if (elapsed < 3.0) return;
+                    if (!walking && elapsed < 3.0) return; // Play 에 들어가 자리를 잡을 때까지 3초 기다린다 (걷는 동안에는 기다리지 않는다)
                     DungeonWalker walker = FindWalker();
                     if (!walking)
                     {

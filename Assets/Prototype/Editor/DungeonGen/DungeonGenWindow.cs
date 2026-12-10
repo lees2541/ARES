@@ -732,7 +732,8 @@ namespace DungeonProto.DungeonGen.EditorTools
 
                 EditorGUILayout.Space();
                 GUILayout.Label("길의 모양", EditorStyles.boldLabel);
-                EditorGUILayout.PropertyField(dungeonSO.FindProperty("straightness"), new GUIContent("곧게 뻗는 정도", "1에 가까울수록 주 경로가 곧다"));
+                // PropertyField 로 그리면 필드의 [Header("길의 모양")] 이 함께 그려져 제목이 두 번 나온다. 그래서 슬라이더를 직접 그린다
+                EditorGUILayout.Slider(dungeonSO.FindProperty("straightness"), 0f, 1f, new GUIContent("곧게 뻗는 정도", "1에 가까울수록 주 경로가 곧다"));
                 EditorGUILayout.PropertyField(dungeonSO.FindProperty("loopChance"), new GUIContent("고리 확률", "마주 보는 두 소켓을 이을 확률. 높을수록 길이 여러 갈래가 된다"));
                 SerializedProperty bridges = dungeonSO.FindProperty("useBridges");
                 EditorGUILayout.PropertyField(bridges, new GUIContent("이음 통로", "한두 칸 차이로 이어지지 못한 두 소켓을 짧은 통로로 잇는다. 1x1칸에 네 변 모두 같은 소켓이 있는 통로 조각이 구역에 있어야 한다"));
