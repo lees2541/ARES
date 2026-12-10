@@ -191,7 +191,8 @@ namespace DungeonProto.DungeonGen.EditorTools
                     case 16: ShowProperties(false); break;
                     case 17: Shot(window, "window_14_tile_properties.png", 0); ShowLowerProperties(); break;
                     case 18: Shot(window, "window_16_tile_properties_lower.png", 0); ShowProperties(true); break;
-                    case 19: Shot(window, "window_15_socket_properties.png", 0); window.ScrollRightPane(0f); break;
+                    case 19: Shot(window, "window_15_socket_properties.png", 0); ShowRestOfProperties(); break;
+                    case 20: Shot(window, "window_17_appear_and_toggles.png", 0); window.ScrollRightPane(0f); break;
                     default:
                         EditorApplication.update -= Tick;
                         File.WriteAllText("Logs/DungeonGen/capturecheck.txt",
@@ -381,6 +382,30 @@ namespace DungeonProto.DungeonGen.EditorTools
                 lines.AppendLine("FAIL  the lower property groups could not be shown: " + e.GetType().Name + ": " + e.Message);
             }
             File.AppendAllText("Logs/DungeonGen/propertycheck.txt", lines.ToString());
+            window.Focus();
+            window.Repaint();
+        }
+
+        /// <summary>
+        /// 앞의 그림들에 들어가지 않은 두 묶음을 보여 준다: 조각의 "등장"(개수 줄)과 소켓의 "상태에 따라 켤 것".
+        /// 나머지 묶음은 접고 오른쪽 칸을 끝까지 내린다.
+        /// </summary>
+        static void ShowRestOfProperties()
+        {
+            try
+            {
+                DungeonTile tile = baseZone.tiles[2].tile;
+                foreach (string key in new[] { "tile.basic", "tile.place", "tile.sockets", "tile.tags", "tile.advanced", "tile.addsocket", "socket.place", "socket.role", "socket.appear" })
+                    window.SetGroupOpen(key, false);
+                window.SetGroupOpen("tile.appear", true);
+                window.SetGroupOpen("socket.toggles", true);
+                window.SelectSocket(tile, 0);
+                window.ScrollRightPane(100000f);
+            }
+            catch (System.Exception e)
+            {
+                File.AppendAllText("Logs/DungeonGen/propertycheck.txt", "FAIL  the remaining property groups could not be shown: " + e.GetType().Name + ": " + e.Message + "\n");
+            }
             window.Focus();
             window.Repaint();
         }

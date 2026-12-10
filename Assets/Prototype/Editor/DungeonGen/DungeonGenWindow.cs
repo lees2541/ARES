@@ -1889,11 +1889,19 @@ namespace DungeonProto.DungeonGen.EditorTools
                     TileToggle(tile, "아래가 비어야 함", "이 조각의 바로 아래에는 다른 구역의 조각도 놓이지 않습니다.", tile.needEmptyBelow, false, (t, v) => t.needEmptyBelow = v);
                     int near = tile.minDistanceFromStart, far = tile.maxDistanceFromStart;
                     Bold(near != 0 || far != 0);
-                    bool distanceChanged = MinMaxRow(new GUIContent("시작에서의 거리", "시작 조각에서 몇 조각 떨어진 곳에 놓일 수 있는지입니다 (조각 수). 0은 제한 없음입니다."), ref near, ref far, "조각 · 0 = 제한 없음");
+                    bool distanceChanged = MinMaxRow(new GUIContent("시작에서의 거리", "시작 조각에서 몇 조각 떨어진 곳에 놓일 수 있는지입니다 (조각 수). 0은 제한 없음입니다."), ref near, ref far, "0 = 제한 없음");
                     Bold(false);
                     if (distanceChanged) SetTile(tile, "시작에서의 거리", t => { t.minDistanceFromStart = near; t.maxDistanceFromStart = far; });
-                    TileToggle(tile, "같은 조각 연달아 금지", "같은 조각이 바로 이어서 놓이지 않습니다.", tile.noRepeatSelf, false, (t, v) => t.noRepeatSelf = v);
-                    TileToggle(tile, "같은 이름표 연달아 금지", "같은 이름표를 가진 조각이 바로 이어서 놓이지 않습니다.", tile.noRepeatTag, false, (t, v) => t.noRepeatTag = v);
+                    // 이름이 길어 체크 칸에 가려지므로 한 줄에 둘을 나란히 둔다
+                    Bold(tile.noRepeatSelf || tile.noRepeatTag);
+                    var repeatRow = new FieldRow(new GUIContent("연달아 금지", "바로 이어서 놓이지 않게 할 것을 고릅니다."));
+                    Bold(false);
+                    bool noSelf = EditorGUI.ToggleLeft(repeatRow.Take(76f),
+                        new GUIContent("같은 조각", "같은 조각이 바로 이어서 놓이지 않습니다."), tile.noRepeatSelf);
+                    bool noTag = EditorGUI.ToggleLeft(repeatRow.Rest,
+                        new GUIContent("같은 이름표", "같은 이름표를 가진 조각이 바로 이어서 놓이지 않습니다."), tile.noRepeatTag);
+                    if (noSelf != tile.noRepeatSelf) SetTile(tile, "같은 조각 연달아 금지", t => t.noRepeatSelf = noSelf);
+                    if (noTag != tile.noRepeatTag) SetTile(tile, "같은 이름표 연달아 금지", t => t.noRepeatTag = noTag);
                 }
                 EditorGUILayout.Space(2f);
             }
