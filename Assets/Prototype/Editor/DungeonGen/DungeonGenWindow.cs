@@ -781,15 +781,17 @@ namespace DungeonProto.DungeonGen.EditorTools
             using (new EditorGUILayout.VerticalScope(GUILayout.Width(210f)))
             {
                 leftScroll = EditorGUILayout.BeginScrollView(leftScroll);
+                // 이름 칸의 너비를 줄인다. 기본값(150)이면 칸 하나의 최소 너비가 목록보다 넓어져,
+                // 세로 스크롤 막대가 생길 때 가로 스크롤 막대도 함께 생긴다
+                float listLabelWidth = EditorGUIUtility.labelWidth;
+                EditorGUIUtility.labelWidth = 70f;
                 if (zones.Count > 0)
                 {
                     var zoneNames = new string[zones.Count];
                     for (int i = 0; i < zones.Count; i++) zoneNames[i] = zones[i].Label;
-                    float labelWidth = EditorGUIUtility.labelWidth;
                     EditorGUIUtility.labelWidth = 40f;
                     int at = Mathf.Max(0, zones.IndexOf(zone));
                     int picked = EditorGUILayout.Popup(new GUIContent("구역", "이 구역에서 쓰는 소켓만 보여 줍니다: 공통 소켓과 이 구역 그룹의 소켓."), at, zoneNames);
-                    EditorGUIUtility.labelWidth = labelWidth;
                     if (picked != at || zone != zones[picked])
                     {
                         zone = zones[picked];
@@ -801,6 +803,7 @@ namespace DungeonProto.DungeonGen.EditorTools
                         GUIUtility.ExitGUI();
                     }
                     showAllSocketGroups = EditorGUILayout.ToggleLeft(new GUIContent("다른 구역도 보기", "이 던전의 모든 구역 그룹을 함께 보여 줍니다."), showAllSocketGroups);
+                    EditorGUIUtility.labelWidth = 70f;
                     EditorGUILayout.Space(2f);
                 }
 
@@ -813,6 +816,7 @@ namespace DungeonProto.DungeonGen.EditorTools
                 EditorGUILayout.Space();
                 showNewSocket = EditorGUILayout.Foldout(showNewSocket, "새 소켓", true);
                 if (showNewSocket) DrawNewSocketForm();
+                EditorGUIUtility.labelWidth = listLabelWidth;
                 EditorGUILayout.EndScrollView();
             }
 
