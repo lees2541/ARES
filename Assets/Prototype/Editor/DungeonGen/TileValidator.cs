@@ -120,6 +120,7 @@ namespace DungeonProto.DungeonGen.EditorTools
             var placed = new List<PlacedSocket>();
             List<Bounds> solids = CollectSolids(tile);
 
+            var foreignGroups = new HashSet<SocketType>(); // 같은 소켓을 여러 곳에 썼어도 한 번만 알린다
             foreach (TileSocket socket in sockets)
             {
                 string label = socket.name;
@@ -127,6 +128,13 @@ namespace DungeonProto.DungeonGen.EditorTools
                 {
                     issues.Add(new TileIssue(IssueLevel.Error, $"{label}: 소켓 유형이 비어 있습니다.", socket));
                     continue;
+                }
+                if (tile.zone != null && foreignGroups.Add(socket.type))
+                {
+                    ZoneDefinition group = DungeonGenProject.SocketZone(socket.type);
+                    if (group != null && group != tile.zone)
+                        issues.Add(new TileIssue(IssueLevel.Warning,
+                            $"\"{socket.type.Label}\"은 구역 \"{group.Label}\" 그룹의 소켓입니다. 이 구역에서는 공통 소켓과 이 구역 그룹의 소켓을 씁니다.", socket));
                 }
                 if (socket.type.socketPrefab != null)
                 {
@@ -522,6 +530,13 @@ namespace DungeonProto.DungeonGen.EditorTools
                 issues.Add(new TileIssue(IssueLevel.Warning, $"{n}: 막혔을 때 놓을 프리팹이 비어 있습니다.", socket));
             if (s != null && socket.height > s.wallHeight)
                 issues.Add(new TileIssue(IssueLevel.Warning, $"{n}: 높이가 기본 벽 높이({s.wallHeight:0.##} m)보다 높습니다.", socket));
+            if (socket.kind == SocketKind.Entrance)
+            {
+                ZoneDefinition group = DungeonGenProject.SocketZone(socket);
+                if (group != null)
+                    issues.Add(new TileIssue(IssueLevel.Error,
+                        $"{n}: 출입 소켓이 구역 \"{group.Label}\" 그룹에 있습니다. 출입 소켓은 두 구역이 함께 쓰므로 공통에 두어야 합니다. 소켓 탭에서 그룹을 \"공통\"으로 바꾸세요.", socket));
+            }
             return issues;
         }
 
@@ -544,8 +559,11 @@ namespace DungeonProto.DungeonGen.EditorTools
         public static List<TileIssue> ValidateAll(DungeonDefinition dungeon)
         {
             var issues = new List<TileIssue>();
-            foreach (SocketType socket in DungeonGenProject.Sockets()) issues.AddRange(ValidateSocket(socket));
+            foreach (SocketType socket in DungeonGenProject.CommonSockets()) issues.AddRange(ValidateSocket(socket));
             if (dungeon == null) return issues;
+            // 구역 그룹의 소켓은 이 던전의 것만 본다
+            foreach (ZoneDefinition zone in DungeonGenProject.Zones(dungeon))
+                foreach (SocketType socket in DungeonGenProject.ZoneSockets(zone)) issues.AddRange(ValidateSocket(socket));
             issues.AddRange(ValidateDungeon(dungeon));
             foreach (ZoneDefinition zone in DungeonGenProject.Zones(dungeon))
             {

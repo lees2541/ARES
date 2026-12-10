@@ -30,6 +30,10 @@ namespace DungeonProto.DungeonGen.EditorTools
         static EditorWindow popup;
         static DungeonDefinition dungeon;
         static ZoneDefinition baseZone;
+        static ZoneDefinition themeZone;
+        /// <summary>화면 확인용 던전의 마트 (예시) 구역 그룹에 만드는 소켓.</summary>
+        static SocketType groupSocket;
+        const string GroupSocketName = "셔터 (예시)";
         static int step;
         static double next;
         static bool exitWhenDone;
@@ -107,6 +111,9 @@ namespace DungeonProto.DungeonGen.EditorTools
             dungeon = DungeonGenProject.CreateDungeon("화면 확인용 던전", TempCode);
             baseZone = DungeonGenProject.CreateZone(dungeon, "창고 (예시)", "DemoBase", ZoneType.Base, new Color(0.55f, 0.6f, 0.66f));
             ZoneDefinition theme = DungeonGenProject.CreateZone(dungeon, "마트 (예시)", "DemoTheme", ZoneType.Theme, new Color(0.95f, 0.6f, 0.25f));
+            themeZone = theme;
+            // 구역 그룹의 소켓 하나: 마트 (예시) 구역에서만 고른다. 던전 폴더 안에 있어서 끝날 때 던전과 함께 지워진다
+            groupSocket = DungeonGenProject.CreateSocket(GroupSocketName, "DemoShutter", SocketKind.Connect, 4f, 3.2f, new Color(0.62f, 0.45f, 0.9f, 0.4f), theme);
             DungeonGenProject.CreateZone(dungeon, "카페테리아 (예시)", "DemoSpecial", ZoneType.Special, new Color(0.95f, 0.8f, 0.3f));
             Make(baseZone, TileKind.Start, 2, 2, door, entrance, "입장 로비", "던전에 들어오는 곳 (화면 확인용 예시 설명)");
             Make(baseZone, TileKind.Corridor, 1, 2, door, entrance, "");
@@ -163,22 +170,23 @@ namespace DungeonProto.DungeonGen.EditorTools
                     case 0: Shot(window, "window_1_zones.png", 0); BeginDrag(); break;
                     case 1: Shot(window, "window_7_drag.png", 0); EndDrag(); break;
                     case 2: Shot(window, "window_8_dragged.png", 0); SetTab(1); break;
-                    case 3: Shot(window, "window_2_sockets.png", 1); SetTab(4); break;
-                    case 4: Shot(window, "window_6_import.png", 4); ShowTempPreview(); break;
-                    case 5: HoverDescribed(); break;
-                    case 6: Shot(window, "window_11_preview_description.png", 3); ShowSample(2); break;
-                    case 7: Shot(window, "window_5_dungeon.png", 2); SetTab(3); break;
-                    case 8: Shot(window, "window_9_preview.png", 3); PreviewCheck(); break;
-                    case 9: Shot(window, "window_10_preview_selected.png", 3); window.SelectDungeon(dungeon); break;
-                    case 10:
+                    case 3: Shot(window, "window_2_sockets.png", 1); ShowSocketGroup(); break;
+                    case 4: Shot(window, "window_13_socket_groups.png", 1); GroupCheck(); SetTab(4); break;
+                    case 5: Shot(window, "window_6_import.png", 4); ShowTempPreview(); break;
+                    case 6: HoverDescribed(); break;
+                    case 7: Shot(window, "window_11_preview_description.png", 3); ShowSample(2); break;
+                    case 8: Shot(window, "window_5_dungeon.png", 2); SetTab(3); break;
+                    case 9: Shot(window, "window_9_preview.png", 3); PreviewCheck(); break;
+                    case 10: Shot(window, "window_10_preview_selected.png", 3); window.SelectDungeon(dungeon); break;
+                    case 11:
                         TileCreateWindow.Open(window, dungeon, baseZone);
                         popup = EditorWindow.GetWindow<TileCreateWindow>(true, "조각 생성", true);
                         popup.position = new Rect(WindowRect.x + 60f, WindowRect.y + 20f, 440f, 620f);
                         break;
-                    case 11: Shot(popup, "window_3_create.png"); popup.Close(); ShowMall(); break;
-                    case 12: if (mallShown) Shot(window, "window_4_mall.png", 0); ShowTempTile(3); break;
-                    case 13: ClickCheck(); break;
-                    case 14: Shot(window, "window_12_socket_edit.png", 0); DoubleClickCheck(); break;
+                    case 12: Shot(popup, "window_3_create.png"); popup.Close(); ShowMall(); break;
+                    case 13: if (mallShown) Shot(window, "window_4_mall.png", 0); ShowTempTile(3); break;
+                    case 14: ClickCheck(); break;
+                    case 15: Shot(window, "window_12_socket_edit.png", 0); DoubleClickCheck(); break;
                     default:
                         EditorApplication.update -= Tick;
                         File.WriteAllText("Logs/DungeonGen/capturecheck.txt",
@@ -360,7 +368,8 @@ namespace DungeonProto.DungeonGen.EditorTools
             try
             {
                 DungeonTile tile = baseZone.tiles[3].tile; // 막다른 방 1x1: 남쪽에만 소켓이 있어 빈 자리가 세 곳이다
-                List<SocketType> usable = DungeonGenProject.Sockets().FindAll(t => t != null && t.socketPrefab != null);
+                // 창이 이 조각에서 고르게 하는 소켓과 같은 목록이다: 공통 소켓과 조각이 속한 구역 그룹의 소켓
+                List<SocketType> usable = DungeonGenProject.SocketsFor(tile.zone).FindAll(t => t != null && t.socketPrefab != null);
                 if (window.EmptySlotPointsInWindow.Length == 0 || !window.TryGetEmptySlot(0, out TileEdge edge, out float along) || usable.Count < 2)
                 {
                     lines.AppendLine($"FAIL  the tile picture reported no empty socket place ({window.EmptySlotPointsInWindow.Length} places, {usable.Count} socket types)");
@@ -472,6 +481,80 @@ namespace DungeonProto.DungeonGen.EditorTools
             if (!mallShown) return;
             window.SelectDungeon(mall);
             window.Focus();
+        }
+
+        /// <summary>소켓 탭에서 구역 그룹의 소켓이 있는 구역(마트 예시)을 고르고 그 소켓을 선택한 모습을 보여 준다.</summary>
+        static void ShowSocketGroup()
+        {
+            var so = new SerializedObject(window);
+            so.FindProperty("zone").objectReferenceValue = themeZone;
+            so.FindProperty("socket").objectReferenceValue = groupSocket;
+            so.FindProperty("tab").intValue = 1;
+            so.ApplyModifiedPropertiesWithoutUndo();
+            window.Focus();
+            window.Repaint();
+        }
+
+        /// <summary>
+        /// 창이 실제로 보여 주는 소켓 목록을 읽어 그룹대로 걸러지는지 본다 (Logs/DungeonGen/groupcheck.txt).
+        /// 소켓 탭의 목록과, 조각의 소켓을 고칠 때의 목록을 구역별로 본다. 끝나면 고른 구역을 창고 (예시)로 되돌린다.
+        /// </summary>
+        static void GroupCheck()
+        {
+            var lines = new System.Text.StringBuilder();
+            try
+            {
+                void Line(bool ok, string what) => lines.AppendLine((ok ? "OK    " : "FAIL  ") + what);
+                if (groupSocket == null)
+                    lines.AppendLine("FAIL  the zone group socket was not created");
+                else
+                {
+                    List<string> inTheme = window.VisibleSocketNames();
+                    Line(inTheme.Contains(GroupSocketName) && inTheme.Contains("문") && inTheme.Contains("구역 입구"),
+                        $"sockets tab with the theme zone picked lists the common sockets and that zone's socket ({string.Join(", ", inTheme)})");
+                    Line(window.SelectedSocketName == GroupSocketName, $"the zone group socket stays selected on the sockets tab ({window.SelectedSocketName})");
+
+                    SetZone(baseZone);
+                    List<string> inBase = window.VisibleSocketNames();
+                    Line(!inBase.Contains(GroupSocketName) && inBase.Contains("문"),
+                        $"sockets tab with another zone picked hides that zone's socket ({string.Join(", ", inBase)})");
+                    Line(window.SelectedSocketName != GroupSocketName, $"a socket hidden by the zone choice is no longer selected ({window.SelectedSocketName})");
+
+                    List<string> baseTile = window.UsableSocketNames(baseZone.tiles[0].tile);
+                    List<string> themeTile = window.UsableSocketNames(themeZone.tiles[0].tile);
+                    Line(!baseTile.Contains(GroupSocketName) && baseTile.Contains("문"),
+                        $"a tile of another zone cannot pick that zone's socket ({string.Join(", ", baseTile)})");
+                    Line(themeTile.Count == baseTile.Count + 1 && themeTile[themeTile.Count - 1] == GroupSocketName,
+                        $"a tile of the theme zone picks the common sockets first and its own socket last ({string.Join(", ", themeTile)})");
+
+                    var so = new SerializedObject(window);
+                    so.FindProperty("showAllSocketGroups").boolValue = true;
+                    so.ApplyModifiedPropertiesWithoutUndo();
+                    List<string> all = window.VisibleSocketNames();
+                    Line(all.Contains(GroupSocketName), $"\"other zones too\" shows every zone group of the dungeon ({string.Join(", ", all)})");
+                    so.Update();
+                    so.FindProperty("showAllSocketGroups").boolValue = false;
+                    so.ApplyModifiedPropertiesWithoutUndo();
+                }
+            }
+            catch (System.Exception e)
+            {
+                lines.AppendLine("FAIL  " + e.GetType().Name + ": " + e.Message);
+            }
+            finally
+            {
+                SetZone(baseZone);
+            }
+            File.WriteAllText("Logs/DungeonGen/groupcheck.txt", lines.ToString());
+        }
+
+        static void SetZone(ZoneDefinition zone)
+        {
+            var so = new SerializedObject(window);
+            so.FindProperty("zone").objectReferenceValue = zone;
+            so.ApplyModifiedPropertiesWithoutUndo();
+            window.VisibleSocketNames(); // 고른 구역에서 보이지 않게 된 소켓을 선택에서 내리게 한다
+            window.Repaint();
         }
 
         static void SetTab(int tab)

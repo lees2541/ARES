@@ -15,7 +15,8 @@ namespace DungeonProto.DungeonGen.EditorTools
     /// 던전 생성기 데이터(규격, 소켓, 던전, 구역)를 찾고 만드는 곳. 폴더와 파일 이름을 여기서 정한다.
     /// <code>
     /// &lt;루트&gt;/DungeonGenSettings.asset
-    /// &lt;루트&gt;/Sockets/                               소켓 유형, 소켓 프리팹, 기본 막음
+    /// &lt;루트&gt;/Sockets/                               공통 소켓: 소켓 유형, 소켓 프리팹, 기본 막음
+    /// &lt;던전&gt;/Zones/&lt;구역&gt;/Sockets/              그 구역 그룹의 소켓 (그 구역의 조각에서만 고른다)
     /// &lt;루트&gt;/Dungeons/&lt;던전&gt;/                       던전 설정
     /// &lt;루트&gt;/Dungeons/&lt;던전&gt;/Zones/&lt;구역&gt;/          구역 설정
     /// &lt;루트&gt;/Dungeons/&lt;던전&gt;/Zones/&lt;구역&gt;/Tiles/    조각 프리팹
@@ -66,6 +67,8 @@ namespace DungeonProto.DungeonGen.EditorTools
         public static string DungeonFolder(DungeonDefinition dungeon) => FolderOf(dungeon);
         public static string ZoneFolder(ZoneDefinition zone) => FolderOf(zone);
         public static string TilesFolder(ZoneDefinition zone) => FolderOf(zone) + "/Tiles";
+        /// <summary>구역 그룹의 소켓이 들어가는 폴더. 구역 폴더 안에 있어서 구역을 맡은 사람이 고친다.</summary>
+        public static string ZoneSocketsFolder(ZoneDefinition zone) => FolderOf(zone) + "/Sockets";
 
         static string FolderOf(Object asset) => Path.GetDirectoryName(AssetDatabase.GetAssetPath(asset)).Replace('\\', '/');
 
@@ -84,7 +87,7 @@ namespace DungeonProto.DungeonGen.EditorTools
             if (s.wallMaterial == null) s.wallMaterial = AssetDatabase.LoadAssetAtPath<Material>(ProtoMaterials + "/Proto_Wall.mat");
             EditorUtility.SetDirty(s);
 
-            if (Sockets().Count == 0)
+            if (CommonSockets().Count == 0)
             {
                 CreateSocket("문", "Door", SocketKind.Connect, 2f, 2.6f, new Color(0.5f, 0.82f, 0.54f, 0.4f));
                 CreateSocket("넓은 통로", "WidePassage", SocketKind.Connect, 4f, 3.2f, new Color(0.2f, 0.82f, 0.88f, 0.4f));
@@ -96,7 +99,62 @@ namespace DungeonProto.DungeonGen.EditorTools
 
         // ───────── 찾기 ─────────
 
-        public static List<SocketType> Sockets() => FindAll<SocketType>(SocketsFolder);
+        /// <summary>소켓 전부. 공통 소켓 다음에 구역 그룹의 소켓이 경로 순으로 온다.</summary>
+        public static List<SocketType> Sockets()
+        {
+            List<SocketType> list = CommonSockets();
+            foreach (string folder in new[] { DungeonsFolder, LocalRoot + "/Dungeons" })
+                foreach (SocketType t in FindAll<SocketType>(folder))
+                    if (!list.Contains(t)) list.Add(t);
+            return list;
+        }
+
+        /// <summary>공통 소켓: 모든 구역이 함께 쓴다 (&lt;루트&gt;/Sockets/).</summary>
+        public static List<SocketType> CommonSockets() => FindAll<SocketType>(SocketsFolder);
+
+        /// <summary>구역 그룹의 소켓: 그 구역 폴더의 Sockets/ 에 있는 것.</summary>
+        public static List<SocketType> ZoneSockets(ZoneDefinition zone)
+        {
+            return zone != null ? FindAll<SocketType>(ZoneSocketsFolder(zone)) : new List<SocketType>();
+        }
+
+        /// <summary>
+        /// 구역에서 고를 수 있는 소켓: 공통 소켓 다음에 그 구역 그룹의 소켓.
+        /// 조각을 만들거나 조각의 소켓을 고칠 때 창은 이 목록만 보여 준다. zone 이 null 이면 공통 소켓만.
+        /// </summary>
+        public static List<SocketType> SocketsFor(ZoneDefinition zone)
+        {
+            List<SocketType> list = CommonSockets();
+            foreach (SocketType t in ZoneSockets(zone))
+                if (!list.Contains(t)) list.Add(t);
+            return list;
+        }
+
+        /// <summary>소켓이 속한 구역 그룹. 공통 소켓이면 null. 소켓 파일이 놓인 폴더로 정해진다.</summary>
+        public static ZoneDefinition SocketZone(SocketType socket)
+        {
+            if (socket == null) return null;
+            string path = AssetDatabase.GetAssetPath(socket);
+            if (string.IsNullOrEmpty(path)) return null;
+            string folder = Path.GetDirectoryName(path).Replace('\\', '/');
+            if (Path.GetFileName(folder) != "Sockets") return null;
+            string zoneFolder = Path.GetDirectoryName(folder).Replace('\\', '/');
+            foreach (string guid in AssetDatabase.FindAssets("t:" + nameof(ZoneDefinition), new[] { zoneFolder }))
+            {
+                string zonePath = AssetDatabase.GUIDToAssetPath(guid);
+                if (Path.GetDirectoryName(zonePath).Replace('\\', '/') != zoneFolder) continue;
+                var zone = AssetDatabase.LoadAssetAtPath<ZoneDefinition>(zonePath);
+                if (zone != null) return zone;
+            }
+            return null;
+        }
+
+        /// <summary>그룹의 이름: 공통 소켓이면 "공통", 아니면 구역의 이름.</summary>
+        public static string SocketGroupLabel(SocketType socket)
+        {
+            ZoneDefinition zone = SocketZone(socket);
+            return zone != null ? zone.Label : "공통";
+        }
 
         /// <summary>던전 전부. 루트의 것 다음에 내 PC 전용(<see cref="LocalRoot"/>)의 것이 온다.</summary>
         public static List<DungeonDefinition> Dungeons()
@@ -339,12 +397,22 @@ namespace DungeonProto.DungeonGen.EditorTools
             return true;
         }
 
-        /// <summary>소켓 유형과 그 소켓 프리팹, 기본 막음을 만든다.</summary>
-        public static SocketType CreateSocket(string displayName, string codeName, SocketKind kind, float width, float height, Color color)
+        /// <summary>
+        /// 소켓 유형과 그 소켓 프리팹, 기본 막음을 만든다.
+        /// zone 을 주면 그 구역 그룹의 소켓이 되어 구역 폴더의 Sockets/ 에 들어가고, null 이면 공통 소켓이다.
+        /// 출입 소켓은 두 구역이 함께 써야 하므로 공통으로만 만든다 (zone 을 주면 만들지 않고 null).
+        /// </summary>
+        public static SocketType CreateSocket(string displayName, string codeName, SocketKind kind, float width, float height, Color color, ZoneDefinition zone = null)
         {
+            if (zone != null && kind == SocketKind.Entrance)
+            {
+                Debug.LogWarning("[DungeonGen] 출입 소켓은 공통 소켓으로만 만들 수 있습니다. 서로 다른 구역의 조각이 함께 써야 하기 때문입니다.");
+                return null;
+            }
             codeName = CodeName(codeName, "Socket");
-            EnsureFolder(SocketsFolder);
-            string path = SocketsFolder + "/" + codeName + ".asset";
+            string socketsFolder = zone != null ? ZoneSocketsFolder(zone) : SocketsFolder;
+            EnsureFolder(socketsFolder);
+            string path = socketsFolder + "/" + codeName + ".asset";
             var socket = AssetDatabase.LoadAssetAtPath<SocketType>(path);
             if (socket == null)
             {
@@ -445,6 +513,89 @@ namespace DungeonProto.DungeonGen.EditorTools
             EditorUtility.SetDirty(socket);
         }
 
+        /// <summary>소켓 하나에 딸린 파일 이름들 (소켓 유형, 소켓 프리팹, 재질, 기본 막음).</summary>
+        static string[] SocketFiles(string code)
+        {
+            return new[] { code + ".asset", "Socket_" + code + ".prefab", "Socket_" + code + "_Mat.mat", "Blocker_" + code + ".prefab" };
+        }
+
+        /// <summary>
+        /// 소켓을 다른 그룹으로 옮길 수 있는지 본다. zone 이 null 이면 공통으로 옮기는 것이다.
+        /// 출입 소켓은 공통에만 둔다. 구역 그룹으로 옮길 때는 다른 구역의 조각이 그 소켓을 쓰고 있으면 안 된다.
+        /// </summary>
+        public static bool CanMoveSocket(SocketType socket, ZoneDefinition zone, out string reason)
+        {
+            reason = "";
+            if (socket == null || !EditorUtility.IsPersistent(socket)) { reason = "소켓 파일을 찾지 못했습니다."; return false; }
+            if (SocketZone(socket) == zone) { reason = "이미 그 그룹에 있습니다."; return false; }
+            if (zone != null && socket.kind == SocketKind.Entrance)
+            {
+                reason = "출입 소켓은 공통에만 둘 수 있습니다. 서로 다른 구역의 조각이 함께 써야 하기 때문입니다.";
+                return false;
+            }
+            string code = Path.GetFileNameWithoutExtension(AssetDatabase.GetAssetPath(socket));
+            string target = zone != null ? ZoneSocketsFolder(zone) : SocketsFolder;
+            foreach (string file in SocketFiles(code))
+            {
+                if (File.Exists(target + "/" + file))
+                {
+                    reason = "옮길 그룹에 같은 영문 이름의 소켓이 있습니다: " + code;
+                    return false;
+                }
+            }
+            if (zone != null)
+            {
+                var others = new List<string>();
+                foreach (KeyValuePair<DungeonTile, int> use in TilesUsing(socket))
+                    if (use.Key != null && use.Key.zone != zone) others.Add(use.Key.name);
+                if (others.Count > 0)
+                {
+                    reason = "다른 구역의 조각 " + others.Count + "개가 이 소켓을 쓰고 있습니다: " +
+                             string.Join(", ", others.GetRange(0, Mathf.Min(others.Count, 5))) + (others.Count > 5 ? " 외" : "");
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// 소켓을 다른 그룹으로 옮긴다 (소켓 유형, 소켓 프리팹, 재질, 기본 막음 파일을 함께 옮긴다). zone 이 null 이면 공통으로.
+        /// 파일의 GUID 는 그대로라서 이 소켓을 쓰는 조각은 바뀌지 않는다. 옮길 수 없으면 false.
+        /// </summary>
+        public static bool MoveSocket(SocketType socket, ZoneDefinition zone)
+        {
+            if (!CanMoveSocket(socket, zone, out string reason))
+            {
+                Debug.LogWarning("[DungeonGen] 소켓을 옮기지 못했습니다: " + reason);
+                return false;
+            }
+            string code = Path.GetFileNameWithoutExtension(AssetDatabase.GetAssetPath(socket));
+            string from = FolderOf(socket);
+            string target = zone != null ? ZoneSocketsFolder(zone) : SocketsFolder;
+            EnsureFolder(target);
+            foreach (string file in SocketFiles(code))
+            {
+                if (!File.Exists(from + "/" + file)) continue;
+                string error = AssetDatabase.MoveAsset(from + "/" + file, target + "/" + file);
+                if (!string.IsNullOrEmpty(error))
+                {
+                    Debug.LogWarning("[DungeonGen] 소켓 파일을 옮기지 못했습니다: " + file + " (" + error + ")");
+                    return false;
+                }
+            }
+            RemoveEmptySocketsFolder(from);
+            AssetDatabase.SaveAssets();
+            return true;
+        }
+
+        /// <summary>구역 그룹의 Sockets 폴더가 비었으면 지운다 (빈 폴더와 그 .meta 가 Git 에 남지 않게). 공통 폴더는 두고 본다.</summary>
+        static void RemoveEmptySocketsFolder(string folder)
+        {
+            if (folder == SocketsFolder || Path.GetFileName(folder) != "Sockets" || !AssetDatabase.IsValidFolder(folder)) return;
+            if (AssetDatabase.FindAssets("", new[] { folder }).Length > 0) return;
+            AssetDatabase.DeleteAsset(folder);
+        }
+
         /// <summary>소켓 유형과 그 프리팹, 재질, 기본 막음을 휴지통으로 보낸다. 쓰는 조각이 있으면 지우지 않고 false.</summary>
         public static bool DeleteSocket(SocketType socket)
         {
@@ -453,9 +604,11 @@ namespace DungeonProto.DungeonGen.EditorTools
             string folder = FolderOf(socket);
             foreach (string file in new[] { "Socket_" + code + ".prefab", "Socket_" + code + "_Mat.mat", "Blocker_" + code + ".prefab", code + ".asset" })
             {
+                // 소켓 유형 파일을 마지막에 지운다 (프리팹과 재질이 그것을 가리킨다)
                 string path = folder + "/" + file;
                 if (File.Exists(path)) AssetDatabase.MoveAssetToTrash(path);
             }
+            RemoveEmptySocketsFolder(folder);
             AssetDatabase.SaveAssets();
             return true;
         }

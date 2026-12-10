@@ -52,6 +52,8 @@ namespace DungeonProto.DungeonGen.EditorTools
         const string OffCenterCode = "VerifyTempOff";
         const string DeleteCode = "VerifyTempDel";
         const string TempSocketCode = "VerifySock";
+        /// <summary>소켓 그룹 점검이 만드는 소켓. 점검 도중에 공통 폴더로 옮겨졌다가 돌아온다.</summary>
+        const string GroupSocketCode = "VerifyGroup";
 
         static StringBuilder report;
         static int failures;
@@ -145,6 +147,7 @@ namespace DungeonProto.DungeonGen.EditorTools
                 SocketChangeTest(baseZone);
                 EditTests(s, baseZone, theme, door, entrance);
                 OffCenterTests(s, door, entrance, tempAssets);
+                SocketGroupTests(dungeon, baseZone, theme, door, entrance);
                 DungeonDeleteTests(dungeon, theme, door, entrance, tempAssets);
             }
             catch (System.Exception e)
@@ -519,7 +522,9 @@ namespace DungeonProto.DungeonGen.EditorTools
                 Check(socket.blockerPrefab != null, $"소켓 \"{socket.Label}\": 이어지지 않을 때 놓을 프리팹이 있다");
                 // 툴이 만드는 기본 소켓 셋은 경고도 없어야 한다. 팀이 더한 소켓의 경고는 그 소켓의 내용이라 점검의 실패로 세지 않고 적어만 둔다
                 List<TileIssue> found = TileValidator.ValidateSocket(socket);
-                if (socket.name == "Door" || socket.name == "WidePassage" || socket.name == "ZoneEntrance")
+                bool builtIn = DungeonGenProject.SocketZone(socket) == null
+                    && (socket.name == "Door" || socket.name == "WidePassage" || socket.name == "ZoneEntrance");
+                if (builtIn)
                     ExpectNoProblems(found, $"소켓 \"{socket.Label}\" 검사");
                 else
                     ExpectNoErrors(found, $"소켓 \"{socket.Label}\" 검사 (팀이 더한 소켓: 오류만 본다)");
@@ -911,6 +916,97 @@ namespace DungeonProto.DungeonGen.EditorTools
             AssetDatabase.DeleteAsset(loosePath);
         }
 
+        /// <summary>
+        /// 소켓 그룹: 공통 소켓은 모든 구역에서, 구역 그룹의 소켓은 그 구역에서만 고른다. 구역 그룹의 소켓은 그 구역 폴더의 Sockets 에 있다.
+        /// </summary>
+        static void SocketGroupTests(DungeonDefinition dungeon, ZoneDefinition baseZone, ZoneDefinition theme, SocketType door, SocketType entrance)
+        {
+            string common = DungeonGenProject.SocketsFolder, themeSockets = DungeonGenProject.ZoneSocketsFolder(theme);
+            int commonBefore = DungeonGenProject.CommonSockets().Count;
+            Check(themeSockets.EndsWith("/Dungeons/" + TempCode + "/Zones/VTheme/Sockets"), "소켓 그룹: 구역 그룹의 소켓 폴더가 구역 폴더 안에 정해진다");
+
+            SocketType mine = DungeonGenProject.CreateSocket("검사 구역 소켓", GroupSocketCode, SocketKind.Connect, 2f, 2.6f, Color.magenta, theme);
+            if (mine == null) { Fail("소켓 그룹: 구역 그룹의 소켓을 만들지 못했다"); return; }
+            held.Add(mine);
+            string path = AssetDatabase.GetAssetPath(mine);
+            string guid = AssetDatabase.AssetPathToGUID(path);
+            Check(path == themeSockets + "/" + GroupSocketCode + ".asset"
+                  && mine.socketPrefab != null && AssetDatabase.GetAssetPath(mine.socketPrefab) == themeSockets + "/Socket_" + GroupSocketCode + ".prefab"
+                  && mine.blockerPrefab != null && AssetDatabase.GetAssetPath(mine.blockerPrefab) == themeSockets + "/Blocker_" + GroupSocketCode + ".prefab",
+                "소켓 그룹: 구역 그룹의 소켓과 그 프리팹은 그 구역 폴더의 Sockets 에 만들어진다");
+            Check(DungeonGenProject.SocketZone(mine) == theme && DungeonGenProject.SocketGroupLabel(mine) == theme.Label
+                  && DungeonGenProject.SocketZone(door) == null && DungeonGenProject.SocketGroupLabel(door) == "공통",
+                "소켓 그룹: 소켓이 어느 그룹인지 안다 (구역 그룹, 공통)");
+
+            List<SocketType> forTheme = DungeonGenProject.SocketsFor(theme), forBase = DungeonGenProject.SocketsFor(baseZone);
+            Check(forTheme.Contains(mine) && forTheme.Contains(door) && forTheme.Contains(entrance), "소켓 그룹: 구역에서 고르는 목록에 공통 소켓과 그 구역 그룹의 소켓이 있다");
+            Check(!forBase.Contains(mine) && forBase.Contains(door) && forBase.Contains(entrance), "소켓 그룹: 다른 구역에서 고르는 목록에는 그 소켓이 없다");
+            Check(forTheme.IndexOf(door) < forTheme.IndexOf(mine) && forTheme.IndexOf(mine) == forTheme.Count - 1, "소켓 그룹: 목록에서 공통 소켓이 먼저, 구역 그룹의 소켓이 뒤에 온다");
+            Check(DungeonGenProject.CommonSockets().Count == commonBefore && !DungeonGenProject.CommonSockets().Contains(mine) && DungeonGenProject.Sockets().Contains(mine),
+                "소켓 그룹: 구역 그룹의 소켓은 공통 목록에 없고 전체 목록에는 있다");
+            ExpectNoProblems(TileValidator.ValidateSocket(mine), "소켓 그룹: 구역 그룹의 소켓이 검사를 통과한다");
+
+            SocketType refused = DungeonGenProject.CreateSocket("검사 구역 출입", GroupSocketCode + "Ent", SocketKind.Entrance, 4f, 3.2f, Color.magenta, theme);
+            Check(refused == null && !File.Exists(themeSockets + "/" + GroupSocketCode + "Ent.asset"), "소켓 그룹: 출입 소켓은 구역 그룹으로 만들지 않는다");
+            Check(!DungeonGenProject.CanMoveSocket(entrance, theme, out string why) && why.Contains("출입"), "소켓 그룹: 출입 소켓은 구역 그룹으로 옮길 수 없다");
+            Check(!DungeonGenProject.CanMoveSocket(door, theme, out why) && why.Contains("다른 구역"), "소켓 그룹: 다른 구역의 조각이 쓰는 공통 소켓은 구역 그룹으로 옮길 수 없다");
+            Check(!DungeonGenProject.CanMoveSocket(mine, theme, out why), "소켓 그룹: 이미 있는 그룹으로는 옮기지 않는다");
+
+            // 그 구역의 조각은 통과하고, 다른 구역의 조각이 쓰면 경고가 난다
+            DungeonTile themeRoom = Make(theme, TileKind.Room, new Vector2Int(1, 2), mine, entrance, false);
+            DungeonTile baseRoom = Make(baseZone, TileKind.Room, new Vector2Int(1, 1), mine, entrance, false);
+            if (themeRoom == null || baseRoom == null) return;
+            string themePath = AssetDatabase.GetAssetPath(themeRoom.gameObject), basePath = AssetDatabase.GetAssetPath(baseRoom.gameObject);
+            ExpectClean(themeRoom, "소켓 그룹: 구역 그룹의 소켓을 쓴 그 구역의 조각");
+            List<TileIssue> foreign = TileValidator.Validate(baseRoom).FindAll(i => i.message.Contains("그룹의 소켓"));
+            Check(foreign.Count == 1 && foreign[0].level == IssueLevel.Warning,
+                $"소켓 그룹: 다른 구역 그룹의 소켓을 쓴 조각은 경고가 한 번 난다 ({foreign.Count}번, 소켓 {baseRoom.Sockets.Length}개)");
+
+            // 공통으로 옮기기: 파일이 옮겨지고 GUID 는 그대로라서 조각이 깨지지 않는다
+            bool toCommon = DungeonGenProject.MoveSocket(mine, null);
+            Check(toCommon && AssetDatabase.GetAssetPath(mine) == common + "/" + GroupSocketCode + ".asset"
+                  && AssetDatabase.AssetPathToGUID(AssetDatabase.GetAssetPath(mine)) == guid
+                  && AssetDatabase.GetAssetPath(mine.socketPrefab) == common + "/Socket_" + GroupSocketCode + ".prefab"
+                  && AssetDatabase.GetAssetPath(mine.blockerPrefab) == common + "/Blocker_" + GroupSocketCode + ".prefab"
+                  && File.Exists(common + "/Socket_" + GroupSocketCode + "_Mat.mat"),
+                "소켓 그룹: 공통으로 옮기면 소켓의 파일 넷이 공통 폴더로 가고 GUID 는 그대로다");
+            Check(DungeonGenProject.SocketZone(mine) == null && DungeonGenProject.SocketsFor(baseZone).Contains(mine), "소켓 그룹: 공통으로 옮긴 소켓은 모든 구역에서 고른다");
+            Check(!AssetDatabase.IsValidFolder(themeSockets), "소켓 그룹: 비게 된 구역의 Sockets 폴더는 남기지 않는다");
+            themeRoom = Reload(themeRoom, themePath);
+            baseRoom = Reload(baseRoom, basePath);
+            Check(themeRoom != null && themeRoom.Sockets.Length > 0 && themeRoom.Sockets[0].type == mine
+                  && PrefabUtility.GetCorrespondingObjectFromSource(themeRoom.Sockets[0].gameObject) == mine.socketPrefab,
+                "소켓 그룹: 옮긴 뒤에도 조각의 소켓이 그 소켓과 소켓 프리팹을 가리킨다");
+            Check(!TileValidator.Validate(baseRoom).Exists(i => i.message.Contains("그룹의 소켓")), "소켓 그룹: 공통이 되면 다른 구역 조각의 경고가 없어진다");
+
+            // 다시 구역 그룹으로: 다른 구역의 조각이 쓰는 동안은 안 되고, 그 조각을 지우면 된다
+            Check(!DungeonGenProject.CanMoveSocket(mine, theme, out why) && why.Contains(baseRoom.name), "소켓 그룹: 다른 구역의 조각이 쓰는 동안은 구역 그룹으로 옮길 수 없고, 어느 조각인지 알려 준다");
+            DungeonGenProject.DeleteTile(baseRoom);
+            bool toZone = DungeonGenProject.MoveSocket(mine, theme);
+            Check(toZone && DungeonGenProject.SocketZone(mine) == theme && AssetDatabase.GetAssetPath(mine) == path
+                  && !File.Exists(common + "/" + GroupSocketCode + ".asset") && !File.Exists(common + "/Socket_" + GroupSocketCode + "_Mat.mat"),
+                "소켓 그룹: 그 구역의 조각만 쓰면 구역 그룹으로 옮겨지고 공통 폴더에 남는 파일이 없다");
+            ExpectClean(Reload(themeRoom, themePath), "소켓 그룹: 옮긴 뒤의 조각");
+
+            // 구역 그룹에 있는 소켓을 출입으로 바꾸면 검사가 잡는다 (저장하지 않는다)
+            mine.kind = SocketKind.Entrance;
+            Check(TileValidator.ValidateSocket(mine).Exists(i => i.level == IssueLevel.Error && i.message.Contains("공통")), "소켓 그룹: 구역 그룹에 출입 소켓이 있으면 오류가 난다");
+            mine.kind = SocketKind.Connect;
+
+            // 던전 전체 검사는 이 던전의 구역 그룹 소켓을 본다
+            mine.blockerPrefab = null;
+            Check(TileValidator.ValidateAll(dungeon).Exists(i => i.context == mine), "소켓 그룹: 던전 전체 검사가 그 던전의 구역 그룹 소켓도 검사한다");
+            DungeonGenProject.RebuildSocketAssets(mine);
+
+            // 치우기: 쓰는 조각이 있으면 지우지 않고, 조각을 지운 뒤에는 폴더까지 없어진다
+            Check(!DungeonGenProject.DeleteSocket(mine) && File.Exists(path), "소켓 그룹: 쓰는 조각이 있는 소켓은 지우지 않는다");
+            DungeonGenProject.DeleteTile(Reload(themeRoom, themePath));
+            held.Remove(mine);
+            Check(DungeonGenProject.DeleteSocket(mine) && !File.Exists(path) && !AssetDatabase.IsValidFolder(themeSockets),
+                "소켓 그룹: 소켓을 지우면 파일과 비게 된 Sockets 폴더가 없어진다");
+            Check(DungeonGenProject.CommonSockets().Count == commonBefore, "소켓 그룹: 점검 뒤 공통 소켓의 수가 처음과 같다");
+        }
+
         static void SocketChangeTest(ZoneDefinition zone)
         {
             SocketType temp = DungeonGenProject.CreateSocket("검사 소켓", TempSocketCode, SocketKind.Connect, 2f, 2.6f, new Color(1f, 0f, 1f, 0.4f));
@@ -987,10 +1083,13 @@ namespace DungeonProto.DungeonGen.EditorTools
                 if (AssetDatabase.IsValidFolder(dungeonFolder)) AssetDatabase.DeleteAsset(dungeonFolder);
             }
             if (AssetDatabase.IsValidFolder(tempAssets)) AssetDatabase.DeleteAsset(tempAssets);
-            foreach (string file in new[] { "Socket_" + TempSocketCode + ".prefab", "Socket_" + TempSocketCode + "_Mat.mat", "Blocker_" + TempSocketCode + ".prefab", TempSocketCode + ".asset" })
+            foreach (string socketCode in new[] { TempSocketCode, GroupSocketCode })
             {
-                string path = DungeonGenProject.SocketsFolder + "/" + file;
-                if (File.Exists(path)) AssetDatabase.DeleteAsset(path);
+                foreach (string file in new[] { "Socket_" + socketCode + ".prefab", "Socket_" + socketCode + "_Mat.mat", "Blocker_" + socketCode + ".prefab", socketCode + ".asset" })
+                {
+                    string path = DungeonGenProject.SocketsFolder + "/" + file;
+                    if (File.Exists(path)) AssetDatabase.DeleteAsset(path);
+                }
             }
             AssetDatabase.SaveAssets();
         }
