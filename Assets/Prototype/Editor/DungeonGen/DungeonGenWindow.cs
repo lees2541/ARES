@@ -561,14 +561,10 @@ namespace DungeonProto.DungeonGen.EditorTools
         /// <summary>"최소 ~ 최대" 한 줄. 최소는 floor 아래로, 최대는 최소 아래로 내려가지 않는다.</summary>
         static void MinMaxInt(string label, SerializedProperty min, SerializedProperty max, int floor)
         {
-            using (new EditorGUILayout.HorizontalScope())
-            {
-                EditorGUILayout.PrefixLabel(label);
-                min.intValue = Mathf.Max(floor, EditorGUILayout.IntField(min.intValue, GUILayout.Width(50f)));
-                GUILayout.Label("~", GUILayout.Width(12f));
-                max.intValue = Mathf.Max(min.intValue, EditorGUILayout.IntField(max.intValue, GUILayout.Width(50f)));
-                GUILayout.FlexibleSpace();
-            }
+            var row = new FieldRow(new GUIContent(label));
+            min.intValue = Mathf.Max(floor, EditorGUI.IntField(row.Take(50f), min.intValue));
+            GUI.Label(row.Take(10f), "~", EditorStyles.label);
+            max.intValue = Mathf.Max(min.intValue, EditorGUI.IntField(row.Take(50f), max.intValue));
         }
 
         void DrawRelatedZones()
@@ -1447,6 +1443,13 @@ namespace DungeonProto.DungeonGen.EditorTools
 
         // ───────── 오른쪽: 선택한 조각과 검사 결과 ─────────
 
+        /// <summary>오른쪽 칸을 세로로 y 만큼 내린 자리에 둔다 (0 이 맨 위). 칸의 끝을 넘는 값은 끝으로 맞춰진다. 화면 확인에서 쓴다.</summary>
+        public void ScrollRightPane(float y)
+        {
+            rightScroll = new Vector2(0f, Mathf.Max(0f, y));
+            Repaint();
+        }
+
         void DrawRightPane()
         {
             using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox, GUILayout.Width(330f)))
@@ -1570,6 +1573,30 @@ namespace DungeonProto.DungeonGen.EditorTools
         }
 
         /// <summary>
+        /// 이름 뒤에 여러 칸을 한 줄로 놓을 때 쓴다. 칸이 시작하는 자리가 이름이 붙은 다른 칸(팝업, 글 칸)과 같아서 줄이 맞는다.
+        /// </summary>
+        struct FieldRow
+        {
+            Rect rest;
+
+            public FieldRow(GUIContent label)
+            {
+                rest = EditorGUI.PrefixLabel(EditorGUILayout.GetControlRect(), label);
+            }
+
+            /// <summary>남은 자리의 왼쪽에서 width 만큼 떼어 준다.</summary>
+            public Rect Take(float width, float gap = 4f)
+            {
+                var r = new Rect(rest.x, rest.y, Mathf.Min(width, rest.width), rest.height);
+                rest.xMin = Mathf.Min(rest.xMax, r.xMax + gap);
+                return r;
+            }
+
+            /// <summary>남은 자리 전부.</summary>
+            public Rect Rest => rest;
+        }
+
+        /// <summary>
         /// 접고 펴는 속성 묶음의 머리줄. 펴져 있으면 true 를 돌려주고, 부르는 쪽이 그 아래에 내용을 그린다.
         /// 접혀 있으면 제목 오른쪽에 지금 값을 한 줄(summary)로 보여 주고, 기본값과 다른 값이 있으면(changed) 제목 옆에 파란 점을 찍는다.
         /// </summary>
@@ -1622,33 +1649,25 @@ namespace DungeonProto.DungeonGen.EditorTools
         /// <summary>"최소 ~ 최대" 한 줄 (0 이상의 정수). 값이 바뀌면 true.</summary>
         static bool MinMaxRow(GUIContent label, ref int min, ref int max, string unit)
         {
-            using (new EditorGUILayout.HorizontalScope())
-            {
-                EditorGUILayout.PrefixLabel(label);
-                int a = Mathf.Max(0, EditorGUILayout.DelayedIntField(min, GUILayout.Width(40f)));
-                GUILayout.Label("~", GUILayout.Width(12f));
-                int b = Mathf.Max(0, EditorGUILayout.DelayedIntField(max, GUILayout.Width(40f)));
-                if (!string.IsNullOrEmpty(unit)) GUILayout.Label(unit, EditorStyles.miniLabel);
-                GUILayout.FlexibleSpace();
-                bool changed = a != min || b != max;
-                min = a;
-                max = b;
-                return changed;
-            }
+            var row = new FieldRow(label);
+            int a = Mathf.Max(0, EditorGUI.DelayedIntField(row.Take(40f), min));
+            GUI.Label(row.Take(10f), "~", EditorStyles.label);
+            int b = Mathf.Max(0, EditorGUI.DelayedIntField(row.Take(40f), max));
+            if (!string.IsNullOrEmpty(unit)) GUI.Label(row.Rest, unit, EditorStyles.miniLabel);
+            bool changed = a != min || b != max;
+            min = a;
+            max = b;
+            return changed;
         }
 
         /// <summary>"최소 ~ 최대" 한 줄. 0은 제한 없음이라 최대를 최소에 맞춰 올리지 않는다 (어긋난 값은 검사가 알린다).</summary>
         static void MinMaxLimit(GUIContent label, SerializedProperty min, SerializedProperty max, string unit)
         {
-            using (new EditorGUILayout.HorizontalScope())
-            {
-                EditorGUILayout.PrefixLabel(label);
-                min.intValue = Mathf.Max(0, EditorGUILayout.IntField(min.intValue, GUILayout.Width(50f)));
-                GUILayout.Label("~", GUILayout.Width(12f));
-                max.intValue = Mathf.Max(0, EditorGUILayout.IntField(max.intValue, GUILayout.Width(50f)));
-                if (!string.IsNullOrEmpty(unit)) GUILayout.Label(unit, EditorStyles.miniLabel);
-                GUILayout.FlexibleSpace();
-            }
+            var row = new FieldRow(label);
+            min.intValue = Mathf.Max(0, EditorGUI.IntField(row.Take(50f), min.intValue));
+            GUI.Label(row.Take(10f), "~", EditorStyles.label);
+            max.intValue = Mathf.Max(0, EditorGUI.IntField(row.Take(50f), max.intValue));
+            if (!string.IsNullOrEmpty(unit)) GUI.Label(row.Rest, unit, EditorStyles.miniLabel);
         }
 
         /// <summary>최소·최대 개수를 짧게 적는다 (표의 칸). 제한이 없으면 "–".</summary>
@@ -1796,19 +1815,15 @@ namespace DungeonProto.DungeonGen.EditorTools
                     int kind = EditorGUILayout.Popup(new GUIContent("종류", "생성기가 이 조각을 어디에 쓰는지입니다. 종류를 바꿔도 파일 이름은 그대로입니다."), (int)tile.kind, DungeonGenLabels.KindNames);
                     if (kind != (int)tile.kind) SetTile(tile, "조각의 종류", t => t.kind = (TileKind)kind, $"종류를 바꿨습니다: {DungeonGenLabels.KindNames[kind]}.");
                     DrawResize(tile, s);
-                    using (new EditorGUILayout.HorizontalScope())
+                    Bold(levels != 1);
+                    var levelRow = new FieldRow(new GUIContent("층 수", $"조각이 차지하는 층 수입니다 (1~{TileFactory.MaxLevels}). 한 층은 {s.levelHeight:0.#} m입니다. 조각의 내용은 이 높이 안에 있어야 하고, 툴이 만든 벽과 천장은 이 높이에 맞춰집니다."));
+                    int pickedLevels = EditorGUI.DelayedIntField(levelRow.Take(40f), levels);
+                    Bold(false);
+                    GUI.Label(levelRow.Rest, $"층 · 높이 {levels * s.levelHeight:0.#} m", EditorStyles.miniLabel);
+                    if (pickedLevels != levels)
                     {
-                        Bold(levels != 1);
-                        EditorGUILayout.PrefixLabel(new GUIContent("층 수", $"조각이 차지하는 층 수입니다 (1~{TileFactory.MaxLevels}). 한 층은 {s.levelHeight:0.#} m입니다. 조각의 내용은 이 높이 안에 있어야 하고, 툴이 만든 벽과 천장은 이 높이에 맞춰집니다."));
-                        int picked = EditorGUILayout.DelayedIntField(levels, GUILayout.Width(40f));
-                        Bold(false);
-                        GUILayout.Label($"층 · 높이 {levels * s.levelHeight:0.#} m", EditorStyles.miniLabel);
-                        GUILayout.FlexibleSpace();
-                        if (picked != levels)
-                        {
-                            ApplyLevels(tile, picked, s);
-                            GUIUtility.ExitGUI();
-                        }
+                        ApplyLevels(tile, pickedLevels, s);
+                        GUIUtility.ExitGUI();
                     }
                 }
                 EditorGUILayout.Space(2f);
@@ -1822,35 +1837,27 @@ namespace DungeonProto.DungeonGen.EditorTools
             {
                 using (new EditorGUI.DisabledScope(locked))
                 {
-                    using (new EditorGUILayout.HorizontalScope())
-                    {
-                        Bold(!Mathf.Approximately(tile.chance, 1f));
-                        EditorGUILayout.PrefixLabel(new GUIContent("확률", "뽑힐 가능성의 무게입니다. 1이 기본이고, 2면 두 배로 자주 뽑힙니다. 0이면 놓이지 않습니다. 아래 배수와 곱해집니다."));
-                        float chance = Mathf.Max(0f, EditorGUILayout.DelayedFloatField(tile.chance, GUILayout.Width(50f)));
-                        Bold(false);
-                        GUILayout.Label("기본 1", EditorStyles.miniLabel);
-                        GUILayout.FlexibleSpace();
-                        if (!Mathf.Approximately(chance, tile.chance)) SetTile(tile, "조각의 확률", t => t.chance = chance);
-                    }
+                    Bold(!Mathf.Approximately(tile.chance, 1f));
+                    var chanceRow = new FieldRow(new GUIContent("확률", "뽑힐 가능성의 무게입니다. 1이 기본이고, 2면 두 배로 자주 뽑힙니다. 0이면 놓이지 않습니다. 아래 배수와 곱해집니다."));
+                    float chance = Mathf.Max(0f, EditorGUI.DelayedFloatField(chanceRow.Take(50f), tile.chance));
+                    Bold(false);
+                    GUI.Label(chanceRow.Rest, "기본 1", EditorStyles.miniLabel);
+                    if (!Mathf.Approximately(chance, tile.chance)) SetTile(tile, "조각의 확률", t => t.chance = chance);
                 }
                 if (entry != null)
                 {
-                    using (new EditorGUILayout.HorizontalScope())
+                    Bold(weighted);
+                    var weightRow = new FieldRow(new GUIContent("주 경로 / 가지 배수",
+                        "주 경로(테마 구역은 줄기)와 가지에서 뽑힐 때의 배수입니다. 0이면 그 자리에는 놓이지 않습니다. 구역의 설정 파일에 저장됩니다."));
+                    float main = Mathf.Max(0f, EditorGUI.DelayedFloatField(weightRow.Take(50f), entry.mainWeight));
+                    float branch = Mathf.Max(0f, EditorGUI.DelayedFloatField(weightRow.Take(50f), entry.branchWeight));
+                    Bold(false);
+                    if (!Mathf.Approximately(main, entry.mainWeight) || !Mathf.Approximately(branch, entry.branchWeight))
                     {
-                        Bold(weighted);
-                        EditorGUILayout.PrefixLabel(new GUIContent("주 경로 / 가지 배수",
-                            "주 경로(테마 구역은 줄기)와 가지에서 뽑힐 때의 배수입니다. 0이면 그 자리에는 놓이지 않습니다. 구역의 설정 파일에 저장됩니다."));
-                        float main = Mathf.Max(0f, EditorGUILayout.DelayedFloatField(entry.mainWeight, GUILayout.Width(50f)));
-                        float branch = Mathf.Max(0f, EditorGUILayout.DelayedFloatField(entry.branchWeight, GUILayout.Width(50f)));
-                        Bold(false);
-                        GUILayout.FlexibleSpace();
-                        if (!Mathf.Approximately(main, entry.mainWeight) || !Mathf.Approximately(branch, entry.branchWeight))
-                        {
-                            Undo.RecordObject(tile.zone, "조각의 배수");
-                            entry.mainWeight = main;
-                            entry.branchWeight = branch;
-                            EditorUtility.SetDirty(tile.zone);
-                        }
+                        Undo.RecordObject(tile.zone, "조각의 배수");
+                        entry.mainWeight = main;
+                        entry.branchWeight = branch;
+                        EditorUtility.SetDirty(tile.zone);
                     }
                 }
                 else
@@ -1965,14 +1972,18 @@ namespace DungeonProto.DungeonGen.EditorTools
                 using (new EditorGUI.DisabledScope(true)) EditorGUILayout.TextField(label, tile.name);
                 return;
             }
-            string typed, reason = null;
-            bool same, ok;
+            renameText = EditorGUILayout.TextField(label, renameText ?? "");
+            string typed = renameText.Trim();
+            if (typed == tile.name) return;
+            bool ok = DungeonGenProject.CanRenameTile(tile, typed, out string reason);
             using (new EditorGUILayout.HorizontalScope())
             {
-                renameText = EditorGUILayout.TextField(label, renameText ?? "");
-                typed = renameText.Trim();
-                same = typed == tile.name;
-                ok = !same && DungeonGenProject.CanRenameTile(tile, typed, out reason);
+                GUILayout.Label(ok ? $"저장 전 · 지금 이름은 {tile.name}" : reason, wrapMini);
+                if (GUILayout.Button(new GUIContent("되돌리기", "적던 이름을 버리고 지금 파일 이름으로 되돌립니다."), EditorStyles.miniButton, GUILayout.Width(60f)))
+                {
+                    renameText = tile.name;
+                    GUI.FocusControl(null);
+                }
                 using (new EditorGUI.DisabledScope(!ok))
                 {
                     if (GUILayout.Button(new GUIContent("바꾸기", "프리팹 파일의 이름을 바꿉니다."), EditorStyles.miniButton, GUILayout.Width(50f)))
@@ -1991,34 +2002,31 @@ namespace DungeonProto.DungeonGen.EditorTools
                     }
                 }
             }
-            if (!same && !ok && !string.IsNullOrEmpty(reason)) GUILayout.Label(reason, wrapMini);
         }
 
         /// <summary>겉 크기를 고르는 줄: 자주 쓰는 크기에서 고르거나 칸 수를 직접 적고, "적용"을 눌러야 조각이 바뀐다.</summary>
         void DrawResize(DungeonTile tile, DungeonGenSettings s)
         {
-            using (new EditorGUILayout.HorizontalScope())
+            var row = new FieldRow(new GUIContent("겉 크기",
+                $"조각이 차지하는 칸 수입니다 (가로 x 세로, 한 칸 {s.cellSize:0.#} m). 자주 쓰는 크기에서 고르거나 1~{TileFactory.MaxFootprint}칸 사이로 직접 적습니다."));
+            int at = resizeCustom ? resizeSizes.Count : resizeSizes.IndexOf(resizeTo);
+            if (at < 0)
             {
-                EditorGUILayout.PrefixLabel(new GUIContent("겉 크기",
-                    $"조각이 차지하는 칸 수입니다 (가로 x 세로, 한 칸 {s.cellSize:0.#} m). 자주 쓰는 크기에서 고르거나 1~{TileFactory.MaxFootprint}칸 사이로 직접 적습니다."));
-                int at = resizeCustom ? resizeSizes.Count : resizeSizes.IndexOf(resizeTo);
-                if (at < 0)
-                {
-                    at = resizeSizes.Count;
-                    resizeCustom = true;
-                }
-                int picked = EditorGUILayout.Popup(at, resizeNames, GUILayout.MinWidth(70f));
-                if (picked != at)
-                {
-                    resizeCustom = picked >= resizeSizes.Count;
-                    if (!resizeCustom) resizeTo = resizeSizes[picked];
-                }
-                if (resizeCustom)
-                {
-                    resizeTo.x = Mathf.Clamp(EditorGUILayout.IntField(resizeTo.x, GUILayout.Width(30f)), 1, TileFactory.MaxFootprint);
-                    GUILayout.Label("x", GUILayout.Width(10f));
-                    resizeTo.y = Mathf.Clamp(EditorGUILayout.IntField(resizeTo.y, GUILayout.Width(30f)), 1, TileFactory.MaxFootprint);
-                }
+                at = resizeSizes.Count;
+                resizeCustom = true;
+            }
+            // 직접 입력일 때는 팝업 옆에 가로 x 세로 칸이 들어갈 자리(80)를 남긴다
+            int picked = EditorGUI.Popup(row.Take(resizeCustom ? Mathf.Max(60f, row.Rest.width - 80f) : row.Rest.width), at, resizeNames);
+            if (picked != at)
+            {
+                resizeCustom = picked >= resizeSizes.Count;
+                if (!resizeCustom) resizeTo = resizeSizes[picked];
+            }
+            if (resizeCustom)
+            {
+                resizeTo.x = Mathf.Clamp(EditorGUI.IntField(row.Take(30f), resizeTo.x), 1, TileFactory.MaxFootprint);
+                GUI.Label(row.Take(8f), "x", EditorStyles.label);
+                resizeTo.y = Mathf.Clamp(EditorGUI.IntField(row.Take(30f), resizeTo.y), 1, TileFactory.MaxFootprint);
             }
             if (resizeTo == tile.footprint) return;
             using (new EditorGUILayout.HorizontalScope())
@@ -2113,18 +2121,15 @@ namespace DungeonProto.DungeonGen.EditorTools
             {
                 using (new EditorGUI.DisabledScope(placed))
                 {
-                    using (new EditorGUILayout.HorizontalScope())
+                    Bold(role == 2);
+                    var roleRow = new FieldRow(new GUIContent("역할",
+                        "연결: 같은 구역의 조각과 잇습니다. 출입구: 다른 구역을 붙입니다. 둘 다: 연결 소켓이면서 출입구로도 쓰입니다 (한 번에 한 가지로만 쓰입니다)."));
+                    Bold(false);
+                    int pickedRole = GUI.Toolbar(roleRow.Rest, role, DungeonGenLabels.SocketRoleNames, EditorStyles.miniButton);
+                    if (pickedRole != role)
                     {
-                        Bold(role == 2);
-                        EditorGUILayout.PrefixLabel(new GUIContent("역할",
-                            "연결: 같은 구역의 조각과 잇습니다. 출입구: 다른 구역을 붙입니다. 둘 다: 연결 소켓이면서 출입구로도 쓰입니다 (한 번에 한 가지로만 쓰입니다)."));
-                        Bold(false);
-                        int picked = GUILayout.Toolbar(role, DungeonGenLabels.SocketRoleNames, EditorStyles.miniButton);
-                        if (picked != role)
-                        {
-                            ChangeSocketRole(tile, live, socket, role, picked, usable);
-                            GUIUtility.ExitGUI();
-                        }
+                        ChangeSocketRole(tile, live, socket, role, pickedRole, usable);
+                        GUIUtility.ExitGUI();
                     }
                     if (role == 2)
                     {
@@ -2151,24 +2156,20 @@ namespace DungeonProto.DungeonGen.EditorTools
             {
                 using (new EditorGUI.DisabledScope(placed))
                 {
-                    using (new EditorGUILayout.HorizontalScope())
+                    Bold(socket.overrideChance);
+                    var chanceRow = new FieldRow(new GUIContent("확률", "이 소켓에서 가지나 고리가 뻗을 가능성의 무게입니다. 1이 기본이고 0이면 뻗지 않습니다. 따로 정하지 않으면 소켓 탭에서 정한 값을 따릅니다."));
+                    float chance;
+                    using (new EditorGUI.DisabledScope(!socket.overrideChance))
+                        chance = Mathf.Max(0f, EditorGUI.DelayedFloatField(chanceRow.Take(50f), socket.Chance));
+                    Bold(false);
+                    bool own = EditorGUI.ToggleLeft(chanceRow.Rest, "이 소켓만 따로", socket.overrideChance);
+                    if (own != socket.overrideChance)
                     {
-                        Bold(socket.overrideChance);
-                        EditorGUILayout.PrefixLabel(new GUIContent("확률", "이 소켓에서 가지나 고리가 뻗을 가능성의 무게입니다. 1이 기본이고 0이면 뻗지 않습니다. 따로 정하지 않으면 소켓 탭에서 정한 값을 따릅니다."));
-                        float chance;
-                        using (new EditorGUI.DisabledScope(!socket.overrideChance))
-                            chance = Mathf.Max(0f, EditorGUILayout.DelayedFloatField(socket.Chance, GUILayout.Width(50f)));
-                        Bold(false);
-                        bool own = EditorGUILayout.ToggleLeft("이 소켓만 따로", socket.overrideChance, GUILayout.Width(110f));
-                        GUILayout.FlexibleSpace();
-                        if (own != socket.overrideChance)
-                        {
-                            float start = socket.Chance;
-                            SetSocket(tile, "소켓의 확률", (t, so) => { so.overrideChance = own; so.chance = start; });
-                        }
-                        if (socket.overrideChance && !Mathf.Approximately(chance, socket.chance))
-                            SetSocket(tile, "소켓의 확률", (t, so) => so.chance = chance);
+                        float start = socket.Chance;
+                        SetSocket(tile, "소켓의 확률", (t, so) => { so.overrideChance = own; so.chance = start; });
                     }
+                    if (socket.overrideChance && !Mathf.Approximately(chance, socket.chance))
+                        SetSocket(tile, "소켓의 확률", (t, so) => so.chance = chance);
                     Bold(socket.required);
                     bool required = EditorGUILayout.Toggle(new GUIContent("필수 연결", "반드시 이웃과 이어져야 하는 소켓입니다. 막히면 그 배치를 쓰지 않습니다."), socket.required);
                     Bold(false);
