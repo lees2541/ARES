@@ -10,8 +10,8 @@ using UnityEngine.SceneManagement;
 namespace DungeonProto.DungeonGen.EditorTools
 {
     /// <summary>
-    /// 관리 툴의 자체 점검. 임시 던전을 만들어 조각 생성, 검사, 기존 프리팹 등록, 소켓 변경, 소켓 옮기기와 벽 다시 만들기, 조각 삭제,
-    /// 던전 생성과 씬에 놓기가 제대로 되는지 보고 임시로 만든 것을 지운다. 조각 삭제를 시험하느라 임시 조각 하나가 휴지통에 남는다.
+    /// 관리 툴의 자체 점검. 임시 던전을 만들어 조각 생성, 검사, 기존 프리팹 등록, 소켓 변경, 소켓 옮기기와 벽 다시 만들기, 조각 삭제, 던전 삭제,
+    /// 던전 생성과 씬에 놓기가 제대로 되는지 보고 임시로 만든 것을 지운다. 삭제를 시험하느라 임시 조각 하나와 임시 던전 폴더 하나가 휴지통에 남는다.
     /// 메뉴 Tools > Dungeon Prototype > Map Generator Self Check, 또는 창 없는 에디터에서
     /// <c>-executeMethod DungeonProto.DungeonGen.EditorTools.DungeonGenVerify.RunFromCommandLine</c>.
     /// 결과는 Console 과 Logs/DungeonGen/report.txt 에 남는다.
@@ -20,6 +20,7 @@ namespace DungeonProto.DungeonGen.EditorTools
     {
         const string TempCode = "VerifyTemp";
         const string OffCenterCode = "VerifyTempOff";
+        const string DeleteCode = "VerifyTempDel";
         const string TempSocketCode = "VerifySock";
 
         static StringBuilder report;
@@ -114,6 +115,7 @@ namespace DungeonProto.DungeonGen.EditorTools
                 SocketChangeTest(baseZone);
                 EditTests(s, baseZone, theme, door, entrance);
                 OffCenterTests(s, door, entrance, tempAssets);
+                DungeonDeleteTests(dungeon, theme, door, entrance, tempAssets);
             }
             catch (System.Exception e)
             {
@@ -635,6 +637,64 @@ namespace DungeonProto.DungeonGen.EditorTools
             SceneTests(dungeon, tempAssets, "옮긴 소켓: ", new[] { "VOff_" });
         }
 
+        /// <summary>
+        /// 던전 삭제. 관리 창의 "던전 삭제"가 부르는 것과 같은 함수를 쓴다.
+        /// 지울 던전을 따로 만들고, 남을 던전(keep)의 구역이 그 던전의 조각과 구역을 쓰게 해 둔 뒤 지운다.
+        /// </summary>
+        static void DungeonDeleteTests(DungeonDefinition keep, ZoneDefinition keepZone, SocketType door, SocketType entrance, string tempAssets)
+        {
+            DungeonDefinition doomed = DungeonGenProject.CreateDungeon("검사용 지울 던전", DeleteCode);
+            ZoneDefinition zoneA = DungeonGenProject.CreateZone(doomed, "지울 기본", "VDelBase", ZoneType.Base, Color.gray);
+            ZoneDefinition zoneB = DungeonGenProject.CreateZone(doomed, "지울 테마", "VDelTheme", ZoneType.Theme, Color.cyan);
+            DungeonTile a = Make(zoneA, TileKind.Room, new Vector2Int(1, 1), door, entrance, false);
+            DungeonTile b = Make(zoneB, TileKind.Room, new Vector2Int(1, 2), door, entrance, false);
+            if (a == null || b == null) return;
+            string folder = DungeonGenProject.DungeonFolder(doomed), keepFolder = DungeonGenProject.DungeonFolder(keep);
+            Check(DungeonGenProject.Zones(doomed).Count == 2 && DungeonGenProject.TileCountIn(doomed) == 2,
+                "던전 삭제: 함께 지워질 구역과 조각을 센다 (구역 2개, 조각 2개)");
+
+            TileFactory.AddToZone(keepZone, a);
+            keepZone.relatedZones.Add(zoneB);
+            EditorUtility.SetDirty(keepZone);
+            AssetDatabase.SaveAssets();
+            int tilesBefore = keepZone.tiles.Count, relatedBefore = keepZone.relatedZones.Count, keepZones = DungeonGenProject.Zones(keep).Count;
+
+            // 씬에 만들어 둔 맵 (저장되지 않는 것). 지울 던전의 것만 사라져야 한다
+            var doomedMap = new GameObject("VerifyGeneratedDoomed") { hideFlags = HideFlags.HideAndDontSave };
+            doomedMap.AddComponent<GeneratedDungeon>().dungeon = doomed;
+            var keepMap = new GameObject("VerifyGeneratedKeep") { hideFlags = HideFlags.HideAndDontSave };
+            keepMap.AddComponent<GeneratedDungeon>().dungeon = keep;
+            try
+            {
+                Check(DungeonGenProject.CanDeleteDungeon(doomed, out _), "던전 삭제: 던전 폴더 안에 있는 던전은 지울 수 있다");
+                bool deleted = DungeonGenProject.DeleteDungeon(doomed);
+                Check(deleted && !AssetDatabase.IsValidFolder(folder), "던전 삭제: 던전 폴더가 통째로 휴지통으로 간다");
+                Check(!DungeonGenProject.Dungeons().Exists(d => d != null && d.codeName == DeleteCode), "던전 삭제: 던전 목록에서 빠진다");
+                Check(keepZone.tiles.Count == tilesBefore - 1 && !keepZone.tiles.Exists(e => e == null || e.tile == null),
+                    "던전 삭제: 다른 던전의 구역이 쓰던 조각이 목록에서 빠지고 빈 줄이 남지 않는다");
+                Check(keepZone.relatedZones.Count == relatedBefore - 1 && !keepZone.relatedZones.Exists(z => z == null),
+                    "던전 삭제: 다른 던전의 구역이 연관 구역으로 걸어 둔 것이 빠지고 빈 줄이 남지 않는다");
+                Check(AssetDatabase.IsValidFolder(keepFolder) && DungeonGenProject.Zones(keep).Count == keepZones && DungeonGenProject.Dungeons().Contains(keep),
+                    "던전 삭제: 다른 던전은 그대로 남는다");
+                Check(doomedMap == null && keepMap != null, "던전 삭제: 씬에 만들어 둔 맵은 지운 던전의 것만 사라진다");
+            }
+            finally
+            {
+                if (doomedMap != null) Object.DestroyImmediate(doomedMap);
+                if (keepMap != null) Object.DestroyImmediate(keepMap);
+            }
+
+            // 던전 폴더 밖에 놓인 던전 설정 파일은 그 폴더를 지우지 않는다
+            DungeonGenProject.EnsureFolder(tempAssets);
+            string loosePath = tempAssets + "/VerifyLooseDungeon.asset";
+            var loose = ScriptableObject.CreateInstance<DungeonDefinition>();
+            AssetDatabase.CreateAsset(loose, loosePath);
+            bool refused = !DungeonGenProject.CanDeleteDungeon(loose, out string reason) && !string.IsNullOrEmpty(reason) && !DungeonGenProject.DeleteDungeon(loose);
+            Check(refused && AssetDatabase.IsValidFolder(tempAssets) && AssetDatabase.LoadAssetAtPath<DungeonDefinition>(loosePath) != null,
+                "던전 삭제: 던전 폴더 밖에 있는 던전 설정 파일은 지우지 않는다");
+            AssetDatabase.DeleteAsset(loosePath);
+        }
+
         static void SocketChangeTest(ZoneDefinition zone)
         {
             SocketType temp = DungeonGenProject.CreateSocket("검사 소켓", TempSocketCode, SocketKind.Connect, 2f, 2.6f, new Color(1f, 0f, 1f, 0.4f));
@@ -705,7 +765,7 @@ namespace DungeonProto.DungeonGen.EditorTools
 
         static void Cleanup(string tempAssets)
         {
-            foreach (string code in new[] { TempCode, OffCenterCode })
+            foreach (string code in new[] { TempCode, OffCenterCode, DeleteCode })
             {
                 string dungeonFolder = DungeonGenProject.DungeonsFolder + "/" + code;
                 if (AssetDatabase.IsValidFolder(dungeonFolder)) AssetDatabase.DeleteAsset(dungeonFolder);

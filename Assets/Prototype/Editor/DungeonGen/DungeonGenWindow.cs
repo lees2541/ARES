@@ -316,6 +316,15 @@ namespace DungeonProto.DungeonGen.EditorTools
                 }
                 GUILayout.FlexibleSpace();
                 showNewDungeon = GUILayout.Toggle(showNewDungeon, "새 던전", EditorStyles.toolbarButton, GUILayout.Width(60f));
+                using (new EditorGUI.DisabledScope(dungeon == null || EditorApplication.isPlayingOrWillChangePlaymode))
+                {
+                    if (GUILayout.Button(new GUIContent("던전 삭제", "선택한 던전의 폴더를 휴지통으로 보냅니다. 구역과 조각도 함께 삭제됩니다."),
+                        EditorStyles.toolbarButton, GUILayout.Width(70f)))
+                    {
+                        DeleteDungeon(dungeon);
+                        GUIUtility.ExitGUI();
+                    }
+                }
             }
             if (showNewDungeon && dungeon != null)
             {
@@ -1041,6 +1050,49 @@ namespace DungeonProto.DungeonGen.EditorTools
                     GUILayout.Label(iconInfo, GUILayout.Width(18f), GUILayout.Height(16f));
                     GUILayout.Label(i < result.notes.Count ? result.notes[i] : source.notes[i - result.notes.Count], wrapMini);
                 }
+        }
+
+        // ───────── 던전 삭제 ─────────
+
+        /// <summary>확인을 받은 뒤 던전 폴더를 통째로 휴지통으로 보낸다. 지운 뒤에는 남은 던전 가운데 첫 번째를 고른다.</summary>
+        void DeleteDungeon(DungeonDefinition target)
+        {
+            if (target == null) return;
+            string label = target.Label, folder = DungeonGenProject.DungeonFolder(target);
+            if (!DungeonGenProject.CanDeleteDungeon(target, out string reason))
+            {
+                EditorUtility.DisplayDialog("던전을 삭제할 수 없습니다", reason, "확인");
+                return;
+            }
+
+            int zoneCount = DungeonGenProject.Zones(target).Count, tileCount = DungeonGenProject.TileCountIn(target);
+            string message = $"\"{label}\" 던전\n{folder}\n\n" +
+                $"폴더를 통째로 휴지통으로 보냅니다. 구역 {zoneCount}개와 조각 {tileCount}개가 함께 삭제됩니다.\n" +
+                "되돌리려면 휴지통에서 폴더를 복원하세요.";
+            if (DungeonSceneImport.HasImport && DungeonSceneImport.Dungeon == target)
+                message += "\n\n씬에 가져온 이 던전의 맵도 지웁니다.";
+            if (!DungeonGenProject.IsLocal(target))
+                message += "\n\n삭제를 Git에 커밋하면 팀원의 프로젝트에서도 삭제됩니다.";
+            if (!EditorUtility.DisplayDialog("던전을 삭제할까요?", message, "삭제", "취소")) return;
+
+            // 지워질 조각에 적던 설명은 저장하지 않고 버린다
+            descriptionDirty = false;
+            descriptionOwner = null;
+            bool deleted = DungeonGenProject.DeleteDungeon(target);
+            if (deleted)
+            {
+                dungeon = null;
+                zone = null;
+                tileAsset = null;
+                importMessage = "";
+                importFailed = false;
+            }
+            issuesRan = false;
+            paneMessage = "";
+            Reload();
+            Repaint();
+            if (!deleted)
+                EditorUtility.DisplayDialog("던전을 삭제하지 못했습니다", $"{folder}\n\nConsole 창에서 원인을 확인하세요.", "확인");
         }
 
         // ───────── 새 던전 ─────────
