@@ -121,17 +121,6 @@ namespace DungeonProto.DungeonGen.EditorTools
                 if (level >= levels)
                     issues.Add(new TileIssue(IssueLevel.Error, $"{label}: 층 {level}에 있는데 조각의 층 수는 {levels}입니다. 층 수를 늘리거나 소켓을 아래층으로 옮기세요.", socket));
 
-                if (socket.alsoEntrance)
-                {
-                    if (socket.type.kind != SocketKind.Connect)
-                        issues.Add(new TileIssue(IssueLevel.Warning, $"{label}: 출입 소켓에는 겸용을 켤 필요가 없습니다.", socket));
-                    else if (socket.entranceType == null)
-                        issues.Add(new TileIssue(IssueLevel.Error, $"{label}: 겸용 소켓인데 출입구로 쓰일 때의 소켓이 비어 있습니다.", socket));
-                    else if (socket.entranceType.kind != SocketKind.Entrance)
-                        issues.Add(new TileIssue(IssueLevel.Error, $"{label}: 겸용 소켓의 출입구 소켓 \"{socket.entranceType.Label}\"이(가) 출입 소켓이 아닙니다.", socket));
-                    else if (DungeonGenProject.SocketZone(socket.entranceType) != null)
-                        issues.Add(new TileIssue(IssueLevel.Error, $"{label}: 겸용 소켓의 출입구 소켓은 공통 소켓이어야 합니다.", socket));
-                }
                 if (socket.overrideChance && socket.chance < 0f)
                     issues.Add(new TileIssue(IssueLevel.Error, $"{label}: 확률은 0 이상이어야 합니다.", socket));
                 if (socket.required && socket.Chance <= 0f)
@@ -407,7 +396,7 @@ namespace DungeonProto.DungeonGen.EditorTools
 
             bool mayHaveEntrance = tile.kind == TileKind.ZoneEntrance || tile.kind == TileKind.Special;
             if (entrance > 0 && !mayHaveEntrance)
-                issues.Add(new TileIssue(IssueLevel.Error, "출입 소켓은 \"구역 입구\"와 \"특수\" 조각에만 둘 수 있습니다. 다른 조각에서는 연결 소켓을 \"둘 다\"(겸용)로 두세요.", tile));
+                issues.Add(new TileIssue(IssueLevel.Error, "출입 소켓은 \"구역 입구\"와 \"특수\" 조각에만 둘 수 있습니다. 다른 조각에서는 연결과 출입구를 모두 켠 소켓(겸용)을 쓰세요.", tile));
             if (entrance + dual == 0 && tile.kind == TileKind.ZoneEntrance)
                 issues.Add(new TileIssue(IssueLevel.Error, "\"구역 입구\" 조각에는 출입 소켓이 필요합니다.", tile));
             if (entrance + dual == 0 && tile.kind == TileKind.Special && sockets.Length > 0)
@@ -635,12 +624,14 @@ namespace DungeonProto.DungeonGen.EditorTools
                 issues.Add(new TileIssue(IssueLevel.Error, $"{n}: 이어지는 수는 0 이상이어야 합니다.", socket));
             else if (socket.maxLinks > 0 && socket.minLinks > socket.maxLinks)
                 issues.Add(new TileIssue(IssueLevel.Error, $"{n}: 던전에서 이어지는 수의 최소({socket.minLinks})가 최대({socket.maxLinks})보다 큽니다.", socket));
-            if (socket.kind == SocketKind.Entrance)
+            if (socket.alsoEntrance && socket.kind != SocketKind.Connect)
+                issues.Add(new TileIssue(IssueLevel.Info, $"{n}: 출입 소켓에는 겸용 표시가 필요 없습니다. 소켓 탭의 \"역할\"을 다시 고르면 정리됩니다.", socket));
+            if (socket.IsEntrance)
             {
                 ZoneDefinition group = DungeonGenProject.SocketZone(socket);
                 if (group != null)
                     issues.Add(new TileIssue(IssueLevel.Error,
-                        $"{n}: 출입 소켓이 구역 \"{group.Label}\" 그룹에 있습니다. 출입 소켓은 두 구역이 함께 쓰므로 공통에 두어야 합니다. 소켓 탭에서 그룹을 \"공통\"으로 바꾸세요.", socket));
+                        $"{n}: {(socket.IsDual ? "겸용 소켓" : "출입 소켓")}이 구역 \"{group.Label}\" 그룹에 있습니다. 출입구로 쓰이는 소켓은 두 구역이 함께 쓰므로 공통에 두어야 합니다. 소켓 탭에서 그룹을 \"공통\"으로 바꾸세요.", socket));
             }
             return issues;
         }

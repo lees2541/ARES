@@ -623,10 +623,8 @@ namespace DungeonProto.DungeonGen.EditorTools
                 if (OverlapsOther(t, index, edge, along, level, type.width)) return false;
 
                 string keepName = AutoNamed.IsMatch(old.name) ? null : old.name;
-                // 소켓마다 정한 값은 새 소켓으로 옮긴다. 출입 소켓으로 바꾸면 겸용은 뜻이 없으므로 끈다
+                // 소켓마다 정한 값은 새 소켓으로 옮긴다. 역할(연결, 출입구, 겸용)은 소켓 유형이 정하므로 옮길 것이 없다
                 GameObject keepBlocker = old.blockerOverride;
-                bool keepDual = old.alsoEntrance && type.kind == SocketKind.Connect;
-                SocketType keepEntrance = keepDual ? old.entranceType : null;
                 bool keepOverride = old.overrideChance, keepRequired = old.required;
                 float keepChance = old.chance;
                 SocketUse keepUse = old.use;
@@ -638,8 +636,6 @@ namespace DungeonProto.DungeonGen.EditorTools
                 TileSocket made = NewSocket(t, type, edge, along, level, s, undo, parent, sibling);
                 if (keepName != null) made.name = keepName;
                 made.blockerOverride = keepBlocker;
-                made.alsoEntrance = keepDual;
-                made.entranceType = keepEntrance;
                 made.overrideChance = keepOverride;
                 made.chance = keepChance;
                 made.required = keepRequired;
@@ -939,8 +935,6 @@ namespace DungeonProto.DungeonGen.EditorTools
                 if (undo) Undo.RecordObject(socket, undoName);
                 apply(t, socket);
                 socket.chance = Mathf.Max(0f, socket.chance);
-                if (socket.type == null || socket.type.kind != SocketKind.Connect) socket.alsoEntrance = false;
-                if (!socket.alsoEntrance) socket.entranceType = null;
                 socket.showWhenLinked = CleanObjects(t, socket.showWhenLinked);
                 socket.showWhenBlocked = CleanObjects(t, socket.showWhenBlocked);
                 if (undo) EditorUtility.SetDirty(socket);

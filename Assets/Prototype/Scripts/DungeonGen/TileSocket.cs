@@ -33,13 +33,6 @@ namespace DungeonProto.DungeonGen
         [Tooltip("이 소켓이 어디와도 이어지지 않았을 때 놓을 프리팹. 비워 두면 소켓 유형에 정한 것을 쓴다.")]
         public GameObject blockerOverride;
 
-        [Header("역할")]
-        [Tooltip("겸용 소켓: 같은 구역의 조각과 잇는 연결 소켓이면서, 다른 구역을 붙이는 출입구로도 쓰인다. 한 번에 한 가지로만 쓰인다.")]
-        public bool alsoEntrance;
-
-        [Tooltip("겸용 소켓이 출입구로 쓰일 때의 소켓 유형 (출입 소켓).")]
-        public SocketType entranceType;
-
         [Header("등장")]
         [Tooltip("켜면 소켓 유형의 확률 대신 아래 값을 쓴다.")]
         public bool overrideChance;
@@ -61,24 +54,16 @@ namespace DungeonProto.DungeonGen
         public List<GameObject> showWhenBlocked = new List<GameObject>();
 
         /// <summary>같은 구역의 조각과 잇는 연결 소켓으로 쓰이는지.</summary>
-        public bool ActsAsConnect => type != null && type.kind == SocketKind.Connect;
+        public bool ActsAsConnect => type != null && type.IsConnect;
 
         /// <summary>다른 구역을 붙이는 출입구로 쓰이는지 (출입 소켓이거나 겸용 소켓).</summary>
-        public bool ActsAsEntrance => type != null && (type.kind == SocketKind.Entrance || (alsoEntrance && entranceType != null));
+        public bool ActsAsEntrance => type != null && type.IsEntrance;
 
-        /// <summary>겸용 소켓인지: 연결 소켓이면서 출입구로도 쓰인다.</summary>
-        public bool IsDual => type != null && type.kind == SocketKind.Connect && alsoEntrance && entranceType != null;
+        /// <summary>겸용 소켓인지: 연결 소켓이면서 출입구로도 쓰인다. 소켓 유형에서 정한다 (소켓 탭의 "역할").</summary>
+        public bool IsDual => type != null && type.IsDual;
 
-        /// <summary>출입구로 쓰일 때의 유형. 출입구로 쓰이지 않으면 null.</summary>
-        public SocketType EntranceType
-        {
-            get
-            {
-                if (type == null) return null;
-                if (type.kind == SocketKind.Entrance) return type;
-                return alsoEntrance ? entranceType : null;
-            }
-        }
+        /// <summary>출입구로 쓰일 때의 유형. 붙는 구역의 입구에 있는 같은 소켓과 만난다. 출입구로 쓰이지 않으면 null.</summary>
+        public SocketType EntranceType => ActsAsEntrance ? type : null;
 
         /// <summary>이 소켓에서 가지나 고리가 뻗을 가능성의 무게: 따로 정했으면 그 값, 아니면 소켓 유형의 값.</summary>
         public float Chance => overrideChance ? Mathf.Max(0f, chance) : (type != null ? Mathf.Max(0f, type.defaultChance) : 1f);

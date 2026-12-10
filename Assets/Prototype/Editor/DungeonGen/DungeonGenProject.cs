@@ -447,13 +447,15 @@ namespace DungeonProto.DungeonGen.EditorTools
         /// <summary>
         /// 소켓 유형과 그 소켓 프리팹, 기본 막음을 만든다.
         /// zone 을 주면 그 구역 그룹의 소켓이 되어 구역 폴더의 Sockets/ 에 들어가고, null 이면 공통 소켓이다.
-        /// 출입 소켓은 두 구역이 함께 써야 하므로 공통으로만 만든다 (zone 을 주면 만들지 않고 null).
+        /// 출입구로 쓰이는 소켓(출입 소켓, 겸용 소켓)은 두 구역이 함께 써야 하므로 공통으로만 만든다 (zone 을 주면 만들지 않고 null).
+        /// alsoEntrance 를 켜면 연결 소켓이면서 출입구로도 쓰이는 겸용 소켓이 된다 (kind 가 연결일 때만).
         /// </summary>
-        public static SocketType CreateSocket(string displayName, string codeName, SocketKind kind, float width, float height, Color color, ZoneDefinition zone = null)
+        public static SocketType CreateSocket(string displayName, string codeName, SocketKind kind, float width, float height, Color color, ZoneDefinition zone = null, bool alsoEntrance = false)
         {
-            if (zone != null && kind == SocketKind.Entrance)
+            alsoEntrance = alsoEntrance && kind == SocketKind.Connect;
+            if (zone != null && (kind == SocketKind.Entrance || alsoEntrance))
             {
-                Debug.LogWarning("[DungeonGen] 출입 소켓은 공통 소켓으로만 만들 수 있습니다. 서로 다른 구역의 조각이 함께 써야 하기 때문입니다.");
+                Debug.LogWarning("[DungeonGen] 출입구로 쓰이는 소켓은 공통 소켓으로만 만들 수 있습니다. 서로 다른 구역의 조각이 함께 써야 하기 때문입니다.");
                 return null;
             }
             codeName = CodeName(codeName, "Socket");
@@ -466,6 +468,7 @@ namespace DungeonProto.DungeonGen.EditorTools
                 socket = ScriptableObject.CreateInstance<SocketType>();
                 socket.displayName = string.IsNullOrEmpty(displayName) ? codeName : displayName;
                 socket.kind = kind;
+                socket.alsoEntrance = alsoEntrance;
                 socket.width = width;
                 socket.height = height;
                 socket.color = color;
@@ -575,9 +578,9 @@ namespace DungeonProto.DungeonGen.EditorTools
             reason = "";
             if (socket == null || !EditorUtility.IsPersistent(socket)) { reason = "소켓 파일을 찾지 못했습니다."; return false; }
             if (SocketZone(socket) == zone) { reason = "이미 그 그룹에 있습니다."; return false; }
-            if (zone != null && socket.kind == SocketKind.Entrance)
+            if (zone != null && socket.IsEntrance)
             {
-                reason = "출입 소켓은 공통에만 둘 수 있습니다. 서로 다른 구역의 조각이 함께 써야 하기 때문입니다.";
+                reason = "출입구로 쓰이는 소켓(출입, 겸용)은 공통에만 둘 수 있습니다. 서로 다른 구역의 조각이 함께 써야 하기 때문입니다.";
                 return false;
             }
             string code = Path.GetFileNameWithoutExtension(AssetDatabase.GetAssetPath(socket));

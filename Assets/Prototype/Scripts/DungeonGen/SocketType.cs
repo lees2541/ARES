@@ -22,6 +22,9 @@ namespace DungeonProto.DungeonGen
 
         public SocketKind kind = SocketKind.Connect;
 
+        [Tooltip("겸용 소켓: 연결 소켓이면서 다른 구역을 붙이는 출입구로도 쓰인다 (한 번에 한 가지로만 쓰인다). 유형이 연결일 때만 뜻이 있다. 소켓 탭의 \"역할\"에서 연결과 출입구를 모두 켜면 켜진다.")]
+        public bool alsoEntrance;
+
         [Tooltip("너비(m)")]
         public float width = 2f;
 
@@ -51,5 +54,14 @@ namespace DungeonProto.DungeonGen
         public int maxLinks;
 
         public string Label => string.IsNullOrEmpty(displayName) ? name : displayName;
+
+        /// <summary>같은 구역의 조각과 잇는 연결 소켓으로 쓰이는지 (연결 소켓이거나 겸용 소켓).</summary>
+        public bool IsConnect => kind == SocketKind.Connect;
+
+        /// <summary>다른 구역을 붙이는 출입구로 쓰이는지 (출입 소켓이거나 겸용 소켓).</summary>
+        public bool IsEntrance => kind == SocketKind.Entrance || alsoEntrance;
+
+        /// <summary>겸용 소켓인지: 연결 소켓이면서 출입구로도 쓰인다.</summary>
+        public bool IsDual => kind == SocketKind.Connect && alsoEntrance;
     }
 }

@@ -9,12 +9,22 @@ namespace DungeonProto.DungeonGen.EditorTools
     {
         public static readonly string[] KindNames = { "시작", "통로", "방", "막다른 방", "구역 입구", "특수", "층 이동" };
         public static readonly string[] ZoneTypeNames = { "기본 구역", "테마 구역", "특수 구역" };
-        public static readonly string[] SocketKindNames = { "연결 소켓 (같은 구역끼리)", "출입 소켓 (다른 구역과)" };
         public static readonly string[] EdgeNames = { "남쪽 벽", "동쪽 벽", "북쪽 벽", "서쪽 벽" };
         public static readonly string[] AlignNames = { "가운데에 맞춤", "모서리에 맞춤", "원본 원점 유지" };
         public static readonly string[] LevelRuleNames = { "어디든", "맨 위층에만", "맨 아래층에만" };
         public static readonly string[] SocketUseNames = { "제한 없음", "주 경로에 쓰지 않음", "고리에만 씀" };
-        public static readonly string[] SocketRoleNames = { "연결", "출입구", "둘 다" };
+
+        /// <summary>소켓의 역할을 한 낱말로: 연결, 출입, 겸용.</summary>
+        public static string Role(SocketType t) => t == null ? "" : (t.IsDual ? "겸용" : (t.kind == SocketKind.Entrance ? "출입" : "연결"));
+
+        /// <summary>소켓 이름에 역할을 붙인다. 연결 소켓은 이름만, 나머지는 "이름 (출입)", "이름 (겸용)".</summary>
+        public static string WithRole(SocketType t) => t == null ? "" : (t.IsConnect && !t.IsDual ? t.Label : $"{t.Label} ({Role(t)})");
+
+        /// <summary>고른 역할이 무엇이 되는지 한 줄로.</summary>
+        public static string RoleNote(bool connect, bool entrance) =>
+            connect && entrance ? "겸용 소켓 · 같은 구역끼리 잇고, 다른 구역의 출입구로도 쓰입니다"
+            : entrance ? "출입 소켓 · 다른 구역과 잇습니다"
+            : "연결 소켓 · 같은 구역끼리 잇습니다";
 
         static GUIStyle wrapMini;
         /// <summary>줄이 넘어가는 작은 글씨. 긴 경로를 잘리지 않게 보여 줄 때 쓴다.</summary>
@@ -172,7 +182,7 @@ namespace DungeonProto.DungeonGen.EditorTools
                 Color c = t.color; c.a = 1f;
                 EditorGUI.DrawRect(new Rect(r.x, r.y + 2f, 12f, 12f), c);
                 GUI.Label(new Rect(r.x + 18f, r.y, r.width - 18f, r.height),
-                    $"{t.Label}  ({t.width:0.##} x {t.height:0.##} m, {(t.kind == SocketKind.Entrance ? "출입" : "연결")})", EditorStyles.miniLabel);
+                    $"{t.Label}  ({t.width:0.##} x {t.height:0.##} m, {DungeonGenLabels.Role(t)})", EditorStyles.miniLabel);
             }
             Rect w = EditorGUILayout.GetControlRect(false, 16f);
             EditorGUI.DrawRect(new Rect(w.x, w.y + 2f, 12f, 12f), new Color(0.16f, 0.16f, 0.17f, 1f));

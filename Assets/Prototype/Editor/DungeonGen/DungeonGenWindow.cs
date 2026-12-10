@@ -44,7 +44,8 @@ namespace DungeonProto.DungeonGen.EditorTools
         Color newZoneColor = new Color(0.36f, 0.62f, 0.9f, 1f);
 
         string newSocketName = "", newSocketCode = "";
-        SocketKind newSocketKind = SocketKind.Connect;
+        /// <summary>새 소켓의 역할. 둘 다 켜면 겸용 소켓이다.</summary>
+        bool newSocketConnect = true, newSocketEntrance;
         float newSocketWidth = 2f, newSocketHeight = 2.6f;
         Color newSocketColor = new Color(0.95f, 0.75f, 0.3f, 0.4f);
         /// <summary>새 소켓을 넣을 그룹: 0 이 공통, 1 부터는 던전의 구역 순서.</summary>
@@ -902,7 +903,7 @@ namespace DungeonProto.DungeonGen.EditorTools
             {
                 if (GroupOf(t) != group) continue;
                 shown++;
-                if (DrawListItem(t.Label, t.color, t == socket, t.kind == SocketKind.Entrance ? "출입" : "연결"))
+                if (DrawListItem(t.Label, t.color, t == socket, DungeonGenLabels.Role(t)))
                 {
                     socket = t;
                     socketUsage = DungeonGenProject.TilesUsing(socket);
@@ -923,19 +924,38 @@ namespace DungeonProto.DungeonGen.EditorTools
             return names;
         }
 
+        /// <summary>
+        /// 소켓의 역할을 고르는 줄: "연결"과 "출입구"를 따로 켜고 끈다. 둘 다 켜면 겸용 소켓이다.
+        /// 둘 다 끌 수는 없어서, 하나 남은 것을 끄면 다른 쪽이 켜진다. 아래 줄에 고른 결과를 한 줄로 보여 준다.
+        /// </summary>
+        void DrawSocketRole(ref bool connect, ref bool entrance)
+        {
+            var row = new FieldRow(new GUIContent("역할",
+                "연결: 같은 구역의 조각과 잇습니다. 출입구: 다른 구역을 붙입니다. 둘 다 켜면 겸용 소켓입니다. 연결 소켓이면서 출입구로도 쓰입니다 (한 번에 한 가지로만 쓰입니다)."));
+            bool c = EditorGUI.ToggleLeft(row.Take(58f), "연결", connect);
+            bool e = EditorGUI.ToggleLeft(row.Rest, "출입구", entrance);
+            if (!c && !e)
+            {
+                if (connect && !entrance) e = true; else c = true;
+            }
+            connect = c;
+            entrance = e;
+            EditorGUILayout.LabelField(" ", DungeonGenLabels.RoleNote(connect, entrance), wrapMini);
+        }
+
         void DrawNewSocketForm()
         {
             newSocketName = EditorGUILayout.TextField("이름", newSocketName);
             newSocketCode = EditorGUILayout.TextField("영문 이름", newSocketCode);
-            newSocketKind = (SocketKind)EditorGUILayout.Popup("유형", (int)newSocketKind, DungeonGenLabels.SocketKindNames);
-            // 그룹: 처음에는 고른 구역. 출입 소켓은 두 구역이 함께 쓰므로 공통으로만 만든다
+            DrawSocketRole(ref newSocketConnect, ref newSocketEntrance);
+            // 그룹: 처음에는 고른 구역. 출입구로 쓰이는 소켓(출입, 겸용)은 두 구역이 함께 쓰므로 공통으로만 만든다
             if (newSocketGroup < 0 || newSocketGroup > zones.Count) newSocketGroup = zone != null ? zones.IndexOf(zone) + 1 : 0;
-            bool entrance = newSocketKind == SocketKind.Entrance;
+            bool entrance = newSocketEntrance;
             using (new EditorGUI.DisabledScope(entrance))
             {
                 int shownGroup = entrance ? 0 : newSocketGroup;
                 int pickedGroup = EditorGUILayout.Popup(new GUIContent("그룹",
-                    entrance ? "출입 소켓은 서로 다른 구역이 함께 쓰므로 공통에만 둡니다."
+                    entrance ? "출입구로 쓰이는 소켓은 서로 다른 구역이 함께 쓰므로 공통에만 둡니다."
                              : "공통: 모든 구역에서 고릅니다. 구역: 그 구역의 조각에서만 고릅니다."), shownGroup, SocketGroupNames());
                 if (!entrance) newSocketGroup = pickedGroup;
             }
@@ -951,7 +971,8 @@ namespace DungeonProto.DungeonGen.EditorTools
             {
                 if (GUILayout.Button("소켓 만들기"))
                 {
-                    SocketType made = DungeonGenProject.CreateSocket(newSocketName, code, newSocketKind, newSocketWidth, newSocketHeight, newSocketColor, group);
+                    SocketKind madeKind = newSocketConnect ? SocketKind.Connect : SocketKind.Entrance;
+                    SocketType made = DungeonGenProject.CreateSocket(newSocketName, code, madeKind, newSocketWidth, newSocketHeight, newSocketColor, group, newSocketConnect && newSocketEntrance);
                     if (made != null)
                     {
                         socket = made;
@@ -973,19 +994,24 @@ namespace DungeonProto.DungeonGen.EditorTools
             socketSO.Update();
             SerializedProperty kind = socketSO.FindProperty("kind");
             ZoneDefinition group = GroupOf(socket);
-            string basicSummary = (socket.kind == SocketKind.Connect ? "연결 소켓" : "출입 소켓")
+            SerializedProperty also = socketSO.FindProperty("alsoEntrance");
+            string basicSummary = DungeonGenLabels.Role(socket) + " 소켓"
                 + $" · {socket.width:0.##} x {socket.height:0.##} m · {(group != null ? group.Label : "공통")}";
             if (Group("sockettype.basic", "기본", basicSummary, false, true))
             {
                 EditorGUILayout.PropertyField(socketSO.FindProperty("displayName"), new GUIContent("이름"));
-                int pickedKind = EditorGUILayout.Popup("유형", kind.enumValueIndex, DungeonGenLabels.SocketKindNames);
-                if (pickedKind != kind.enumValueIndex)
+                bool wasConnect = kind.enumValueIndex == (int)SocketKind.Connect;
+                bool wasEntrance = !wasConnect || also.boolValue;
+                bool isConnect = wasConnect, isEntrance = wasEntrance;
+                DrawSocketRole(ref isConnect, ref isEntrance);
+                if (isConnect != wasConnect || isEntrance != wasEntrance)
                 {
-                    if (group != null && pickedKind == (int)SocketKind.Entrance)
-                        socketMessage = "출입 소켓은 공통에만 둘 수 있습니다. 먼저 그룹을 \"공통\"으로 바꾸세요.";
+                    if (group != null && isEntrance)
+                        socketMessage = "출입구로 쓰이는 소켓은 공통에만 둘 수 있습니다. 먼저 그룹을 \"공통\"으로 바꾸세요.";
                     else
                     {
-                        kind.enumValueIndex = pickedKind;
+                        kind.enumValueIndex = (int)(isConnect ? SocketKind.Connect : SocketKind.Entrance);
+                        also.boolValue = isConnect && isEntrance;
                         socketMessage = "";
                     }
                 }
@@ -1065,7 +1091,7 @@ namespace DungeonProto.DungeonGen.EditorTools
         /// <summary>선택한 소켓의 그룹을 보여 주고 바꾼다. 바꾸면 소켓의 파일이 그 그룹의 폴더로 옮겨진다.</summary>
         void DrawSocketGroupField(ZoneDefinition group)
         {
-            bool entrance = socket.kind == SocketKind.Entrance;
+            bool entrance = socket.IsEntrance;
             int at = group == null ? 0 : zones.IndexOf(group) + 1;
             if (at < 0 || (group != null && at == 0))
             {
@@ -1076,7 +1102,7 @@ namespace DungeonProto.DungeonGen.EditorTools
             using (new EditorGUI.DisabledScope(entrance))
             {
                 int picked = EditorGUILayout.Popup(new GUIContent("그룹",
-                    entrance ? "출입 소켓은 서로 다른 구역이 함께 쓰므로 공통에만 둡니다."
+                    entrance ? "출입구로 쓰이는 소켓은 서로 다른 구역이 함께 쓰므로 공통에만 둡니다."
                              : "공통: 모든 구역에서 고릅니다. 구역: 그 구역의 조각에서만 고릅니다. 바꾸면 소켓 파일이 그 그룹의 폴더로 옮겨집니다."), at, SocketGroupNames());
                 if (picked != at)
                 {
@@ -2117,44 +2143,10 @@ namespace DungeonProto.DungeonGen.EditorTools
             GUIUtility.ExitGUI();
         }
 
-        /// <summary>선택한 소켓의 역할, 등장, 상태에 따라 켤 것. 자리와 유형은 <see cref="DrawSelectedSocket"/> 이 그린다.</summary>
+        /// <summary>선택한 소켓의 등장, 상태에 따라 켤 것. 자리와 유형은 <see cref="DrawSelectedSocket"/> 이 그린다. 역할은 소켓 유형이 정한다 (소켓 탭).</summary>
         void DrawSocketValues(DungeonTile tile, bool live, TileSocket socket, List<SocketType> usable)
         {
             bool placed = live && PrefabUtility.IsPartOfPrefabInstance(tile);
-
-            // 역할
-            int role = socket.type.kind == SocketKind.Entrance ? 1 : (socket.alsoEntrance ? 2 : 0);
-            string roleSummary = DungeonGenLabels.SocketRoleNames[role] + (role == 2 && socket.entranceType != null ? " · " + socket.entranceType.Label : "");
-            if (Group("socket.role", "역할", roleSummary, role == 2, true))
-            {
-                using (new EditorGUI.DisabledScope(placed))
-                {
-                    Bold(role == 2);
-                    var roleRow = new FieldRow(new GUIContent("역할",
-                        "연결: 같은 구역의 조각과 잇습니다. 출입구: 다른 구역을 붙입니다. 둘 다: 연결 소켓이면서 출입구로도 쓰입니다 (한 번에 한 가지로만 쓰입니다)."));
-                    Bold(false);
-                    int pickedRole = GUI.Toolbar(roleRow.Rest, role, DungeonGenLabels.SocketRoleNames, EditorStyles.miniButton);
-                    if (pickedRole != role)
-                    {
-                        ChangeSocketRole(tile, live, socket, role, pickedRole, usable);
-                        GUIUtility.ExitGUI();
-                    }
-                    if (role == 2)
-                    {
-                        List<SocketType> entrances = usable.FindAll(t => t.kind == SocketKind.Entrance && GroupOf(t) == null);
-                        var names = new string[entrances.Count];
-                        for (int i = 0; i < names.Length; i++) names[i] = entrances[i].Label;
-                        int at = entrances.IndexOf(socket.entranceType);
-                        int pickedType = EditorGUILayout.Popup(new GUIContent("출입구 소켓", "출입구로 쓰일 때의 소켓입니다. 붙는 구역의 입구에 있는 같은 소켓과 만납니다."), at, names);
-                        if (pickedType != at && pickedType >= 0)
-                        {
-                            SocketType chosen = entrances[pickedType];
-                            SetSocket(tile, "출입구 소켓", (t, so) => so.entranceType = chosen, $"출입구 소켓을 바꿨습니다: {chosen.Label}.");
-                        }
-                    }
-                }
-                EditorGUILayout.Space(2f);
-            }
 
             // 등장
             bool appearChanged = socket.overrideChance || socket.required || socket.use != SocketUse.Any;
@@ -2261,64 +2253,6 @@ namespace DungeonProto.DungeonGen.EditorTools
                     if (!list.Contains(target.gameObject)) list.Add(target.gameObject);
                 });
             }
-        }
-
-        /// <summary>
-        /// 소켓의 역할을 바꾼다 (0 연결, 1 출입구, 2 둘 다). 연결과 둘 다 사이는 값만 바꾸고,
-        /// 출입구로 가거나 출입구에서 나올 때는 소켓을 그 종류의 소켓으로 바꾼다 (옆 소켓과 겹치면 바꾸지 않는다).
-        /// </summary>
-        void ChangeSocketRole(DungeonTile tile, bool live, TileSocket socket, int from, int to, List<SocketType> usable)
-        {
-            SocketType entrance = socket.alsoEntrance && socket.entranceType != null && usable.Contains(socket.entranceType)
-                ? socket.entranceType
-                : usable.Find(t => t.kind == SocketKind.Entrance && GroupOf(t) == null);
-            if (from != 1 && to == 0)
-            {
-                if (TileFactory.SetSocketValues(tile, selectedSocket, "소켓의 역할", (t, so) => so.alsoEntrance = false))
-                    AfterEdit(tile, "역할을 바꿨습니다: 연결.", false);
-                return;
-            }
-            if (to != 0 && entrance == null && from != 1)
-            {
-                paneMessage = "출입 소켓이 없습니다. 소켓 탭에서 먼저 만드세요.";
-                return;
-            }
-            if (from != 1 && to == 2)
-            {
-                if (TileFactory.SetSocketValues(tile, selectedSocket, "소켓의 역할", (t, so) => { so.alsoEntrance = true; so.entranceType = entrance; }))
-                    AfterEdit(tile, $"역할을 바꿨습니다: 둘 다 (출입구 소켓 {entrance.Label}).", false);
-                return;
-            }
-            if (!TileFactory.CanEditSocketList(tile))
-            {
-                paneMessage = PlacedSocketNote;
-                return;
-            }
-            if (from != 1)
-            {
-                // 연결, 둘 다 → 출입구: 출입 소켓으로 바꾼다
-                if (TileFactory.ChangeSocketType(tile, selectedSocket, entrance))
-                    FinishSocketEdit(tile, live, $"역할을 바꿨습니다: 출입구 ({entrance.Label}).");
-                else
-                    paneMessage = $"{entrance.Label}: 옆 소켓과 겹쳐 바꾸지 않았습니다.";
-                return;
-            }
-            // 출입구 → 연결, 둘 다: 연결 소켓으로 바꾸고, 둘 다면 쓰던 출입 소켓을 출입구 소켓으로 남긴다
-            SocketType was = socket.type;
-            SocketType connect = usable.Find(t => t.kind == SocketKind.Connect);
-            if (connect == null)
-            {
-                paneMessage = "연결 소켓이 없습니다. 소켓 탭에서 먼저 만드세요.";
-                return;
-            }
-            if (!TileFactory.ChangeSocketType(tile, selectedSocket, connect))
-            {
-                paneMessage = $"{connect.Label}: 옆 소켓과 겹쳐 바꾸지 않았습니다.";
-                return;
-            }
-            if (to == 2)
-                TileFactory.SetSocketValues(tile, selectedSocket, "소켓의 역할", (t, so) => { so.alsoEntrance = true; so.entranceType = was; });
-            FinishSocketEdit(tile, live, to == 2 ? $"역할을 바꿨습니다: 둘 다 (연결 소켓 {connect.Label})." : $"역할을 바꿨습니다: 연결 ({connect.Label}).");
         }
 
         // ───────── 조각 설명 ─────────
@@ -2463,7 +2397,7 @@ namespace DungeonProto.DungeonGen.EditorTools
                     }
                 }
             }
-            GUILayout.Label(socket.name + (socket.type != null ? " · " + socket.type.Label : ""), wrapMini);
+            GUILayout.Label(socket.name + (socket.type != null ? " · " + DungeonGenLabels.WithRole(socket.type) : ""), wrapMini);
             if (socket.type == null)
             {
                 GUILayout.Label("소켓 유형이 비어 있어 옮길 수 없습니다.", wrapMini);
@@ -2481,8 +2415,8 @@ namespace DungeonProto.DungeonGen.EditorTools
             if (editable && typeAt >= 0 && usable.Count > 1)
             {
                 var typeNames = new string[usable.Count];
-                for (int i = 0; i < typeNames.Length; i++) typeNames[i] = usable[i].Label;
-                int picked = EditorGUILayout.Popup("소켓", typeAt, typeNames);
+                for (int i = 0; i < typeNames.Length; i++) typeNames[i] = DungeonGenLabels.WithRole(usable[i]);
+                int picked = EditorGUILayout.Popup(new GUIContent("소켓", "역할(연결, 출입, 겸용)은 소켓 탭에서 소켓을 만들 때 정합니다."), typeAt, typeNames);
                 if (picked != typeAt)
                 {
                     if (TileFactory.ChangeSocketType(tile, selectedSocket, usable[picked]))
@@ -2675,7 +2609,7 @@ namespace DungeonProto.DungeonGen.EditorTools
                 return;
             }
             var names = new string[usable.Count];
-            for (int i = 0; i < names.Length; i++) names[i] = usable[i].Label;
+            for (int i = 0; i < names.Length; i++) names[i] = DungeonGenLabels.WithRole(usable[i]);
             addType = EditorGUILayout.Popup("소켓", Mathf.Clamp(addType, 0, names.Length - 1), names);
             addEdge = (TileEdge)EditorGUILayout.Popup("벽", (int)addEdge, DungeonGenLabels.EdgeNames);
             int topLevel = tile.IsOldFormat ? TileFactory.MaxLevels - 1 : Mathf.Max(0, tile.levels - 1);

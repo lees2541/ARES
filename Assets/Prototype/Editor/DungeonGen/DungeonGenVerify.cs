@@ -54,6 +54,8 @@ namespace DungeonProto.DungeonGen.EditorTools
         const string TempSocketCode = "VerifySock";
         /// <summary>소켓 그룹 점검이 만드는 소켓. 점검 도중에 공통 폴더로 옮겨졌다가 돌아온다.</summary>
         const string GroupSocketCode = "VerifyGroup";
+        /// <summary>겸용 소켓 점검이 만드는 공통 소켓.</summary>
+        const string DualSocketCode = "VerifyDual";
 
         static StringBuilder report;
         static int failures;
@@ -499,31 +501,40 @@ namespace DungeonProto.DungeonGen.EditorTools
             TileFactory.SetValues(tile, "점검", t => { t.minOpenSockets = 0; t.maxOpenSockets = 0; t.maxCount = 0; });
             tile = Reload(tile, path);
 
-            // 겸용 소켓과 소켓의 값
-            bool dual = TileFactory.SetSocketValues(tile, 0, "점검", (t, so) =>
+            // 겸용 소켓과 소켓의 값. 역할(연결, 출입구, 겸용)은 소켓을 만들 때 소켓 유형에 정한다
+            SocketType dualType = DungeonGenProject.CreateSocket("검사 겸용 소켓", DualSocketCode, SocketKind.Connect, 2f, 2.6f, new Color(1f, 0.4f, 1f, 0.4f), null, true);
+            Check(dualType != null && dualType.kind == SocketKind.Connect && dualType.IsDual && dualType.IsConnect && dualType.IsEntrance,
+                "겸용 소켓: 연결과 출입구를 모두 켠 소켓이 만들어진다");
+            Check(dualType != null && File.ReadAllText(AssetDatabase.GetAssetPath(dualType)).Contains("alsoEntrance: 1"), "겸용 소켓: 소켓 파일에 겸용이 적힌다");
+            Check(door.IsConnect && !door.IsEntrance && !door.IsDual && entrance.IsEntrance && !entrance.IsConnect && !entrance.IsDual,
+                "겸용 소켓: 연결 소켓과 출입 소켓은 한 가지 역할만 한다");
+            Check(DungeonGenProject.CreateSocket("검사 겸용 구역", DualSocketCode + "Zone", SocketKind.Connect, 2f, 2.6f, Color.magenta, zone, true) == null,
+                "겸용 소켓: 구역 그룹으로는 만들지 않는다");
+            Check(!DungeonGenProject.CanMoveSocket(dualType, zone, out string dualWhy) && dualWhy.Contains("공통"), "겸용 소켓: 구역 그룹으로 옮길 수 없다");
+
+            bool swapped = TileFactory.ChangeSocketType(tile, 0, dualType);
+            bool valued = TileFactory.SetSocketValues(tile, 0, "점검", (t, so) =>
             {
-                so.alsoEntrance = true; so.entranceType = entrance; so.overrideChance = true; so.chance = 0.25f; so.required = true; so.use = SocketUse.NotOnMainPath;
+                so.overrideChance = true; so.chance = 0.25f; so.required = true; so.use = SocketUse.NotOnMainPath;
                 Transform target = t.transform.Find(TileFactory.GeometryName + "/Floor");
                 if (target != null) so.showWhenLinked.Add(target.gameObject);
             });
             tile = Reload(tile, path);
             TileSocket first = tile.Sockets[0];
-            Check(dual && first.IsDual && first.ActsAsConnect && first.ActsAsEntrance && first.EntranceType == entrance, "겸용 소켓: 연결 소켓이 출입구로도 쓰이게 저장된다");
+            Check(swapped && valued && first.type == dualType && first.IsDual && first.ActsAsConnect && first.ActsAsEntrance && first.EntranceType == dualType,
+                "겸용 소켓: 조각에 놓으면 연결 소켓이면서 출입구로도 쓰인다");
             Check(Mathf.Approximately(first.Chance, 0.25f) && first.required && first.use == SocketUse.NotOnMainPath, "소켓 속성: 확률, 필수 연결, 쓰임 제한이 저장된다");
             Check(first.showWhenLinked.Count == 1 && TileFactory.PathInTile(tile, first.showWhenLinked[0].transform) == TileFactory.GeometryName + "/Floor",
                 "소켓 속성: 이어졌을 때 켤 물체가 조각 안의 물체로 저장된다");
             Check(TileFactory.ToggleCandidates(tile).Contains(TileFactory.GeometryName + "/Floor"), "소켓 속성: 켤 물체의 후보에 조각 안의 물체가 나온다");
             ExpectNoErrors(TileValidator.Validate(tile), "겸용 소켓: 방 조각에 두어도 오류가 아니다");
-            Check(!tile.Sockets[1].IsDual && !tile.Sockets[1].overrideChance && Mathf.Approximately(tile.Sockets[1].Chance, door.defaultChance), "소켓 속성: 다른 소켓은 그대로다 (소켓의 기본 확률)");
-            TileFactory.SetSocketValues(tile, 0, "점검", (t, so) => so.entranceType = door);
+            Check(!tile.Sockets[1].IsDual && !tile.Sockets[1].ActsAsEntrance && tile.Sockets[1].EntranceType == null
+                && !tile.Sockets[1].overrideChance && Mathf.Approximately(tile.Sockets[1].Chance, door.defaultChance), "소켓 속성: 다른 소켓은 그대로다 (연결 소켓, 소켓의 기본 확률)");
+            bool back = TileFactory.ChangeSocketType(tile, 0, door);
             tile = Reload(tile, path);
-            ExpectError(tile, "출입 소켓이 아닙니다", "겸용 소켓: 출입구 소켓이 출입 소켓이 아니면 오류");
-            TileFactory.SetSocketValues(tile, 0, "점검", (t, so) => so.entranceType = null);
-            tile = Reload(tile, path);
-            ExpectError(tile, "비어 있습니다", "겸용 소켓: 출입구 소켓이 비어 있으면 오류");
-            TileFactory.SetSocketValues(tile, 0, "점검", (t, so) => so.alsoEntrance = false);
-            tile = Reload(tile, path);
-            Check(!tile.Sockets[0].IsDual && tile.Sockets[0].entranceType == null, "겸용 소켓: 끄면 출입구 소켓도 비운다");
+            Check(back && !tile.Sockets[0].IsDual && tile.Sockets[0].required && Mathf.Approximately(tile.Sockets[0].Chance, 0.25f),
+                "겸용 소켓: 연결 소켓으로 바꾸면 겸용이 아니고, 소켓마다 정한 값은 남는다");
+            Check(dualType != null && DungeonGenProject.DeleteSocket(dualType), "겸용 소켓: 쓰는 조각이 없으면 지워진다");
 
             // 소켓(유형)의 값 검사. 함께 쓰는 소켓 파일은 저장하지 않고 값만 잠깐 바꿔 본다
             int minLinks = door.minLinks, maxLinks = door.maxLinks;
@@ -1188,6 +1199,9 @@ namespace DungeonProto.DungeonGen.EditorTools
             mine.kind = SocketKind.Entrance;
             Check(TileValidator.ValidateSocket(mine).Exists(i => i.level == IssueLevel.Error && i.message.Contains("공통")), "소켓 그룹: 구역 그룹에 출입 소켓이 있으면 오류가 난다");
             mine.kind = SocketKind.Connect;
+            mine.alsoEntrance = true;
+            Check(TileValidator.ValidateSocket(mine).Exists(i => i.level == IssueLevel.Error && i.message.Contains("겸용") && i.message.Contains("공통")), "소켓 그룹: 구역 그룹에 겸용 소켓이 있으면 오류가 난다");
+            mine.alsoEntrance = false;
 
             // 던전 전체 검사는 이 던전의 구역 그룹 소켓을 본다
             mine.blockerPrefab = null;
@@ -1279,7 +1293,7 @@ namespace DungeonProto.DungeonGen.EditorTools
                 if (AssetDatabase.IsValidFolder(dungeonFolder)) AssetDatabase.DeleteAsset(dungeonFolder);
             }
             if (AssetDatabase.IsValidFolder(tempAssets)) AssetDatabase.DeleteAsset(tempAssets);
-            foreach (string socketCode in new[] { TempSocketCode, GroupSocketCode })
+            foreach (string socketCode in new[] { TempSocketCode, GroupSocketCode, DualSocketCode })
             {
                 foreach (string file in new[] { "Socket_" + socketCode + ".prefab", "Socket_" + socketCode + "_Mat.mat", "Blocker_" + socketCode + ".prefab", socketCode + ".asset" })
                 {
