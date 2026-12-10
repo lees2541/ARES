@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.IO;
+using System.Reflection;
 using UnityEditor;
 using UnityEditorInternal;
 using UnityEngine;
@@ -8,7 +9,8 @@ namespace DungeonProto.DungeonGen.EditorTools
 {
     /// <summary>
     /// 관리 창의 화면을 그림 파일로 남긴다 (Logs/DungeonGen/window_*.png). 화면을 보여 주며 확인받을 때 쓴다.
-    /// 임시 던전을 만들어 창을 채운 뒤 찍고 지운다. 창이 화면에 보여야 하므로 창 없는(batchmode) 에디터에서는 쓸 수 없다.
+    /// 임시 던전을 만들어 창을 채운 뒤 찍고 지운다. 창이 그려져야 하므로 창 없는(batchmode) 에디터에서는 쓸 수 없다.
+    /// 그림은 화면이 아니라 창에서 바로 읽는다. 다른 프로그램의 창이 위를 덮고 있어도 관리 창만 찍힌다 (창 위쪽의 탭 줄은 찍히지 않는다).
     /// <c>-executeMethod DungeonProto.DungeonGen.EditorTools.DungeonGenCapture.RunFromCommandLine</c>
     /// </summary>
     public static class DungeonGenCapture
@@ -194,12 +196,64 @@ namespace DungeonProto.DungeonGen.EditorTools
             Rect r = target.position;
             float ppp = EditorGUIUtility.pixelsPerPoint;
             int w = Mathf.RoundToInt(r.width * ppp), h = Mathf.RoundToInt(r.height * ppp);
-            Color[] pixels = InternalEditorUtility.ReadScreenPixel(r.position * ppp, w, h);
-            var tex = new Texture2D(w, h, TextureFormat.RGB24, false);
-            tex.SetPixels(pixels);
-            tex.Apply();
+            Texture2D tex = GrabWindow(target, w, h);
+            if (tex == null)
+            {
+                // 창에서 바로 읽지 못하면 화면에서 읽는다. 이때는 다른 창이 위를 덮고 있으면 그 창이 찍힌다
+                Debug.LogWarning("관리 창 화면 찍기: 창에서 바로 읽지 못해 화면에서 읽는다 (" + file + ")");
+                tex = new Texture2D(w, h, TextureFormat.RGB24, false);
+                tex.SetPixels(InternalEditorUtility.ReadScreenPixel(r.position * ppp, w, h));
+                tex.Apply();
+            }
             File.WriteAllBytes("Logs/DungeonGen/" + file, tex.EncodeToPNG());
             Object.DestroyImmediate(tex);
+        }
+
+        /// <summary>
+        /// 창이 그린 그림을 창에서 바로 읽는다 (에디터 안쪽의 GUIView.GrabPixels). 화면을 읽는 것이 아니라서
+        /// 다른 프로그램의 창이 위를 덮고 있어도 관리 창만 찍힌다. 읽을 수 없으면 null.
+        /// </summary>
+        static Texture2D GrabWindow(EditorWindow target, int w, int h)
+        {
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+            object view = typeof(EditorWindow).GetField("m_Parent", flags)?.GetValue(target);
+            MethodInfo grab = null;
+            for (System.Type t = view?.GetType(); t != null && grab == null; t = t.BaseType)
+                grab = t.GetMethod("GrabPixels", flags | BindingFlags.DeclaredOnly, null, new[] { typeof(RenderTexture), typeof(Rect) }, null);
+            if (grab == null) return null;
+
+            var rt = new RenderTexture(w, h, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
+            RenderTexture before = RenderTexture.active;
+            try
+            {
+                rt.Create();
+                grab.Invoke(view, new object[] { rt, new Rect(0f, 0f, w, h) });
+                RenderTexture.active = rt;
+                var tex = new Texture2D(w, h, TextureFormat.RGB24, false);
+                tex.ReadPixels(new Rect(0f, 0f, w, h), 0, 0);
+                if (SystemInfo.graphicsUVStartsAtTop)
+                {
+                    // 이렇게 읽은 그림은 위아래가 뒤집혀 있다 (Direct3D 에서 확인). 줄을 거꾸로 놓는다
+                    Color32[] pixels = tex.GetPixels32();
+                    var flipped = new Color32[pixels.Length];
+                    for (int y = 0; y < h; y++)
+                        System.Array.Copy(pixels, y * w, flipped, (h - 1 - y) * w, w);
+                    tex.SetPixels32(flipped);
+                }
+                tex.Apply();
+                return tex;
+            }
+            catch (System.Exception e)
+            {
+                Debug.LogWarning("관리 창 화면 찍기: 창에서 바로 읽지 못했다. " + e.Message);
+                return null;
+            }
+            finally
+            {
+                RenderTexture.active = before;
+                rt.Release();
+                Object.DestroyImmediate(rt);
+            }
         }
 
         static void Cleanup()
