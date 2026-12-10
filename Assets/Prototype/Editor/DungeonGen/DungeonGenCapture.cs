@@ -27,6 +27,7 @@ namespace DungeonProto.DungeonGen.EditorTools
         static int step;
         static double next;
         static bool exitWhenDone;
+        static bool thenPlayCheck;
 
         /// <summary>
         /// 명령줄에 <c>-dungeonGenCaptureAt x,y</c> 를 주면 창을 그 자리에 놓는다. 누가 그 PC 를 쓰는 중이면 그 사람의 마우스가 창에 닿아
@@ -46,6 +47,30 @@ namespace DungeonProto.DungeonGen.EditorTools
                     WindowRect = new Rect(x, y, WindowRect.width, WindowRect.height);
             }
             Run();
+        }
+
+        /// <summary>
+        /// 에디터를 한 번만 열고 확인 세 가지를 이어서 돌린다: 자체 검사(report.txt), 화면 찍기(window_*.png 와 *check.txt), Play 확인(playcheck.txt).
+        /// 확인마다 에디터를 따로 띄우면 그 PC 를 쓰는 사람의 화면에 창이 여러 번 떴다 닫힌다. 창이 있는 에디터로 돌린다. 끝나면 에디터가 닫힌다.
+        /// <c>-executeMethod DungeonProto.DungeonGen.EditorTools.DungeonGenCapture.RunAllFromCommandLine -dungeonGenCaptureAt x,y</c>
+        /// </summary>
+        public static void RunAllFromCommandLine()
+        {
+            try { DungeonGenVerify.Run(); }
+            catch (System.Exception e) { Debug.LogException(e); }
+            thenPlayCheck = true;
+            RunFromCommandLine();
+        }
+
+        /// <summary>화면 찍기가 끝난 뒤. 이어서 돌리는 중이면 Play 확인으로 넘어가고(끝나면 Play 확인이 에디터를 닫는다), 아니면 에디터를 닫는다.</summary>
+        static void Finished(int exitCode)
+        {
+            if (thenPlayCheck)
+            {
+                thenPlayCheck = false;
+                DungeonGenPlayCheck.RunFromCommandLine();
+            }
+            else if (exitWhenDone) EditorApplication.Exit(exitCode);
         }
 
         public static void Run()
@@ -137,7 +162,7 @@ namespace DungeonProto.DungeonGen.EditorTools
                         window.Close();
                         Cleanup();
                         Debug.Log("관리 창 화면을 Logs/DungeonGen 에 저장했다.");
-                        if (exitWhenDone) EditorApplication.Exit(0);
+                        Finished(0);
                         break;
                 }
             }
@@ -145,8 +170,9 @@ namespace DungeonProto.DungeonGen.EditorTools
             {
                 EditorApplication.update -= Tick;
                 Debug.LogException(e);
+                File.WriteAllText("Logs/DungeonGen/capturecheck.txt", "FAIL  the capture stopped at step " + (step - 1) + ": " + e.GetType().Name + ": " + e.Message + "\n");
                 Cleanup();
-                if (exitWhenDone) EditorApplication.Exit(1);
+                Finished(1);
             }
         }
 
