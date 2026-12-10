@@ -18,7 +18,7 @@ MonoBehaviour:
   color: {r: 0.95, g: 0.8, b: 0.3, a: 1}
   minEntrances: 1
   maxEntrances: 1
-  edgeOnly: 0
+  edgeOnly: 1
   relatedZones: []
   maxTilesBetweenRelated: 6
   tileCountMin: 6
@@ -29,4 +29,7 @@ MonoBehaviour:
   branchDepthMax: 3
   straightness: 0.5
   loopChance: 0.7
-  tiles: []
+  tiles:
+  - tile: {fileID: 4822007151081757009, guid: 03069e08a0c24624c925047e0735c008, type: 3}
+    mainWeight: 1
+    branchWeight: 1
