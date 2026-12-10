@@ -38,6 +38,10 @@ namespace DungeonProto.DungeonGen
         [Tooltip("화면에 보이는 이름")]
         public string displayName;
 
+        [Tooltip("이 조각이 어떤 곳인지 적는 짧은 설명. 관리 창의 조각 표와 던전 미리보기에 보인다. 생성 결과에는 영향이 없다.")]
+        [TextArea(2, 4)]
+        public string description;
+
         public TileKind kind = TileKind.Room;
 
         [Tooltip("겉 크기(칸). x는 가로(+X), y는 세로(+Z).")]

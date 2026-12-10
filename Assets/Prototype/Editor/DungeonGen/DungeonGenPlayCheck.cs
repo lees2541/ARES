@@ -21,10 +21,10 @@ namespace DungeonProto.DungeonGen.EditorTools
         const string ReportKey = "DungeonGen.PlayCheck.Report";
         const string FailKey = "DungeonGen.PlayCheck.Failures";
         const string OutFolder = "Logs/DungeonGen";
-        const string ScenePath = DungeonGenProject.LocalRoot + "/PlayCheck.unity";
+        internal const string ScenePath = DungeonGenProject.LocalRoot + "/PlayCheck.unity";
         const int Seed = 20261210;
 
-        static double phaseStart;
+        static double phaseStart, lastWalkTick;
         static Vector3 walkFrom;
         static bool walking;
         // 시험 씬을 새로 열면(NewSceneMode.Single) Unity 가 쓰지 않는 에셋을 내린다. 지역 변수만 가리키는 에셋도 내려가
@@ -99,18 +99,26 @@ namespace DungeonProto.DungeonGen.EditorTools
                         Check(walker != null, "시작 지점에 확인용 이동이 놓인다");
                         if (walker == null || root == null) { EndPlay(); return; }
                         var controller = walker.GetComponent<CharacterController>();
+                        // 바닥을 직접 눌러 보고 닿는지 본다. isGrounded 는 마지막 Move 가 바닥에 닿았을 때만 참이다. Play 가 느리게 돌면
+                        // 3초를 기다려도 확인용 이동이 아직 내려앉지 않았을 수 있다. 그 PC 를 누가 쓰는 중일 때 3초에 세 프레임만 돈 적이 있다
+                        // (에디터 창이 앞에 있지 않아서로 보인다)
+                        controller.Move(Vector3.down * 0.5f);
                         Check(Mathf.Abs(walker.transform.position.y - root.startPosition.y) < 0.6f && controller.isGrounded,
                             $"바닥 위에 서 있다 (높이 차 {walker.transform.position.y - root.startPosition.y:0.00} m)");
                         var camera = walker.GetComponentInChildren<Camera>();
                         if (camera != null) Render(camera, 1280, 720, OutFolder + "/play_view.png");
                         walkFrom = walker.transform.position;
                         walking = true;
-                        phaseStart = EditorApplication.timeSinceStartup;
+                        phaseStart = lastWalkTick = EditorApplication.timeSinceStartup;
                         return;
                     }
                     if (walker == null) { Check(false, "걷는 중에 확인용 이동이 사라졌다"); EndPlay(); return; }
                     // 앞으로 2초 걷는다 (입력 대신 이동을 직접 부른다. 충돌과 바닥을 확인하려는 것이다)
-                    walker.GetComponent<CharacterController>().Move((walker.transform.forward * 4f + Vector3.down * 2f) * Time.deltaTime);
+                    // 프레임 시간이 아니라 실제로 흐른 시간만큼 옮긴다. Play 가 느리게 돌아도 2초에 걷는 거리가 같게
+                    double now = EditorApplication.timeSinceStartup;
+                    float step = Mathf.Clamp((float)(now - lastWalkTick), 0f, 0.5f);
+                    lastWalkTick = now;
+                    walker.GetComponent<CharacterController>().Move((walker.transform.forward * 4f + Vector3.down * 2f) * step);
                     if (elapsed < 2.0) return;
                     Vector3 moved = walker.transform.position - walkFrom;
                     Check(new Vector2(moved.x, moved.z).magnitude > 1f && Mathf.Abs(moved.y) < 0.6f,

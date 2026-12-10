@@ -116,6 +116,25 @@ namespace DungeonProto.DungeonGen.EditorTools
         }
 
         /// <summary>
+        /// 던전을 지우기 전에 부른다: 이 던전으로 만든 맵을 열린 씬에서 지우고, 가져온 것이 이 던전이면 다시 만들지 않게 한다.
+        /// 다른 던전을 가져온 것은 그대로 둔다.
+        /// </summary>
+        public static void Forget(DungeonDefinition dungeon)
+        {
+            if (dungeon == null) return;
+            if (HasImport && Dungeon == dungeon)
+            {
+                Clear();
+                return;
+            }
+            foreach (GeneratedDungeon root in Resources.FindObjectsOfTypeAll<GeneratedDungeon>())
+            {
+                if (root == null || EditorUtility.IsPersistent(root)) continue;
+                if (root.dungeon == dungeon) Object.DestroyImmediate(root.gameObject);
+            }
+        }
+
+        /// <summary>
         /// 씬에 던전을 만든다 (어디에 가져왔는지는 기록하지 않는다. 자체 점검도 이것을 쓴다).
         /// 편집 중에 만든 것에는 "저장하지 않음" 표시를 붙여 씬 파일에 들어가지 않게 한다.
         /// </summary>

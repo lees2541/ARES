@@ -231,6 +231,84 @@ namespace DungeonProto.DungeonGen.EditorTools
             AssetDatabase.SaveAssets();
         }
 
+        /// <summary>던전 폴더 안의 조각 프리팹 수 (구역의 목록에 없는 것도 센다). 던전을 지울 때 무엇이 함께 지워지는지 알리는 데 쓴다.</summary>
+        public static int TileCountIn(DungeonDefinition dungeon)
+        {
+            if (dungeon == null) return 0;
+            string prefix = DungeonFolder(dungeon) + "/";
+            int count = 0;
+            foreach (DungeonTile tile in AllTiles())
+                if (AssetDatabase.GetAssetPath(tile).StartsWith(prefix)) count++;
+            return count;
+        }
+
+        /// <summary>
+        /// 던전을 폴더째 지울 수 있는지 본다. 던전 설정 파일이 던전 폴더(&lt;루트&gt;/Dungeons/&lt;던전&gt;/) 바로 안에 있을 때만 된다.
+        /// 파일이 다른 자리로 옮겨져 있으면 그 폴더에 무엇이 더 들어 있는지 알 수 없으므로 지우지 않는다.
+        /// </summary>
+        public static bool CanDeleteDungeon(DungeonDefinition dungeon, out string reason)
+        {
+            reason = "";
+            if (dungeon == null || !EditorUtility.IsPersistent(dungeon)) { reason = "던전 설정 파일을 찾지 못했습니다."; return false; }
+            string folder = DungeonFolder(dungeon);
+            string parent = Path.GetDirectoryName(folder).Replace('\\', '/');
+            if (parent != DungeonsFolder && parent != LocalRoot + "/Dungeons")
+            {
+                reason = "던전 설정 파일이 던전 폴더 밖에 있습니다: " + AssetDatabase.GetAssetPath(dungeon) + "\n" +
+                         "던전 폴더(Dungeons/<던전>/) 바로 안에 있는 던전만 삭제할 수 있습니다.";
+                return false;
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// 던전을 지운다: 던전 폴더를 통째로 휴지통으로 보낸다 (던전 설정, 구역 설정, 조각 프리팹).
+        /// 이 던전의 조각이나 구역을 다른 던전의 구역이 쓰고 있었으면 그 목록에서 뺀다. 씬에 가져온 이 던전의 맵도 지운다.
+        /// 지울 수 없는 자리에 있거나(<see cref="CanDeleteDungeon"/>) 지우지 못하면 false.
+        /// </summary>
+        public static bool DeleteDungeon(DungeonDefinition dungeon)
+        {
+            if (!CanDeleteDungeon(dungeon, out _)) return false;
+            string folder = DungeonFolder(dungeon);
+            string prefix = folder + "/";
+
+            // 폴더를 지운 뒤에는 목록의 줄이 무엇이었는지 가릴 수 없으므로, 다른 던전이 쓰던 것을 먼저 찾아 둔다
+            var tileUses = new List<KeyValuePair<ZoneDefinition, ZoneTileEntry>>();
+            var zoneUses = new List<KeyValuePair<ZoneDefinition, ZoneDefinition>>();
+            foreach (DungeonDefinition other in Dungeons())
+            {
+                if (other == dungeon) continue;
+                foreach (ZoneDefinition zone in Zones(other))
+                {
+                    if (AssetDatabase.GetAssetPath(zone).StartsWith(prefix)) continue;
+                    foreach (ZoneTileEntry e in zone.tiles)
+                        if (e != null && e.tile != null && AssetDatabase.GetAssetPath(e.tile).StartsWith(prefix))
+                            tileUses.Add(new KeyValuePair<ZoneDefinition, ZoneTileEntry>(zone, e));
+                    foreach (ZoneDefinition related in zone.relatedZones)
+                        if (related != null && AssetDatabase.GetAssetPath(related).StartsWith(prefix))
+                            zoneUses.Add(new KeyValuePair<ZoneDefinition, ZoneDefinition>(zone, related));
+                }
+            }
+
+            PrefabStage stage = PrefabStageUtility.GetCurrentPrefabStage();
+            if (stage != null && stage.assetPath.StartsWith(prefix)) UnityEditor.SceneManagement.StageUtility.GoToMainStage();
+            DungeonSceneImport.Forget(dungeon);
+
+            if (!AssetDatabase.MoveAssetToTrash(folder)) return false;
+            foreach (KeyValuePair<ZoneDefinition, ZoneTileEntry> pair in tileUses)
+            {
+                pair.Key.tiles.Remove(pair.Value);
+                EditorUtility.SetDirty(pair.Key);
+            }
+            foreach (KeyValuePair<ZoneDefinition, ZoneDefinition> pair in zoneUses)
+            {
+                pair.Key.relatedZones.Remove(pair.Value);
+                EditorUtility.SetDirty(pair.Key);
+            }
+            AssetDatabase.SaveAssets();
+            return true;
+        }
+
         /// <summary>
         /// 조각을 지운다: 프리팹 파일을 휴지통으로 보내고, 이 조각이 올라 있던 모든 구역의 조각 목록에서 뺀다.
         /// "기존 프리팹 등록"으로 조각에 담아 둔 원본 프리팹은 남는다. 프리팹 에셋이 아니거나 지우지 못하면 false.

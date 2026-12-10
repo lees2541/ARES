@@ -15,11 +15,13 @@ namespace DungeonProto.DungeonGen.EditorTools
     /// 오른쪽의 조각 미리보기에서 소켓을 끌어 벽을 따라 옮긴다 (손으로 옮기면 규격에서 벗어나기 쉬워서, PM 2026-12-10).
     /// 창의 글은 문서 말투가 아니라 UI 문구로 쓴다: 짧은 합니다체, 버튼은 하는 일, 확인 창의 제목은 물음 (PM 2026-12-10).
     /// "던전 설정" 탭에서 생성 설정을 고치고, "씬에 가져오기" 탭에서 고른 씬에 던전을 만들어 Play 로 걸어 본다.
-    /// 지금 쓰는 것만 창에 둔다 (PM 2026-12-09). Play 없이 보는 미리보기(테스트 버튼)와 규모 조절은 아직 없어서 창에 두지 않았다.
+    /// "미리보기" 탭은 씬에 놓지 않고 배치만 계산해 미니맵처럼 보여 준다 (그리는 코드는 DungeonGenWindowPreview.cs).
+    /// 지금 쓰는 것만 창에 둔다 (PM 2026-12-09). 규모 조절은 아직 없어서 창에 두지 않았다.
     /// </summary>
-    public class DungeonGenWindow : EditorWindow
+    public partial class DungeonGenWindow : EditorWindow
     {
-        static readonly string[] TabNames = { "구역과 조각", "소켓", "던전 설정", "씬에 가져오기" };
+        const int TabZones = 0, TabSockets = 1, TabDungeon = 2, TabPreview = 3, TabImport = 4;
+        static readonly string[] TabNames = { "구역과 조각", "소켓", "던전 설정", "미리보기", "씬에 가져오기" };
         static readonly ZoneType[] ZoneTypes = { ZoneType.Base, ZoneType.Theme, ZoneType.Special };
         static readonly Color SelectedColor = new Color(0.24f, 0.48f, 0.9f, 0.45f);
 
@@ -60,6 +62,14 @@ namespace DungeonProto.DungeonGen.EditorTools
         float dragAlong;
         bool dragMoved, dragBlocked;
         string paneMessage = "";
+
+        // 조각 설명: 적는 동안에는 여기에 두고, 칸을 벗어나거나 다른 조각을 고르면 저장한다 (글자마다 프리팹을 저장하지 않게)
+        const string DescriptionControl = "DungeonGenTileDescription";
+        DungeonTile descriptionOwner;
+        string descriptionText = "";
+        bool descriptionDirty, descriptionCommit;
+        Rect descriptionScreenRect;
+
         /// <summary>미리보기에 그린 소켓 막대의 가운데 (창 기준 좌표). 화면을 찍는 스크립트가 끌기를 흉내 낼 때 쓴다.</summary>
         [System.NonSerialized] public Vector2[] SocketPointsInWindow = new Vector2[0];
 
@@ -73,7 +83,7 @@ namespace DungeonProto.DungeonGen.EditorTools
         bool issuesRan;
         SerializedObject zoneSO, socketSO, dungeonSO;
 
-        GUIStyle wrapMini, rowButton, paneTitle;
+        GUIStyle wrapMini, rowButton, paneTitle, wrapArea;
         Texture iconError, iconWarning, iconInfo, iconOk;
 
         [MenuItem("Tools/Dungeon Prototype/Map Generator Manager")]
@@ -85,8 +95,15 @@ namespace DungeonProto.DungeonGen.EditorTools
             w.Show();
         }
 
-        void OnEnable() => Reload();
+        void OnEnable()
+        {
+            wantsMouseMove = true; // 던전 미리보기에서 마우스를 올린 조각을 알려 주려고
+            Reload();
+        }
+
         void OnFocus() => Reload();
+        void OnLostFocus() => CommitDescription();
+        void OnDisable() => CommitDescription();
         void OnProjectChange() { Reload(); Repaint(); }
         void OnSelectionChange() => Repaint();
 
@@ -104,6 +121,7 @@ namespace DungeonProto.DungeonGen.EditorTools
             if (socket == null || !sockets.Contains(socket)) socket = sockets.Count > 0 ? sockets[0] : null;
             socketUsage = socket != null ? DungeonGenProject.TilesUsing(socket) : new List<KeyValuePair<DungeonTile, int>>();
             RefreshTileStatus();
+            previewEpoch++; // 조각이나 설정 파일이 바뀌었을 수 있으니 던전 미리보기를 다시 계산하게 한다
         }
 
         void RefreshTileStatus()
@@ -199,7 +217,8 @@ namespace DungeonProto.DungeonGen.EditorTools
         {
             if (wrapMini != null) return;
             wrapMini = new GUIStyle(EditorStyles.miniLabel) { wordWrap = true };
-            rowButton = new GUIStyle(EditorStyles.label) { alignment = TextAnchor.MiddleLeft };
+            rowButton = new GUIStyle(EditorStyles.label) { alignment = TextAnchor.MiddleLeft, richText = true, clipping = TextClipping.Clip };
+            wrapArea = new GUIStyle(EditorStyles.textArea) { wordWrap = true };
             paneTitle = new GUIStyle(EditorStyles.boldLabel);
             iconError = EditorGUIUtility.FindTexture("console.erroricon.sml");
             iconWarning = EditorGUIUtility.FindTexture("console.warnicon.sml");
@@ -235,14 +254,22 @@ namespace DungeonProto.DungeonGen.EditorTools
                 return;
             }
 
+            HandleDescriptionEvents();
+
             int tabBefore = tab;
             tab = GUILayout.Toolbar(Mathf.Clamp(tab, 0, TabNames.Length - 1), TabNames, GUILayout.Height(24f));
-            if (tab != tabBefore) issuesRan = false; // 다른 탭에서 본 검사 결과를 남겨 두지 않는다
-            if (tab == 2) { DrawDungeonTab(); return; }
-            if (tab == 3) { DrawImportTab(); return; }
+            if (tab != tabBefore)
+            {
+                issuesRan = false; // 다른 탭에서 본 검사 결과를 남겨 두지 않는다
+                CommitDescription();
+                GUI.FocusControl(null);
+            }
+            if (tab == TabDungeon) { DrawDungeonTab(); return; }
+            if (tab == TabPreview) { DrawPreviewTab(); return; }
+            if (tab == TabImport) { DrawImportTab(); return; }
             using (new EditorGUILayout.HorizontalScope())
             {
-                if (tab == 0) DrawZonesTab();
+                if (tab == TabZones) DrawZonesTab();
                 else DrawSocketsTab();
                 DrawRightPane();
             }
@@ -289,6 +316,15 @@ namespace DungeonProto.DungeonGen.EditorTools
                 }
                 GUILayout.FlexibleSpace();
                 showNewDungeon = GUILayout.Toggle(showNewDungeon, "새 던전", EditorStyles.toolbarButton, GUILayout.Width(60f));
+                using (new EditorGUI.DisabledScope(dungeon == null || EditorApplication.isPlayingOrWillChangePlaymode))
+                {
+                    if (GUILayout.Button(new GUIContent("던전 삭제", "선택한 던전의 폴더를 휴지통으로 보냅니다. 구역과 조각도 함께 삭제됩니다."),
+                        EditorStyles.toolbarButton, GUILayout.Width(70f)))
+                    {
+                        DeleteDungeon(dungeon);
+                        GUIUtility.ExitGUI();
+                    }
+                }
             }
             if (showNewDungeon && dungeon != null)
             {
@@ -546,7 +582,26 @@ namespace DungeonProto.DungeonGen.EditorTools
                     Rect nameRect = GUILayoutUtility.GetRect(GUIContent.none, rowButton, GUILayout.MinWidth(150f), GUILayout.Height(18f));
                     if (tile == tileAsset) EditorGUI.DrawRect(nameRect, SelectedColor);
                     string shown = string.IsNullOrEmpty(tile.displayName) ? tile.name : tile.displayName + "  (" + tile.name + ")";
-                    if (GUI.Button(nameRect, shown, rowButton))
+                    // 설명이 있으면 이름 뒤에 첫 줄을 흐리게 붙이고, 마우스를 올리면 전부 보여 준다
+                    string note = FirstLine(tile.description);
+                    var nameContent = new GUIContent(shown, string.IsNullOrEmpty(tile.description) ? "" : tile.description);
+                    if (note.Length > 0)
+                    {
+                        // 칸을 넘으면 설명의 끝을 말줄임표로 줄인다 (그냥 두면 글자 중간에서 끊긴다). 다 줄여도 안 들어가면 이름만 둔다
+                        string Composed(string text) => shown + "  <color=#9a9a9a>· " + text + "</color>";
+                        nameContent.text = Composed(note);
+                        if (Event.current.type == EventType.Repaint && rowButton.CalcSize(nameContent).x > nameRect.width)
+                        {
+                            string cut = note;
+                            do
+                            {
+                                cut = cut.Substring(0, cut.Length - 1);
+                                nameContent.text = cut.Length > 0 ? Composed(cut.TrimEnd() + "…") : shown;
+                            }
+                            while (cut.Length > 0 && rowButton.CalcSize(nameContent).x > nameRect.width);
+                        }
+                    }
+                    if (GUI.Button(nameRect, nameContent, rowButton))
                     {
                         tileAsset = tile;
                         ShowIssues(TileValidator.Validate(tile), tile.name);
@@ -776,12 +831,25 @@ namespace DungeonProto.DungeonGen.EditorTools
 
         void DrawDungeonTab()
         {
-            centerScroll = EditorGUILayout.BeginScrollView(centerScroll);
-            using (new EditorGUILayout.VerticalScope(GUILayout.MaxWidth(560f)))
+            // 창이 넓으면 오른쪽에 던전 미리보기를 붙인다. 값을 바꾸면 바로 다시 그려진다
+            bool withPreview = position.width >= 900f;
+            if (withPreview) EditorGUILayout.BeginHorizontal();
+            DrawDungeonSettings(withPreview ? 420f : 560f);
+            if (withPreview)
+            {
+                DrawPreviewBeside();
+                EditorGUILayout.EndHorizontal();
+            }
+        }
+
+        void DrawDungeonSettings(float width)
+        {
+            centerScroll = EditorGUILayout.BeginScrollView(centerScroll, GUILayout.Width(width + 16f));
+            using (new EditorGUILayout.VerticalScope(GUILayout.MaxWidth(width)))
             {
                 GUILayout.Label(dungeon.Label + " · 생성 설정", paneTitle);
                 EditorGUILayout.HelpBox(
-                    "던전 전체의 뼈대를 정합니다. \"씬에 가져오기\"로 걸어 보면서 값을 맞추세요.\n" +
+                    "던전 전체의 뼈대를 정합니다. 값을 바꾸면 미리보기가 바로 바뀝니다.\n" +
                     "구역별 설정과 조각 가중치는 \"구역과 조각\" 탭에 있습니다.", MessageType.Info);
 
                 if (dungeonSO == null || dungeonSO.targetObject != dungeon) dungeonSO = new SerializedObject(dungeon);
@@ -948,7 +1016,12 @@ namespace DungeonProto.DungeonGen.EditorTools
             Layout.LayoutResult result = DungeonSceneImport.LastResult;
             DungeonLayoutSource source = DungeonSceneImport.LastSource;
             if (result == null || source == null || result.tiles.Count == 0) return;
+            DrawLayoutSummary(result, source);
+        }
 
+        /// <summary>배치 하나의 요약: 조각 수(구역별), 고리, 이음 통로, 크기, 지키지 못한 규칙, 알림. 가져온 던전과 미리보기가 함께 쓴다.</summary>
+        void DrawLayoutSummary(Layout.LayoutResult result, DungeonLayoutSource source)
+        {
             var perZone = new System.Text.StringBuilder();
             for (int z = 0; z < source.zones.Count; z++)
             {
@@ -977,6 +1050,49 @@ namespace DungeonProto.DungeonGen.EditorTools
                     GUILayout.Label(iconInfo, GUILayout.Width(18f), GUILayout.Height(16f));
                     GUILayout.Label(i < result.notes.Count ? result.notes[i] : source.notes[i - result.notes.Count], wrapMini);
                 }
+        }
+
+        // ───────── 던전 삭제 ─────────
+
+        /// <summary>확인을 받은 뒤 던전 폴더를 통째로 휴지통으로 보낸다. 지운 뒤에는 남은 던전 가운데 첫 번째를 고른다.</summary>
+        void DeleteDungeon(DungeonDefinition target)
+        {
+            if (target == null) return;
+            string label = target.Label, folder = DungeonGenProject.DungeonFolder(target);
+            if (!DungeonGenProject.CanDeleteDungeon(target, out string reason))
+            {
+                EditorUtility.DisplayDialog("던전을 삭제할 수 없습니다", reason, "확인");
+                return;
+            }
+
+            int zoneCount = DungeonGenProject.Zones(target).Count, tileCount = DungeonGenProject.TileCountIn(target);
+            string message = $"\"{label}\" 던전\n{folder}\n\n" +
+                $"폴더를 통째로 휴지통으로 보냅니다. 구역 {zoneCount}개와 조각 {tileCount}개가 함께 삭제됩니다.\n" +
+                "되돌리려면 휴지통에서 폴더를 복원하세요.";
+            if (DungeonSceneImport.HasImport && DungeonSceneImport.Dungeon == target)
+                message += "\n\n씬에 가져온 이 던전의 맵도 지웁니다.";
+            if (!DungeonGenProject.IsLocal(target))
+                message += "\n\n삭제를 Git에 커밋하면 팀원의 프로젝트에서도 삭제됩니다.";
+            if (!EditorUtility.DisplayDialog("던전을 삭제할까요?", message, "삭제", "취소")) return;
+
+            // 지워질 조각에 적던 설명은 저장하지 않고 버린다
+            descriptionDirty = false;
+            descriptionOwner = null;
+            bool deleted = DungeonGenProject.DeleteDungeon(target);
+            if (deleted)
+            {
+                dungeon = null;
+                zone = null;
+                tileAsset = null;
+                importMessage = "";
+                importFailed = false;
+            }
+            issuesRan = false;
+            paneMessage = "";
+            Reload();
+            Repaint();
+            if (!deleted)
+                EditorUtility.DisplayDialog("던전을 삭제하지 못했습니다", $"{folder}\n\nConsole 창에서 원인을 확인하세요.", "확인");
         }
 
         // ───────── 새 던전 ─────────
@@ -1017,6 +1133,12 @@ namespace DungeonProto.DungeonGen.EditorTools
 
                 // 표에서 고른 조각은 "구역과 조각" 탭에서만 보여 준다. 열려 있는 조각은 어느 탭에서나 보여 준다
                 DungeonTile current = CurrentTile(out bool live);
+                if (current != descriptionOwner && descriptionDirty)
+                {
+                    // 적던 설명이 남은 채 다른 조각으로 넘어왔다. 먼저 저장하고 다시 그린다
+                    CommitDescription();
+                    GUIUtility.ExitGUI();
+                }
                 if (current != socketOwner)
                 {
                     socketOwner = current;
@@ -1032,6 +1154,7 @@ namespace DungeonProto.DungeonGen.EditorTools
                     DrawTileDiagram(current, live);
                     Vector2 size = current.SizeMeters;
                     GUILayout.Label($"{DungeonGenLabels.Kind(current.kind)} · {current.footprint.x}x{current.footprint.y}칸 ({size.x:0.#} x {size.y:0.#} m) · 소켓 {current.Sockets.Length}개", wrapMini);
+                    DrawDescription(current, live);
                     using (new EditorGUILayout.HorizontalScope())
                     {
                         if (GUILayout.Button("검사")) ShowIssues(TileValidator.Validate(current), current.name);
@@ -1098,6 +1221,99 @@ namespace DungeonProto.DungeonGen.EditorTools
                 EditorGUIUtility.labelWidth = labelWidth;
                 EditorGUILayout.EndScrollView();
             }
+        }
+
+        // ───────── 조각 설명 ─────────
+
+        static string FirstLine(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return "";
+            int cut = text.IndexOf('\n');
+            return (cut >= 0 ? text.Substring(0, cut) : text).Trim();
+        }
+
+        /// <summary>
+        /// 선택한 조각의 설명 칸. 적는 동안에는 저장하지 않고, 칸 밖을 누르거나 다른 조각, 다른 탭으로 가면 저장한다.
+        /// 씬에 놓은 프리팹 조각에서는 고치지 못하게 한다 (그 조각 하나만 달라지는 것을 막으려고. 설명은 프리팹의 것이다).
+        /// </summary>
+        void DrawDescription(DungeonTile tile, bool live)
+        {
+            if (descriptionOwner != tile)
+            {
+                descriptionOwner = tile;
+                descriptionText = tile.description ?? "";
+                descriptionDirty = false;
+            }
+            else if (!descriptionDirty) descriptionText = tile.description ?? ""; // 밖에서 바뀐 것(되돌리기 등)을 따라간다
+
+            bool placed = live && PrefabUtility.IsPartOfPrefabInstance(tile);
+            GUILayout.Label(new GUIContent("설명", "이 조각이 어떤 곳인지 적는 짧은 글입니다. 조각 표와 던전 미리보기에 보입니다. 생성 결과에는 영향이 없습니다."), EditorStyles.miniBoldLabel);
+            using (new EditorGUI.DisabledScope(placed))
+            {
+                GUI.SetNextControlName(DescriptionControl);
+                EditorGUI.BeginChangeCheck();
+                string typed = EditorGUILayout.TextArea(descriptionText, wrapArea, GUILayout.MinHeight(40f));
+                if (EditorGUI.EndChangeCheck())
+                {
+                    descriptionText = typed.Length > TileFactory.DescriptionMaxLength ? typed.Substring(0, TileFactory.DescriptionMaxLength) : typed;
+                    descriptionDirty = true;
+                }
+            }
+            if (Event.current.type == EventType.Repaint)
+                descriptionScreenRect = GUIUtility.GUIToScreenRect(GUILayoutUtility.GetLastRect());
+
+            if (placed)
+                GUILayout.Label("씬에 놓은 조각입니다. 설명은 프리팹을 열어 고치세요.", wrapMini);
+            else if (descriptionDirty)
+            {
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    GUILayout.Label($"저장 전 · {descriptionText.Length}/{TileFactory.DescriptionMaxLength}자", EditorStyles.miniLabel);
+                    GUILayout.FlexibleSpace();
+                    if (GUILayout.Button("되돌리기", EditorStyles.miniButton, GUILayout.Width(60f)))
+                    {
+                        descriptionText = tile.description ?? "";
+                        descriptionDirty = false;
+                        GUI.FocusControl(null);
+                    }
+                    if (GUILayout.Button("저장", EditorStyles.miniButton, GUILayout.Width(44f)))
+                    {
+                        GUI.FocusControl(null);
+                        descriptionCommit = true;
+                    }
+                }
+            }
+            else if (string.IsNullOrEmpty(descriptionText))
+                GUILayout.Label("비어 있습니다. 예: 선반이 늘어선 창고 방, 2층 난간에서 아래가 보임", wrapMini);
+        }
+
+        /// <summary>
+        /// 설명 칸 밖을 누르면 적던 글을 저장한다. IMGUI 는 빈 곳을 눌러도 글 칸의 포커스가 풀리지 않아서 직접 본다.
+        /// 저장은 창을 그리기 전(Layout)에 한다. 그리는 도중에 프리팹을 저장하면 그리던 내용과 어긋난다.
+        /// </summary>
+        void HandleDescriptionEvents()
+        {
+            Event e = Event.current;
+            if (descriptionDirty && e.type == EventType.MouseDown
+                && !descriptionScreenRect.Contains(GUIUtility.GUIToScreenPoint(e.mousePosition)))
+            {
+                GUI.FocusControl(null);
+                descriptionCommit = true;
+            }
+            if (descriptionCommit && e.type == EventType.Layout) CommitDescription();
+        }
+
+        /// <summary>적던 설명을 조각에 저장한다. 바뀐 것이 없으면 아무 일도 하지 않는다.</summary>
+        void CommitDescription()
+        {
+            descriptionCommit = false;
+            if (!descriptionDirty) return;
+            descriptionDirty = false;
+            DungeonTile tile = descriptionOwner;
+            if (tile == null) return;
+            if (TileFactory.SetDescription(tile, descriptionText)) paneMessage = "설명을 저장했습니다.";
+            descriptionText = tile.description ?? "";
+            Repaint();
         }
 
         /// <summary>조각을 고친 뒤: 한 줄 알림을 남기고 검사를 다시 한다.</summary>

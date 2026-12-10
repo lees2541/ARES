@@ -10,8 +10,8 @@ using UnityEngine.SceneManagement;
 namespace DungeonProto.DungeonGen.EditorTools
 {
     /// <summary>
-    /// 관리 툴의 자체 점검. 임시 던전을 만들어 조각 생성, 검사, 기존 프리팹 등록, 소켓 변경, 소켓 옮기기와 벽 다시 만들기, 조각 삭제,
-    /// 던전 생성과 씬에 놓기가 제대로 되는지 보고 임시로 만든 것을 지운다. 조각 삭제를 시험하느라 임시 조각 하나가 휴지통에 남는다.
+    /// 관리 툴의 자체 점검. 임시 던전을 만들어 조각 생성, 검사, 기존 프리팹 등록, 소켓 변경, 소켓 옮기기와 벽 다시 만들기, 조각 삭제, 던전 삭제,
+    /// 던전 생성과 씬에 놓기가 제대로 되는지 보고 임시로 만든 것을 지운다. 삭제를 시험하느라 임시 조각 하나와 임시 던전 폴더 하나가 휴지통에 남는다.
     /// 메뉴 Tools > Dungeon Prototype > Map Generator Self Check, 또는 창 없는 에디터에서
     /// <c>-executeMethod DungeonProto.DungeonGen.EditorTools.DungeonGenVerify.RunFromCommandLine</c>.
     /// 결과는 Console 과 Logs/DungeonGen/report.txt 에 남는다.
@@ -20,6 +20,7 @@ namespace DungeonProto.DungeonGen.EditorTools
     {
         const string TempCode = "VerifyTemp";
         const string OffCenterCode = "VerifyTempOff";
+        const string DeleteCode = "VerifyTempDel";
         const string TempSocketCode = "VerifySock";
 
         static StringBuilder report;
@@ -106,12 +107,15 @@ namespace DungeonProto.DungeonGen.EditorTools
                 }
 
                 GeneratorTests(s, dungeon, baseZone, theme, special, door, wide, entrance, tempAssets);
+                SurveyTests(s, dungeon);
+                DescriptionTests(s, baseZone, door, entrance);
 
                 if (deadEnd != null) NegativeTests(deadEnd);
                 RegisterTests(s, tempAssets, theme, baseZone, door);
                 SocketChangeTest(baseZone);
                 EditTests(s, baseZone, theme, door, entrance);
                 OffCenterTests(s, door, entrance, tempAssets);
+                DungeonDeleteTests(dungeon, theme, door, entrance, tempAssets);
             }
             catch (System.Exception e)
             {
@@ -191,6 +195,90 @@ namespace DungeonProto.DungeonGen.EditorTools
             Check(first != null && Fingerprint(first) == Fingerprint(again), "같은 시드는 같은 배치가 된다");
 
             SceneTests(dungeon, tempAssets, "", new[] { "VBase_", "VTheme_" });
+        }
+
+        // ───────── 미리보기: 여러 시드 통계 ─────────
+
+        static void SurveyTests(DungeonGenSettings s, DungeonDefinition dungeon)
+        {
+            DungeonLayoutSource source = DungeonLayoutSource.Build(dungeon, s);
+            LayoutSurvey survey = LayoutSurvey.Run(source.spec, 1, 20);
+            Check(survey.seedCount == 20 && survey.okCount == 20, $"여러 시드 통계: 시드 20개를 계산하고 모두 규칙을 지킨다 ({survey.okCount}/{survey.seedCount})");
+            Check(survey.tileSeeds.Length == source.tilePrefabs.Count, $"여러 시드 통계: 조각마다 놓인 횟수를 센다 ({survey.tileSeeds.Length}개)");
+
+            long placed = 0, direct = 0;
+            foreach (int n in survey.tilePlacements) placed += n;
+            int min = int.MaxValue, max = 0;
+            for (int seed = 1; seed <= 20; seed++)
+            {
+                int count = LayoutGenerator.Generate(source.spec, seed).tiles.Count;
+                direct += count;
+                min = Mathf.Min(min, count);
+                max = Mathf.Max(max, count);
+            }
+            Check(placed == direct && survey.tilesMin == min && survey.tilesMax == max,
+                $"여러 시드 통계: 하나씩 계산한 것과 조각 수가 같다 (모두 {placed}개, {min} ~ {max})");
+
+            int startId = source.tilePrefabs.FindIndex(t => t != null && t.kind == TileKind.Start);
+            Check(startId >= 0 && survey.tileSeeds[startId] == 20, "여러 시드 통계: 시작 조각은 모든 시드에서 놓인다");
+
+            LayoutSurvey stopped = LayoutSurvey.Run(source.spec, 1, 20, (done, total) => done < 3);
+            Check(stopped.cancelled && stopped.seedCount == 3, "여러 시드 통계: 도중에 멈출 수 있다");
+
+            // 미리보기의 주 경로 선: 이웃한 조각이 실제로 이어져 있고, 목표가 있는 경로는 목표에서 끝난다
+            int paths = 0, broken = 0, missedGoal = 0;
+            var onPath = new List<PlacedTile>();
+            for (int seed = 1; seed <= 20; seed++)
+            {
+                LayoutResult result = LayoutGenerator.Generate(source.spec, seed);
+                for (int p = 0; p < result.MainPathCount; p++)
+                {
+                    result.MainPathTiles(p, onPath);
+                    if (onPath.Count == 0) continue;
+                    paths++;
+                    if (onPath[0].role != TileRole.Start) broken++;
+                    for (int i = 1; i < onPath.Count; i++)
+                        if (onPath[i - 1].SocketTo(onPath[i]) < 0) broken++;
+                    bool hasGoal = result.tiles.Exists(t => t.role == TileRole.Goal && t.pathIndex == p);
+                    if (hasGoal && onPath[onPath.Count - 1].role != TileRole.Goal) missedGoal++;
+                }
+            }
+            Check(paths > 0 && broken == 0 && missedGoal == 0,
+                $"미리보기의 주 경로 선: 시작에서 이어진 조각만 지나 목표까지 간다 (경로 {paths}개, 끊긴 곳 {broken}, 목표에 못 간 경로 {missedGoal})");
+        }
+
+        // ───────── 조각 설명 ─────────
+
+        static void DescriptionTests(DungeonGenSettings s, ZoneDefinition zone, SocketType door, SocketType entrance)
+        {
+            var f = new Vector2Int(1, 2);
+            DungeonTile tile = TileFactory.Create(new TileCreateOptions
+            {
+                zone = zone, kind = TileKind.Room, footprint = f, description = "  선반이 늘어선 방\r\n둘째 줄  ",
+                sockets = TileFactory.DefaultSlots(TileKind.Room, f, door, entrance),
+            });
+            if (tile == null) { Fail("조각 설명: 조각을 만들지 못했다"); return; }
+            held.Add(tile);
+            string path = AssetDatabase.GetAssetPath(tile);
+            Check(tile.description == "선반이 늘어선 방\n둘째 줄", "조각 설명: 만들 때 적은 설명이 다듬어져 저장된다 (앞뒤 빈칸, 줄바꿈)");
+
+            Check(TileFactory.SetDescription(tile, "바꾼 설명"), "조각 설명: 설명을 바꾼다");
+            DungeonTile saved = AssetDatabase.LoadAssetAtPath<GameObject>(path).GetComponent<DungeonTile>();
+            Check(saved != null && saved.description == "바꾼 설명", "조각 설명: 바꾼 설명이 프리팹 파일에 저장된다");
+            Check(File.ReadAllText(path).Contains("description:"), "조각 설명: 프리팹 파일에 설명 칸이 있다");
+            Check(!TileFactory.SetDescription(saved, "바꾼 설명"), "조각 설명: 같은 글이면 저장하지 않는다");
+
+            TileFactory.SetDescription(saved, new string('가', TileFactory.DescriptionMaxLength + 50));
+            saved = AssetDatabase.LoadAssetAtPath<GameObject>(path).GetComponent<DungeonTile>();
+            Check(saved.description.Length == TileFactory.DescriptionMaxLength, $"조각 설명: {TileFactory.DescriptionMaxLength}자를 넘으면 자른다");
+
+            Check(TileFactory.SetDescription(saved, null), "조각 설명: 비울 수 있다");
+            saved = AssetDatabase.LoadAssetAtPath<GameObject>(path).GetComponent<DungeonTile>();
+            Check(saved.description == "", "조각 설명: 비운 설명이 저장된다");
+            Check(!TileValidator.Validate(saved).Exists(i => i.level == IssueLevel.Error), "조각 설명: 설명을 바꿔도 조각 검사는 그대로 통과한다");
+
+            // 설명은 생성 결과를 바꾸지 않는다. 점검용 조각은 여기서 지운다 (뒤의 점검이 조각 수를 센다)
+            Check(DungeonGenProject.DeleteTile(saved), "조각 설명: 점검용 조각을 지운다");
         }
 
         static string Fingerprint(LayoutResult r)
@@ -549,6 +637,64 @@ namespace DungeonProto.DungeonGen.EditorTools
             SceneTests(dungeon, tempAssets, "옮긴 소켓: ", new[] { "VOff_" });
         }
 
+        /// <summary>
+        /// 던전 삭제. 관리 창의 "던전 삭제"가 부르는 것과 같은 함수를 쓴다.
+        /// 지울 던전을 따로 만들고, 남을 던전(keep)의 구역이 그 던전의 조각과 구역을 쓰게 해 둔 뒤 지운다.
+        /// </summary>
+        static void DungeonDeleteTests(DungeonDefinition keep, ZoneDefinition keepZone, SocketType door, SocketType entrance, string tempAssets)
+        {
+            DungeonDefinition doomed = DungeonGenProject.CreateDungeon("검사용 지울 던전", DeleteCode);
+            ZoneDefinition zoneA = DungeonGenProject.CreateZone(doomed, "지울 기본", "VDelBase", ZoneType.Base, Color.gray);
+            ZoneDefinition zoneB = DungeonGenProject.CreateZone(doomed, "지울 테마", "VDelTheme", ZoneType.Theme, Color.cyan);
+            DungeonTile a = Make(zoneA, TileKind.Room, new Vector2Int(1, 1), door, entrance, false);
+            DungeonTile b = Make(zoneB, TileKind.Room, new Vector2Int(1, 2), door, entrance, false);
+            if (a == null || b == null) return;
+            string folder = DungeonGenProject.DungeonFolder(doomed), keepFolder = DungeonGenProject.DungeonFolder(keep);
+            Check(DungeonGenProject.Zones(doomed).Count == 2 && DungeonGenProject.TileCountIn(doomed) == 2,
+                "던전 삭제: 함께 지워질 구역과 조각을 센다 (구역 2개, 조각 2개)");
+
+            TileFactory.AddToZone(keepZone, a);
+            keepZone.relatedZones.Add(zoneB);
+            EditorUtility.SetDirty(keepZone);
+            AssetDatabase.SaveAssets();
+            int tilesBefore = keepZone.tiles.Count, relatedBefore = keepZone.relatedZones.Count, keepZones = DungeonGenProject.Zones(keep).Count;
+
+            // 씬에 만들어 둔 맵 (저장되지 않는 것). 지울 던전의 것만 사라져야 한다
+            var doomedMap = new GameObject("VerifyGeneratedDoomed") { hideFlags = HideFlags.HideAndDontSave };
+            doomedMap.AddComponent<GeneratedDungeon>().dungeon = doomed;
+            var keepMap = new GameObject("VerifyGeneratedKeep") { hideFlags = HideFlags.HideAndDontSave };
+            keepMap.AddComponent<GeneratedDungeon>().dungeon = keep;
+            try
+            {
+                Check(DungeonGenProject.CanDeleteDungeon(doomed, out _), "던전 삭제: 던전 폴더 안에 있는 던전은 지울 수 있다");
+                bool deleted = DungeonGenProject.DeleteDungeon(doomed);
+                Check(deleted && !AssetDatabase.IsValidFolder(folder), "던전 삭제: 던전 폴더가 통째로 휴지통으로 간다");
+                Check(!DungeonGenProject.Dungeons().Exists(d => d != null && d.codeName == DeleteCode), "던전 삭제: 던전 목록에서 빠진다");
+                Check(keepZone.tiles.Count == tilesBefore - 1 && !keepZone.tiles.Exists(e => e == null || e.tile == null),
+                    "던전 삭제: 다른 던전의 구역이 쓰던 조각이 목록에서 빠지고 빈 줄이 남지 않는다");
+                Check(keepZone.relatedZones.Count == relatedBefore - 1 && !keepZone.relatedZones.Exists(z => z == null),
+                    "던전 삭제: 다른 던전의 구역이 연관 구역으로 걸어 둔 것이 빠지고 빈 줄이 남지 않는다");
+                Check(AssetDatabase.IsValidFolder(keepFolder) && DungeonGenProject.Zones(keep).Count == keepZones && DungeonGenProject.Dungeons().Contains(keep),
+                    "던전 삭제: 다른 던전은 그대로 남는다");
+                Check(doomedMap == null && keepMap != null, "던전 삭제: 씬에 만들어 둔 맵은 지운 던전의 것만 사라진다");
+            }
+            finally
+            {
+                if (doomedMap != null) Object.DestroyImmediate(doomedMap);
+                if (keepMap != null) Object.DestroyImmediate(keepMap);
+            }
+
+            // 던전 폴더 밖에 놓인 던전 설정 파일은 그 폴더를 지우지 않는다
+            DungeonGenProject.EnsureFolder(tempAssets);
+            string loosePath = tempAssets + "/VerifyLooseDungeon.asset";
+            var loose = ScriptableObject.CreateInstance<DungeonDefinition>();
+            AssetDatabase.CreateAsset(loose, loosePath);
+            bool refused = !DungeonGenProject.CanDeleteDungeon(loose, out string reason) && !string.IsNullOrEmpty(reason) && !DungeonGenProject.DeleteDungeon(loose);
+            Check(refused && AssetDatabase.IsValidFolder(tempAssets) && AssetDatabase.LoadAssetAtPath<DungeonDefinition>(loosePath) != null,
+                "던전 삭제: 던전 폴더 밖에 있는 던전 설정 파일은 지우지 않는다");
+            AssetDatabase.DeleteAsset(loosePath);
+        }
+
         static void SocketChangeTest(ZoneDefinition zone)
         {
             SocketType temp = DungeonGenProject.CreateSocket("검사 소켓", TempSocketCode, SocketKind.Connect, 2f, 2.6f, new Color(1f, 0f, 1f, 0.4f));
@@ -619,7 +765,7 @@ namespace DungeonProto.DungeonGen.EditorTools
 
         static void Cleanup(string tempAssets)
         {
-            foreach (string code in new[] { TempCode, OffCenterCode })
+            foreach (string code in new[] { TempCode, OffCenterCode, DeleteCode })
             {
                 string dungeonFolder = DungeonGenProject.DungeonsFolder + "/" + code;
                 if (AssetDatabase.IsValidFolder(dungeonFolder)) AssetDatabase.DeleteAsset(dungeonFolder);
