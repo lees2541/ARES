@@ -2,6 +2,9 @@ using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
 using UnityEditor;
+#if !UNITY_2021_2_OR_NEWER
+using UnityEditor.Experimental.SceneManagement;
+#endif
 using UnityEditor.SceneManagement;
 using UnityEditorInternal;
 using UnityEngine;
@@ -13,7 +16,8 @@ namespace DungeonProto.DungeonGen.EditorTools
     /// 관리 창의 화면을 그림 파일로 남긴다 (Logs/DungeonGen/window_*.png). 화면을 보여 주며 확인받을 때 쓴다.
     /// 임시 던전을 만들어 창을 채운 뒤 찍고 지운다. 창이 그려져야 하므로 창 없는(batchmode) 에디터에서는 쓸 수 없다.
     /// 그림은 화면이 아니라 창에서 바로 읽는다. 다른 프로그램의 창이 위를 덮고 있어도 관리 창만 찍힌다 (창 위쪽의 탭 줄은 찍히지 않는다).
-    /// 마우스로 하는 일(소켓 끌기, 지도에서 조각 고르기)은 창에 이벤트를 보내 흉내 낸다. 결과는 dragcheck.txt, previewcheck.txt,
+    /// 마우스로 하는 일(소켓 끌기, 지도에서 조각 고르기, 조각 그림에서 클릭으로 소켓을 더하고 바꾸고 지우기, 조각 표에서 더블클릭으로 열기)은
+    /// 창에 이벤트를 보내 흉내 낸다. 결과는 dragcheck.txt, previewcheck.txt, clickcheck.txt,
     /// 그림마다 제 탭에서 찍혔는지는 capturecheck.txt 에 남는다.
     /// <c>-executeMethod DungeonProto.DungeonGen.EditorTools.DungeonGenCapture.RunFromCommandLine</c>
     /// </summary>
@@ -172,7 +176,9 @@ namespace DungeonProto.DungeonGen.EditorTools
                         popup.position = new Rect(WindowRect.x + 60f, WindowRect.y + 20f, 440f, 620f);
                         break;
                     case 11: Shot(popup, "window_3_create.png"); popup.Close(); ShowMall(); break;
-                    case 12: if (mallShown) Shot(window, "window_4_mall.png", 0); break;
+                    case 12: if (mallShown) Shot(window, "window_4_mall.png", 0); ShowTempTile(3); break;
+                    case 13: ClickCheck(); break;
+                    case 14: Shot(window, "window_12_socket_edit.png", 0); DoubleClickCheck(); break;
                     default:
                         EditorApplication.update -= Tick;
                         File.WriteAllText("Logs/DungeonGen/capturecheck.txt",
@@ -306,11 +312,128 @@ namespace DungeonProto.DungeonGen.EditorTools
             return $"{tile.Sockets[index].name}: {edge} {along:0.###} m, level {level}{(ok ? "" : " (not on a wall)")}";
         }
 
-        static void Send(EventType type, Vector2 at)
+        static void Send(EventType type, Vector2 at, int button = 0, int clickCount = 1)
         {
-            var e = new Event { type = type, mousePosition = at, button = 0, clickCount = 1 };
+            var e = new Event { type = type, mousePosition = at, button = button, clickCount = clickCount };
             try { window.SendEvent(e); }
             catch (ExitGUIException) { }
+        }
+
+        // ── 조각 그림에서 클릭으로 소켓을 더하고 바꾸고 지우기, 조각 표에서 더블클릭으로 열기를 흉내 낸다.
+        //    결과는 Logs/DungeonGen/clickcheck.txt
+
+        /// <summary>임시 던전의 기본 구역에서 index 번째 조각을 고른 모습으로 되돌린다 (실제 데이터를 보여 준 뒤에 쓴다).</summary>
+        static void ShowTempTile(int index)
+        {
+            window.SelectDungeon(dungeon);
+            var so = new SerializedObject(window);
+            so.FindProperty("zone").objectReferenceValue = baseZone;
+            so.FindProperty("tileAsset").objectReferenceValue = baseZone.tiles[index].tile;
+            so.FindProperty("tab").intValue = 0;
+            so.ApplyModifiedPropertiesWithoutUndo();
+            window.Focus();
+            window.Repaint();
+        }
+
+        static void Click(Vector2 at, int button)
+        {
+            Send(EventType.MouseDown, at, button);
+            Send(EventType.MouseUp, at, button);
+        }
+
+        /// <summary>그 벽의 그 자리를 덮고 있는 바닥 층 소켓의 유형 이름. 없으면 "없음".</summary>
+        static string TypeAt(DungeonTile tile, TileEdge edge, float along)
+        {
+            DungeonGenSettings s = DungeonGenProject.Settings;
+            foreach (TileSocket socket in tile.Sockets)
+            {
+                if (socket.type == null) continue;
+                if (!TileFactory.TryReadPlace(tile, socket, s.levelHeight, out TileEdge e, out float a, out int level)) continue;
+                if (e == edge && level == 0 && Mathf.Abs(a - along) < socket.type.width * 0.5f + 0.01f) return socket.type.Label;
+            }
+            return "없음";
+        }
+
+        static void ClickCheck()
+        {
+            var lines = new System.Text.StringBuilder();
+            try
+            {
+                DungeonTile tile = baseZone.tiles[3].tile; // 막다른 방 1x1: 남쪽에만 소켓이 있어 빈 자리가 세 곳이다
+                List<SocketType> usable = DungeonGenProject.Sockets().FindAll(t => t != null && t.socketPrefab != null);
+                if (window.EmptySlotPointsInWindow.Length == 0 || !window.TryGetEmptySlot(0, out TileEdge edge, out float along) || usable.Count < 2)
+                {
+                    lines.AppendLine($"FAIL  the tile picture reported no empty socket place ({window.EmptySlotPointsInWindow.Length} places, {usable.Count} socket types)");
+                }
+                else
+                {
+                    Vector2 at = window.EmptySlotPointsInWindow[0];
+                    int before = tile.Sockets.Length;
+                    string first = usable[0].Label, second = usable[1].Label, last = usable[usable.Count - 1].Label;
+                    var steps = new (string what, int button, string expect, int count)[]
+                    {
+                        ("left click on an empty place adds the first socket type", 0, first, before + 1),
+                        ("left click on the selected socket changes it to the next type", 0, second, before + 1),
+                        ("right click on the selected socket changes it back to the previous type", 1, first, before + 1),
+                        ("right click on the first type removes the socket", 1, "없음", before),
+                        ("right click on an empty place adds the last socket type", 1, last, before + 1),
+                        ("left click on the last type removes the socket", 0, "없음", before),
+                    };
+                    foreach (var step in steps)
+                    {
+                        Click(at, step.button);
+                        string got = TypeAt(tile, edge, along);
+                        int count = tile.Sockets.Length;
+                        bool ok = got == step.expect && count == step.count;
+                        lines.AppendLine((ok ? "OK    " : "FAIL  ") + step.what + $"  ({edge} {along:0.##} m: {got}, sockets {count})");
+                    }
+
+                    // 선택하지 않은 소켓은 처음 누를 때 선택만 한다 (유형이 바뀌지 않는다)
+                    if (window.SocketPointsInWindow.Length > 0)
+                    {
+                        string was = tile.Sockets[0].type.Label;
+                        Click(window.SocketPointsInWindow[0], 0);
+                        bool kept = tile.Sockets.Length == before && tile.Sockets[0].type.Label == was;
+                        lines.AppendLine((kept ? "OK    " : "FAIL  ") + "the first click on an unselected socket only selects it");
+                    }
+
+                    // 화면 그림에 담을 모습: 빈 자리에 소켓 하나를 더해 선택해 둔다
+                    Click(at, 0);
+                    lines.AppendLine($"      left for the picture: {TypeAt(tile, edge, along)} at {edge} {along:0.##} m, sockets {tile.Sockets.Length}");
+                }
+            }
+            catch (System.Exception e)
+            {
+                lines.AppendLine("FAIL  the click check stopped: " + e.GetType().Name + ": " + e.Message);
+            }
+            File.WriteAllText("Logs/DungeonGen/clickcheck.txt", lines.ToString());
+            window.Repaint();
+        }
+
+        static void DoubleClickCheck()
+        {
+            string line;
+            try
+            {
+                DungeonTile tile = baseZone.tiles[0].tile;
+                string path = AssetDatabase.GetAssetPath(tile);
+                Vector2 at = window.FirstTileNamePointInWindow;
+                Click(at, 0);
+                Send(EventType.MouseDown, at, 0, 2);
+                Send(EventType.MouseUp, at, 0, 2);
+                PrefabStage stage = PrefabStageUtility.GetCurrentPrefabStage();
+                bool opened = stage != null && stage.assetPath == path;
+                line = (opened ? "OK    " : "FAIL  ") + "double-clicking a tile name in the table opens the prefab"
+                    + $"  (opened: {(stage != null ? stage.assetPath : "nothing")})\n";
+                if (stage != null) StageUtility.GoToMainStage();
+            }
+            catch (System.Exception e)
+            {
+                line = "FAIL  the double-click check stopped: " + e.GetType().Name + ": " + e.Message + "\n";
+            }
+            File.AppendAllText("Logs/DungeonGen/clickcheck.txt", line);
+            window.Focus();
+            window.Repaint();
         }
 
         static void BeginDrag()

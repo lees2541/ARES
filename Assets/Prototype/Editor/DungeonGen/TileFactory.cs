@@ -521,22 +521,142 @@ namespace DungeonProto.DungeonGen.EditorTools
             {
                 DungeonGenSettings s = SettingsOf(t);
                 if (s == null || !FindFreeAlong(t, type, edge, level, s, out float along)) return false;
-                Transform parent = t.transform.Find(SocketsName);
+                added = System.Array.IndexOf(t.Sockets, NewSocket(t, type, edge, along, level, s, undo, null, -1));
+                return true;
+            });
+            return added;
+        }
+
+        /// <summary>
+        /// 소켓 하나를 그 벽의 그 자리(벽의 한쪽 끝에서 소켓 가운데까지, m), 그 층에 더한다.
+        /// 자리는 눈금에 맞추고 벽 끝에서 벽 두께만큼 띄운다. 다른 소켓과 겹치면 더하지 않는다.
+        /// 더한 소켓이 <see cref="DungeonTile.Sockets"/> 의 몇 번째인지 돌려준다. 더하지 못하면 -1. 벽은 뚫지 않는다.
+        /// </summary>
+        public static int AddSocketAt(DungeonTile tile, SocketType type, TileEdge edge, float along, int level)
+        {
+            if (type == null || type.socketPrefab == null || !CanEditSocketList(tile)) return -1;
+            int added = -1;
+            EditTile(tile, (t, undo) =>
+            {
+                DungeonGenSettings s = SettingsOf(t);
+                if (s == null) return false;
+                Vector2 size = new Vector2(t.footprint.x * s.cellSize, t.footprint.y * s.cellSize);
+                along = SnapAlong(along, type.width, EdgeLength(edge, size), s.SocketUnit, s.wallThickness);
+                if (OverlapsOther(t, -1, edge, along, level, type.width)) return false;
+                added = System.Array.IndexOf(t.Sockets, NewSocket(t, type, edge, along, level, s, undo, null, -1));
+                return true;
+            });
+            return added;
+        }
+
+        /// <summary>
+        /// 소켓을 더하고 지우고 유형을 바꿀 수 있는 조각인지. 씬에 놓은 조각(프리팹 인스턴스)은 프리팹에서 고친다
+        /// (그 조각 하나만 소켓이 달라지는 것을 막으려고).
+        /// </summary>
+        public static bool CanEditSocketList(DungeonTile tile)
+        {
+            if (tile == null) return false;
+            return EditorUtility.IsPersistent(tile) || !PrefabUtility.IsPartOfPrefabInstance(tile.gameObject);
+        }
+
+        /// <summary>
+        /// index 번째 소켓(<see cref="DungeonTile.Sockets"/> 의 순서)을 지운다. 벽의 구멍은 그대로 둔다 (<see cref="RebuildWalls"/> 가 메운다).
+        /// 다른 프리팹 안에 들어 있는 소켓(조각이 품은 프리팹의 일부)은 지우지 않고 false.
+        /// </summary>
+        public static bool RemoveSocket(DungeonTile tile, int index)
+        {
+            if (!CanEditSocketList(tile)) return false;
+            return EditTile(tile, (t, undo) =>
+            {
+                TileSocket[] sockets = t.Sockets;
+                if (index < 0 || index >= sockets.Length || !IsOwnSocket(t, sockets[index])) return false;
+                DestroySocket(sockets[index], undo, "소켓 삭제");
+                return true;
+            });
+        }
+
+        /// <summary>
+        /// index 번째 소켓의 유형을 바꾼다. 유형마다 소켓 프리팹이 달라서, 같은 자리에 새 유형의 소켓을 놓고 먼저 있던 것을 지운다.
+        /// 목록에서의 순서, 손으로 붙인 이름, 따로 정한 막음 벽은 그대로 둔다.
+        /// 새 유형의 너비 때문에 다른 소켓과 겹치면 바꾸지 않고 false.
+        /// </summary>
+        public static bool ChangeSocketType(DungeonTile tile, int index, SocketType type)
+        {
+            if (type == null || type.socketPrefab == null || !CanEditSocketList(tile)) return false;
+            return EditTile(tile, (t, undo) =>
+            {
+                DungeonGenSettings s = SettingsOf(t);
+                TileSocket[] sockets = t.Sockets;
+                if (s == null || index < 0 || index >= sockets.Length) return false;
+                TileSocket old = sockets[index];
+                if (old.type == type || !IsOwnSocket(t, old)) return false;
+
+                Vector2 size = new Vector2(t.footprint.x * s.cellSize, t.footprint.y * s.cellSize);
+                Vector3 p = t.transform.InverseTransformPoint(old.transform.position);
+                TileEdge edge = NearestEdge(p, size);
+                int level = Mathf.RoundToInt(p.y / s.levelHeight);
+                float along = SnapAlong(AlongX(edge) ? p.x : p.z, type.width, EdgeLength(edge, size), s.SocketUnit, s.wallThickness);
+                if (OverlapsOther(t, index, edge, along, level, type.width)) return false;
+
+                string keepName = AutoNamed.IsMatch(old.name) ? null : old.name;
+                GameObject keepBlocker = old.blockerOverride;
+                Transform parent = old.transform.parent;
+                int sibling = old.transform.GetSiblingIndex();
+                DestroySocket(old, undo, "소켓 유형 바꾸기");
+                TileSocket made = NewSocket(t, type, edge, along, level, s, undo, parent, sibling);
+                if (keepName != null) made.name = keepName;
+                if (keepBlocker != null)
+                {
+                    made.blockerOverride = keepBlocker;
+                    // 소켓은 소켓 프리팹의 인스턴스다. 바꾼 값을 알려 두지 않으면 저장할 때 빠진다
+                    if (PrefabUtility.IsPartOfPrefabInstance(made)) PrefabUtility.RecordPrefabInstancePropertyModifications(made);
+                }
+                return true;
+            });
+        }
+
+        /// <summary>조각이 직접 가진 소켓인지. 조각이 품은 다른 프리팹의 안쪽에 있는 소켓은 그 프리팹에서 고쳐야 한다.</summary>
+        static bool IsOwnSocket(DungeonTile tile, TileSocket socket)
+        {
+            GameObject go = socket.gameObject;
+            if (go == tile.gameObject) return false;
+            return !PrefabUtility.IsPartOfPrefabInstance(go) || PrefabUtility.IsOutermostPrefabInstanceRoot(go);
+        }
+
+        static void DestroySocket(TileSocket socket, bool undo, string undoName)
+        {
+            if (undo)
+            {
+                Undo.SetCurrentGroupName(undoName);
+                Undo.DestroyObjectImmediate(socket.gameObject);
+            }
+            else Object.DestroyImmediate(socket.gameObject);
+        }
+
+        /// <summary>
+        /// 소켓 프리팹을 조각에 넣어 그 자리에 놓는다. parent 가 null 이면 조각의 Sockets 아래 맨 끝에,
+        /// 아니면 그 부모의 sibling 번째에 넣는다 (목록에서의 순서를 지키려고).
+        /// </summary>
+        static TileSocket NewSocket(DungeonTile t, SocketType type, TileEdge edge, float along, int level, DungeonGenSettings s,
+            bool undo, Transform parent, int sibling)
+        {
+            if (parent == null)
+            {
+                parent = t.transform.Find(SocketsName);
                 if (parent == null)
                 {
                     parent = NewChild(t.transform, SocketsName);
                     if (undo) Undo.RegisterCreatedObjectUndo(parent.gameObject, "소켓 추가");
                 }
-                var go = (GameObject)PrefabUtility.InstantiatePrefab(type.socketPrefab, parent);
-                if (undo) Undo.RegisterCreatedObjectUndo(go, "소켓 추가");
-                var socket = go.GetComponent<TileSocket>();
-                go.name = "Socket_New";
-                Place(t, socket, edge, along, level, s, false, "소켓 추가");
-                go.name = AutoSocketName(t, socket, edge, along, level, s.cellSize);
-                added = System.Array.IndexOf(t.Sockets, socket);
-                return true;
-            });
-            return added;
+            }
+            var go = (GameObject)PrefabUtility.InstantiatePrefab(type.socketPrefab, parent);
+            if (undo) Undo.RegisterCreatedObjectUndo(go, "소켓 추가");
+            if (sibling >= 0) go.transform.SetSiblingIndex(sibling);
+            var socket = go.GetComponent<TileSocket>();
+            go.name = "Socket_New";
+            Place(t, socket, edge, along, level, s, false, "소켓 추가");
+            go.name = AutoSocketName(t, socket, edge, along, level, s.cellSize);
+            return socket;
         }
 
         static bool FindFreeAlong(DungeonTile tile, SocketType type, TileEdge edge, int level, DungeonGenSettings s, out float along)

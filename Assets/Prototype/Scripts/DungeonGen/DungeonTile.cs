@@ -85,12 +85,37 @@ namespace DungeonProto.DungeonGen
             seededBuffer.Clear();
         }
 
-        [ContextMenu("시드 적용 시험 (새 시드)")]
-        void ApplyTestSeed()
+        static readonly List<ITileLinked> linkedBuffer = new List<ITileLinked>();
+
+        /// <summary>
+        /// 이번 생성에서 이웃 조각과 이어진 소켓의 목록을 조각 안의 <see cref="ITileLinked"/> 에게 알린다.
+        /// 생성기가 조각을 제자리에 놓은 뒤, 시드를 주기(<see cref="ApplySeed"/>) 바로 전에 한 번 부른다.
+        /// </summary>
+        public void ApplyLinks(IReadOnlyList<TileSocket> linkedSockets)
         {
+            linkedBuffer.Clear();
+            GetComponentsInChildren(true, linkedBuffer);
+            for (int i = 0; i < linkedBuffer.Count; i++) linkedBuffer[i].ApplyLinks(linkedSockets);
+            linkedBuffer.Clear();
+        }
+
+        [ContextMenu("시드 적용 시험 (새 시드)")]
+        void ApplyTestSeed() => ApplyTest(false);
+
+        [ContextMenu("시드 적용 시험 (새 시드, 소켓이 모두 이어진 것으로)")]
+        void ApplyTestSeedLinked() => ApplyTest(true);
+
+        /// <summary>생성기가 하는 순서대로 돌려 본다: 이어진 소켓의 목록을 주고, 시드를 준다.</summary>
+        void ApplyTest(bool allLinked)
+        {
+            var linked = new List<TileSocket>();
+            if (allLinked)
+                foreach (TileSocket socket in Sockets)
+                    if (socket.gameObject.activeInHierarchy) linked.Add(socket);
             int seed = new System.Random().Next();
+            ApplyLinks(linked);
             ApplySeed(seed);
-            Debug.Log($"{name}: 시드 {seed} 를 적용했다. 같은 시드를 다시 주면 같은 결과가 나와야 한다.", this);
+            Debug.Log($"{name}: 이어진 소켓 {linked.Count}개, 시드 {seed} 를 적용했다. 같은 시드를 다시 주면 같은 결과가 나와야 한다.", this);
         }
 
         void OnDrawGizmos()

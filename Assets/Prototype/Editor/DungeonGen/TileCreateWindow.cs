@@ -30,7 +30,7 @@ namespace DungeonProto.DungeonGen.EditorTools
 
     /// <summary>
     /// 겉 크기를 위에서 본 그림에 소켓 자리를 눌러 고르는 부분. 조각 생성 창과 기존 프리팹 등록 창이 함께 쓴다.
-    /// 칸 변마다 소켓을 하나 둘 수 있다. 왼쪽 클릭은 소켓 바꾸기(없음 포함), 오른쪽 클릭은 층 바꾸기.
+    /// 칸 변마다 소켓을 하나 둘 수 있다. 왼쪽 클릭은 다음 소켓(끝은 없음), 오른쪽 클릭은 이전 소켓, Shift+클릭은 층 바꾸기.
     /// </summary>
     public class SocketSlotEditor
     {
@@ -97,14 +97,16 @@ namespace DungeonProto.DungeonGen.EditorTools
 
                     if (e.type == EventType.MouseDown && r.Contains(e.mousePosition))
                     {
-                        if (e.button == 0) CycleType(edge, i, at, types);
-                        else if (e.button == 1 && at >= 0) CycleLevel(at);
+                        if (e.button == 0 && e.shift) { if (at >= 0) CycleLevel(at); }
+                        else if (e.button == 0) CycleType(edge, i, at, types, 1);
+                        else if (e.button == 1) CycleType(edge, i, at, types, -1);
                         e.Use();
                         GUI.changed = true;
                     }
                 }
             }
-            EditorGUILayout.LabelField("클릭: 소켓 바꾸기 · 우클릭: 층 바꾸기 · 위쪽이 북(+Z)", EditorStyles.miniLabel);
+            EditorGUILayout.LabelField("클릭: 다음 소켓 · 우클릭: 이전 소켓 · Shift+클릭: 층 바꾸기", EditorStyles.miniLabel);
+            EditorGUILayout.LabelField("위쪽이 북(+Z)입니다.", EditorStyles.miniLabel);
         }
 
         static Rect SlotRect(TileEdge edge, int index, float x0, float y0, float w, float d, float cell)
@@ -120,16 +122,21 @@ namespace DungeonProto.DungeonGen.EditorTools
             }
         }
 
-        void CycleType(TileEdge edge, int index, int at, List<SocketType> types)
+        /// <summary>
+        /// 그 자리의 소켓을 다음(dir 1) 또는 이전(dir -1) 유형으로 바꾼다. 순서는 없음, 첫 유형, …, 마지막 유형이고 끝에서 다시 없음으로 돌아간다.
+        /// </summary>
+        void CycleType(TileEdge edge, int index, int at, List<SocketType> types, int dir)
         {
             if (types.Count == 0) return;
+            int first = dir > 0 ? 0 : types.Count - 1;
             if (at < 0)
             {
-                slots.Add(new SocketSlot(edge, index, 0, types[0]));
+                slots.Add(new SocketSlot(edge, index, 0, types[first]));
                 return;
             }
-            int next = types.IndexOf(slots[at].type) + 1;
-            if (next >= types.Count) slots.RemoveAt(at);
+            int current = types.IndexOf(slots[at].type);
+            int next = current < 0 ? first : current + dir;
+            if (next < 0 || next >= types.Count) slots.RemoveAt(at);
             else { SocketSlot s = slots[at]; s.type = types[next]; slots[at] = s; }
         }
 
