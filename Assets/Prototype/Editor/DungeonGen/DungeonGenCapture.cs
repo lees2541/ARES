@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
+using System.Text;
 using UnityEditor;
 #if !UNITY_2021_2_OR_NEWER
 using UnityEditor.Experimental.SceneManagement;
@@ -187,6 +188,9 @@ namespace DungeonProto.DungeonGen.EditorTools
                     case 13: if (mallShown) Shot(window, "window_4_mall.png", 0); ShowTempTile(3); break;
                     case 14: ClickCheck(); break;
                     case 15: Shot(window, "window_12_socket_edit.png", 0); DoubleClickCheck(); break;
+                    case 16: ShowProperties(false); break;
+                    case 17: Shot(window, "window_14_tile_properties.png", 0); ShowProperties(true); break;
+                    case 18: Shot(window, "window_15_socket_properties.png", 0); break;
                     default:
                         EditorApplication.update -= Tick;
                         File.WriteAllText("Logs/DungeonGen/capturecheck.txt",
@@ -339,6 +343,60 @@ namespace DungeonProto.DungeonGen.EditorTools
             so.FindProperty("tileAsset").objectReferenceValue = baseZone.tiles[index].tile;
             so.FindProperty("tab").intValue = 0;
             so.ApplyModifiedPropertiesWithoutUndo();
+            window.Focus();
+            window.Repaint();
+        }
+
+        /// <summary>
+        /// 속성 묶음 화면을 찍을 모습으로 만든다. 하역장(예시) 조각에 값을 채워 "선택한 조각"의 묶음을 보여 주고(socketView 가 false),
+        /// 그 조각의 첫 소켓을 겸용으로 만들어 "선택한 소켓"의 묶음을 보여 준다(true). 결과는 Logs/DungeonGen/propertycheck.txt
+        /// </summary>
+        static void ShowProperties(bool socketView)
+        {
+            var lines = new StringBuilder();
+            try
+            {
+                ShowTempTile(2);
+                DungeonTile tile = baseZone.tiles[2].tile;
+                SocketType entrance = AssetDatabase.LoadAssetAtPath<SocketType>(DungeonGenProject.SocketsFolder + "/ZoneEntrance.asset");
+                if (!socketView)
+                {
+                    bool set = TileFactory.SetValues(tile, "화면 확인", t =>
+                    {
+                        t.chance = 2f; t.maxCount = 3; t.tags = TileFactory.ParseTags("넓음, 예시");
+                    });
+                    bool raised = TileFactory.SetLevels(tile, 2, out string error);
+                    lines.AppendLine((set && raised ? "OK    " : "FAIL  ") + "sample values were stored on the tile (chance 2, max count 3, tags, 2 levels)" + (error != null ? "  " + error : ""));
+                    lines.AppendLine((!window.IsGroupOpen("tile.place", false) && window.IsGroupOpen("tile.basic", true) ? "OK    " : "FAIL  ")
+                        + "property groups start as designed (basic open, placement closed)");
+                    window.SetGroupOpen("tile.basic", true);
+                    window.SetGroupOpen("tile.appear", true);
+                    window.SetGroupOpen("tile.addsocket", false);
+                    window.SelectSocket(tile, -1);
+                }
+                else
+                {
+                    bool dual = TileFactory.SetSocketValues(tile, 0, "화면 확인", (t, so) =>
+                    {
+                        so.alsoEntrance = true; so.entranceType = entrance; so.overrideChance = true; so.chance = 0.5f;
+                    });
+                    lines.AppendLine((dual && tile.Sockets[0].IsDual ? "OK    " : "FAIL  ") + "the first socket was made a connect + entrance socket");
+                    window.SetGroupOpen("tile.basic", false);
+                    window.SetGroupOpen("tile.appear", false);
+                    window.SetGroupOpen("socket.role", true);
+                    window.SetGroupOpen("socket.appear", true);
+                    window.SetGroupOpen("socket.toggles", true);
+                    lines.AppendLine((window.IsGroupOpen("socket.toggles", false) && !window.IsGroupOpen("tile.basic", true) ? "OK    " : "FAIL  ")
+                        + "opening and closing a property group is remembered");
+                    window.SelectSocket(tile, 0);
+                }
+            }
+            catch (System.Exception e)
+            {
+                lines.AppendLine("FAIL  the property check stopped: " + e.GetType().Name + ": " + e.Message);
+            }
+            if (socketView) File.AppendAllText("Logs/DungeonGen/propertycheck.txt", lines.ToString());
+            else File.WriteAllText("Logs/DungeonGen/propertycheck.txt", lines.ToString());
             window.Focus();
             window.Repaint();
         }

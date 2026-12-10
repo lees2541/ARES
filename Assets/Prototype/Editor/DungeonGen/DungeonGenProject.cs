@@ -371,7 +371,54 @@ namespace DungeonProto.DungeonGen.EditorTools
         /// 조각을 지운다: 프리팹 파일을 휴지통으로 보내고, 이 조각이 올라 있던 모든 구역의 조각 목록에서 뺀다.
         /// "기존 프리팹 등록"으로 조각에 담아 둔 원본 프리팹은 남는다. 프리팹 에셋이 아니거나 지우지 못하면 false.
         /// </summary>
-        public static bool DeleteTile(DungeonTile tile)
+        public static bool DeleteTile(DungeonTile tile) => DeleteTileCore(tile);
+
+        static readonly System.Text.RegularExpressions.Regex FileNameRule = new System.Text.RegularExpressions.Regex(@"^[A-Za-z0-9][A-Za-z0-9_\-]*$");
+
+        /// <summary>
+        /// 조각의 파일 이름으로 쓸 수 있는지. 영문, 숫자, 밑줄, 붙임표만 쓰고(Assets 안의 이름은 영어로 쓴다),
+        /// 같은 폴더에 같은 이름의 프리팹이 없어야 한다. 쓸 수 없으면 reason 에 까닭을 적는다.
+        /// </summary>
+        public static bool CanRenameTile(DungeonTile tile, string newName, out string reason)
+        {
+            reason = null;
+            newName = (newName ?? "").Trim();
+            if (tile == null || !EditorUtility.IsPersistent(tile)) { reason = "프리팹 파일이 아닙니다."; return false; }
+            string path = AssetDatabase.GetAssetPath(tile);
+            if (string.IsNullOrEmpty(path) || !path.EndsWith(".prefab")) { reason = "프리팹 파일이 아닙니다."; return false; }
+            if (newName.Length == 0) { reason = "이름이 비어 있습니다."; return false; }
+            if (newName.Length > 64) { reason = "이름이 너무 깁니다 (64자까지)."; return false; }
+            if (!FileNameRule.IsMatch(newName)) { reason = "파일 이름에는 영문, 숫자, 밑줄(_), 붙임표(-)만 쓸 수 있습니다."; return false; }
+            if (newName == Path.GetFileNameWithoutExtension(path)) { reason = "지금 이름과 같습니다."; return false; }
+            string folder = Path.GetDirectoryName(path).Replace('\\', '/');
+            string target = folder + "/" + newName + ".prefab";
+            // 대소문자만 다른 이름으로 바꾸는 것은 같은 파일이므로 막지 않는다
+            if (!string.Equals(target, path, System.StringComparison.OrdinalIgnoreCase) && File.Exists(target))
+            {
+                reason = "같은 이름의 조각이 이미 있습니다.";
+                return false;
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// 조각의 프리팹 파일 이름을 바꾼다. 파일의 GUID 는 그대로라서 구역의 조각 목록과 씬의 참조는 깨지지 않는다.
+        /// 바꾸지 못하면 false 이고 error 에 까닭을 적는다.
+        /// </summary>
+        public static bool RenameTile(DungeonTile tile, string newName, out string error)
+        {
+            newName = (newName ?? "").Trim();
+            if (!CanRenameTile(tile, newName, out error)) return false;
+            string path = AssetDatabase.GetAssetPath(tile);
+            PrefabStage stage = PrefabStageUtility.GetCurrentPrefabStage();
+            if (stage != null && stage.assetPath == path) UnityEditor.SceneManagement.StageUtility.GoToMainStage();
+            string failed = AssetDatabase.RenameAsset(path, newName);
+            if (!string.IsNullOrEmpty(failed)) { error = failed; return false; }
+            AssetDatabase.SaveAssets();
+            return true;
+        }
+
+        static bool DeleteTileCore(DungeonTile tile)
         {
             if (tile == null || !EditorUtility.IsPersistent(tile)) return false;
             string path = AssetDatabase.GetAssetPath(tile);
