@@ -174,6 +174,7 @@ namespace DungeonProto.DungeonGen.EditorTools
         bool ceiling;
         bool openAfter = true;
         string displayName = "";
+        string description = "";
         Vector2 scroll;
         readonly SocketSlotEditor slotEditor = new SocketSlotEditor();
 
@@ -266,6 +267,7 @@ namespace DungeonProto.DungeonGen.EditorTools
             EditorGUILayout.Space();
             ceiling = EditorGUILayout.Toggle("천장 만들기", ceiling);
             displayName = EditorGUILayout.TextField(new GUIContent("표시 이름", "창에 보이는 이름입니다. 한글로 써도 됩니다. 비워 두면 파일 이름이 보입니다."), displayName);
+            description = EditorGUILayout.TextField(new GUIContent("설명", "이 조각이 어떤 곳인지 적는 짧은 글입니다. 비워 두어도 되고, 나중에 관리 창에서 고칠 수 있습니다."), description);
             EditorGUILayout.LabelField("파일 이름 (자동)", TileFactory.NextTileName(zone, kind, Footprint) + ".prefab");
             EditorGUILayout.LabelField("저장 위치: " + DungeonGenProject.TilesFolder(zone), DungeonGenLabels.WrapMini);
             openAfter = EditorGUILayout.Toggle("만든 뒤 프리팹 열기", openAfter);
@@ -282,7 +284,7 @@ namespace DungeonProto.DungeonGen.EditorTools
                     {
                         var o = new TileCreateOptions
                         {
-                            zone = zone, kind = kind, footprint = Footprint, displayName = displayName, ceiling = ceiling,
+                            zone = zone, kind = kind, footprint = Footprint, displayName = displayName, description = description, ceiling = ceiling,
                             sockets = new List<SocketSlot>(slotEditor.slots),
                         };
                         DungeonTile tile = TileFactory.Create(o);
@@ -319,6 +321,7 @@ namespace DungeonProto.DungeonGen.EditorTools
         Vector2Int footprint = new Vector2Int(1, 1);
         RegisterAlign align = RegisterAlign.Center;
         string displayName = "";
+        string description = "";
         Vector2 scroll;
         readonly SocketSlotEditor slotEditor = new SocketSlotEditor();
 
@@ -394,6 +397,7 @@ namespace DungeonProto.DungeonGen.EditorTools
 
                 EditorGUILayout.Space();
                 displayName = EditorGUILayout.TextField(new GUIContent("표시 이름", "창에 보이는 이름입니다. 한글로 써도 됩니다. 비워 두면 파일 이름이 보입니다."), displayName);
+                description = EditorGUILayout.TextField(new GUIContent("설명", "이 조각이 어떤 곳인지 적는 짧은 글입니다. 비워 두어도 되고, 나중에 관리 창에서 고칠 수 있습니다."), description);
                 EditorGUILayout.LabelField("파일 이름 (자동)", TileFactory.NextTileName(zone, kind, footprint) + ".prefab");
                 EditorGUILayout.LabelField("저장 위치: " + DungeonGenProject.TilesFolder(zone), DungeonGenLabels.WrapMini);
                 EditorGUILayout.HelpBox("원본은 그대로 두고, 원본을 담은 새 조각 프리팹을 만듭니다. 벽은 만들지 않습니다.\n등록한 뒤 관리 창의 미리보기에서 소켓을 끌어 원본의 문 자리에 맞추세요.", MessageType.None);
@@ -410,7 +414,7 @@ namespace DungeonProto.DungeonGen.EditorTools
                     {
                         var o = new TileRegisterOptions
                         {
-                            source = source, zone = zone, kind = kind, footprint = footprint, displayName = displayName, align = align,
+                            source = source, zone = zone, kind = kind, footprint = footprint, displayName = displayName, description = description, align = align,
                             sockets = new List<SocketSlot>(slotEditor.slots),
                         };
                         DungeonTile tile = TileFactory.RegisterExisting(o);

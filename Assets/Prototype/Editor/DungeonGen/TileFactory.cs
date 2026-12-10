@@ -43,6 +43,8 @@ namespace DungeonProto.DungeonGen.EditorTools
         public TileKind kind = TileKind.Room;
         public Vector2Int footprint = new Vector2Int(1, 1);
         public string displayName;
+        /// <summary>조각의 짧은 설명. 비워도 된다.</summary>
+        public string description;
         public List<SocketSlot> sockets = new List<SocketSlot>();
         public bool ceiling;
     }
@@ -66,6 +68,8 @@ namespace DungeonProto.DungeonGen.EditorTools
         public TileKind kind = TileKind.Room;
         public Vector2Int footprint = new Vector2Int(1, 1);
         public string displayName;
+        /// <summary>조각의 짧은 설명. 비워도 된다.</summary>
+        public string description;
         public RegisterAlign align = RegisterAlign.Center;
         public List<SocketSlot> sockets = new List<SocketSlot>();
     }
@@ -275,7 +279,7 @@ namespace DungeonProto.DungeonGen.EditorTools
             var root = new GameObject(name);
             try
             {
-                FillTileComponent(root.AddComponent<DungeonTile>(), s, o.zone, o.kind, o.footprint, o.displayName);
+                FillTileComponent(root.AddComponent<DungeonTile>(), s, o.zone, o.kind, o.footprint, o.displayName, o.description);
 
                 Vector2 size = new Vector2(o.footprint.x * s.cellSize, o.footprint.y * s.cellSize);
                 int topLevel = 0;
@@ -340,7 +344,7 @@ namespace DungeonProto.DungeonGen.EditorTools
             var root = new GameObject(name);
             try
             {
-                FillTileComponent(root.AddComponent<DungeonTile>(), s, o.zone, o.kind, o.footprint, o.displayName);
+                FillTileComponent(root.AddComponent<DungeonTile>(), s, o.zone, o.kind, o.footprint, o.displayName, o.description);
                 Vector2 size = new Vector2(o.footprint.x * s.cellSize, o.footprint.y * s.cellSize);
 
                 Transform geometry = NewChild(root.transform, GeometryName);
@@ -420,6 +424,34 @@ namespace DungeonProto.DungeonGen.EditorTools
             {
                 PrefabUtility.UnloadPrefabContents(contents);
             }
+        }
+
+        /// <summary>설명의 최대 길이(글자). 표와 미리보기에 한두 줄로 보이는 짧은 글이다.</summary>
+        public const int DescriptionMaxLength = 200;
+
+        /// <summary>설명을 저장할 모양으로 다듬는다: 앞뒤 빈칸을 떼고, 줄바꿈을 통일하고, 너무 길면 자른다.</summary>
+        public static string CleanDescription(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return "";
+            text = text.Replace("\r\n", "\n").Replace('\r', '\n').Trim();
+            return text.Length > DescriptionMaxLength ? text.Substring(0, DescriptionMaxLength) : text;
+        }
+
+        /// <summary>
+        /// 조각의 설명을 바꾼다 (조각이 어떤 곳인지 적는 짧은 글. 생성 결과에는 영향이 없다).
+        /// 바뀐 것이 있으면 true. 프리팹 에셋이면 저장까지 한다.
+        /// </summary>
+        public static bool SetDescription(DungeonTile tile, string description)
+        {
+            string cleaned = CleanDescription(description);
+            return EditTile(tile, (t, undo) =>
+            {
+                if ((t.description ?? "") == cleaned) return false;
+                if (undo) Undo.RecordObject(t, "조각의 설명");
+                t.description = cleaned;
+                if (undo) EditorUtility.SetDirty(t);
+                return true;
+            });
         }
 
         /// <summary>
@@ -662,13 +694,14 @@ namespace DungeonProto.DungeonGen.EditorTools
 
         // ───────── 안쪽 ─────────
 
-        static void FillTileComponent(DungeonTile tile, DungeonGenSettings s, ZoneDefinition zone, TileKind kind, Vector2Int footprint, string displayName)
+        static void FillTileComponent(DungeonTile tile, DungeonGenSettings s, ZoneDefinition zone, TileKind kind, Vector2Int footprint, string displayName, string description)
         {
             tile.settings = s;
             tile.zone = zone;
             tile.kind = kind;
             tile.footprint = footprint;
             tile.displayName = displayName ?? "";
+            tile.description = CleanDescription(description);
             // 특수 조각은 구역 전체라서 던전에 한 번만 놓이고, 구역이 가장자리 전용이면 조각도 그렇다
             tile.oncePerDungeon = kind == TileKind.Special;
             tile.edgeOnly = kind == TileKind.Special && zone.edgeOnly;
