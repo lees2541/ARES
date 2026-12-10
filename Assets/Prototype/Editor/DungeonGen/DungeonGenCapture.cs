@@ -90,17 +90,19 @@ namespace DungeonProto.DungeonGen.EditorTools
             {
                 switch (step++)
                 {
-                    case 0: Shot(window, "window_1_zones.png"); SetTab(1); break;
-                    case 1: Shot(window, "window_2_sockets.png"); SetTab(2); break;
-                    case 2: Shot(window, "window_5_dungeon.png"); SetTab(3); break;
-                    case 3: Shot(window, "window_6_import.png"); SetTab(0); break;
-                    case 4:
+                    case 0: Shot(window, "window_1_zones.png"); BeginDrag(); break;
+                    case 1: Shot(window, "window_7_drag.png"); EndDrag(); break;
+                    case 2: Shot(window, "window_8_dragged.png"); SetTab(1); break;
+                    case 3: Shot(window, "window_2_sockets.png"); SetTab(2); break;
+                    case 4: Shot(window, "window_5_dungeon.png"); SetTab(3); break;
+                    case 5: Shot(window, "window_6_import.png"); SetTab(0); break;
+                    case 6:
                         TileCreateWindow.Open(window, dungeon, baseZone);
                         popup = EditorWindow.GetWindow<TileCreateWindow>(true, "조각 생성", true);
                         popup.position = new Rect(120f, 80f, 440f, 600f);
                         break;
-                    case 5: Shot(popup, "window_3_create.png"); popup.Close(); ShowMall(); break;
-                    case 6: if (mallShown) Shot(window, "window_4_mall.png"); break;
+                    case 7: Shot(popup, "window_3_create.png"); popup.Close(); ShowMall(); break;
+                    case 8: if (mallShown) Shot(window, "window_4_mall.png"); break;
                     default:
                         EditorApplication.update -= Tick;
                         window.Close();
@@ -120,6 +122,53 @@ namespace DungeonProto.DungeonGen.EditorTools
         }
 
         static bool mallShown;
+
+        // ── 미리보기에서 소켓 끌기를 흉내 낸다 (마우스 이벤트를 창에 보낸다). 결과는 Logs/DungeonGen/dragcheck.txt
+
+        static Vector2 dragFrom;
+        static string dragBefore;
+
+        static string PlaceOf(DungeonTile tile, int index)
+        {
+            DungeonGenSettings s = DungeonGenProject.Settings;
+            bool ok = TileFactory.TryReadPlace(tile, tile.Sockets[index], s.levelHeight, out TileEdge edge, out float along, out int level);
+            return $"{tile.Sockets[index].name}: {edge} {along:0.###} m, level {level}{(ok ? "" : " (not on a wall)")}";
+        }
+
+        static void Send(EventType type, Vector2 at)
+        {
+            var e = new Event { type = type, mousePosition = at, button = 0, clickCount = 1 };
+            try { window.SendEvent(e); }
+            catch (ExitGUIException) { }
+        }
+
+        static void BeginDrag()
+        {
+            DungeonTile tile = baseZone.tiles[2].tile;
+            dragBefore = PlaceOf(tile, 0);
+            if (window.SocketPointsInWindow.Length == 0)
+            {
+                File.WriteAllText("Logs/DungeonGen/dragcheck.txt", "FAIL  the preview did not report socket positions\n");
+                return;
+            }
+            dragFrom = window.SocketPointsInWindow[0];
+            Send(EventType.MouseDown, dragFrom);
+            Send(EventType.MouseDrag, dragFrom + new Vector2(18f, 0f));
+            Send(EventType.MouseDrag, dragFrom + new Vector2(36f, 3f));
+            window.Repaint();
+        }
+
+        static void EndDrag()
+        {
+            if (dragBefore == null || window.SocketPointsInWindow.Length == 0) return;
+            Send(EventType.MouseUp, dragFrom + new Vector2(36f, 3f));
+            DungeonTile tile = baseZone.tiles[2].tile;
+            string after = PlaceOf(tile, 0);
+            bool moved = after != dragBefore && after.Contains("South") && !after.Contains("not on a wall");
+            File.WriteAllText("Logs/DungeonGen/dragcheck.txt",
+                (moved ? "OK    " : "FAIL  ") + "dragging a socket in the preview moves it along the wall\n  before: " + dragBefore + "\n  after:  " + after + "\n");
+            window.Repaint();
+        }
 
         /// <summary>실제 데이터(복합 쇼핑몰)가 있으면 그것을 고른 모습도 찍는다.</summary>
         static void ShowMall()

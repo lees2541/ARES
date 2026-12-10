@@ -60,6 +60,8 @@ namespace DungeonProto.DungeonGen.EditorTools
         float dragAlong;
         bool dragMoved, dragBlocked;
         string paneMessage = "";
+        /// <summary>미리보기에 그린 소켓 막대의 가운데 (창 기준 좌표). 화면을 찍는 스크립트가 끌기를 흉내 낼 때 쓴다.</summary>
+        [System.NonSerialized] public Vector2[] SocketPointsInWindow = new Vector2[0];
 
         List<DungeonDefinition> dungeons = new List<DungeonDefinition>();
         List<ZoneDefinition> zones = new List<ZoneDefinition>();
@@ -1335,6 +1337,12 @@ namespace DungeonProto.DungeonGen.EditorTools
             }
 
             // ── 그리기
+            if (e.type == EventType.Repaint)
+            {
+                if (SocketPointsInWindow.Length != bars.Length) SocketPointsInWindow = new Vector2[bars.Length];
+                for (int i = 0; i < bars.Length; i++)
+                    SocketPointsInWindow[i] = GUIUtility.GUIToScreenPoint(bars[i].center) - position.position;
+            }
             EditorGUI.DrawRect(new Rect(x0 - 1f, y0 - 1f, w + 2f, d + 2f), new Color(0f, 0f, 0f, 0.6f));
             Color fill = tile.zone != null ? Color.Lerp(tile.zone.color, new Color(0.3f, 0.3f, 0.3f, 1f), 0.55f) : new Color(0.4f, 0.42f, 0.45f, 1f);
             fill.a = 1f;
