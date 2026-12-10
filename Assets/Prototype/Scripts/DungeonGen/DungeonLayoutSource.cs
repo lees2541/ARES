@@ -96,7 +96,7 @@ namespace DungeonProto.DungeonGen
                         width = Mathf.Max(1, tile.footprint.x),
                         depth = Mathf.Max(1, tile.footprint.y),
                         allowRotation = tile.allowRotation,
-                        oncePerDungeon = tile.oncePerDungeon,
+                        oncePerDungeon = tile.OncePerDungeon,
                         edgeOnly = tile.edgeOnly,
                         mainWeight = Mathf.Max(0f, entry.mainWeight),
                         branchWeight = Mathf.Max(0f, entry.branchWeight),

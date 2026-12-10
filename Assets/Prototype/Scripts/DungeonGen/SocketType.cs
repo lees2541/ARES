@@ -40,6 +40,16 @@ namespace DungeonProto.DungeonGen
         [Tooltip("조각에 놓는 소켓 프리팹. 툴이 만든다.")]
         public GameObject socketPrefab;
 
+        [Header("등장")]
+        [Tooltip("이 소켓에서 가지나 고리가 뻗을 가능성의 무게. 1이 기본이다. 조각 안의 소켓마다 다른 값으로 바꿀 수 있다.")]
+        public float defaultChance = 1f;
+
+        [Tooltip("던전 하나에서 이 소켓이 이어지는 곳의 최소 수. 0이면 제한이 없다.")]
+        public int minLinks;
+
+        [Tooltip("던전 하나에서 이 소켓이 이어지는 곳의 최대 수. 0이면 제한이 없다.")]
+        public int maxLinks;
+
         public string Label => string.IsNullOrEmpty(displayName) ? name : displayName;
     }
 }
