@@ -474,7 +474,9 @@ namespace DungeonProto.DungeonGen.EditorTools
             // 벽 다시 만들기
             Check(TileFactory.CanRebuildWalls(room) && TileFactory.RebuildWalls(room), "벽 다시 만들기: 툴이 만든 둘레 벽을 다시 만든다");
             room = Reload(room, path);
-            Check(!TileValidator.Validate(room).Exists(i => i.level == IssueLevel.Error || i.message.Contains("콜라이더")), "벽 다시 만들기: 옮기고 더한 소켓 앞이 모두 뚫린다");
+            List<TileIssue> blocked = TileValidator.Validate(room).FindAll(i => i.level == IssueLevel.Error || i.message.Contains("콜라이더"));
+            Check(blocked.Count == 0, "벽 다시 만들기: 옮기고 더한 소켓 앞이 모두 뚫린다");
+            foreach (TileIssue i in blocked) report.AppendLine("        " + i.level + ": " + i.message);
             Transform geometry = room.transform.Find(TileFactory.GeometryName);
             int landings = 0;
             foreach (Transform child in geometry)

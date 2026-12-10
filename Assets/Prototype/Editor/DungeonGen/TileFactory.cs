@@ -729,6 +729,7 @@ namespace DungeonProto.DungeonGen.EditorTools
             var here = new List<WallOpening>();
             var gaps = new List<Vector2>(); // 뚫는 구간 (x 가 시작, y 가 끝). 같은 자리의 위아래층 소켓은 한 구간이 된다
             var inGap = new List<WallOpening>();
+            var cuts = new List<float>(); // 뚫는 구간을 세로로 나누는 자리 (소켓의 양쪽 가장자리)
             var used = new Dictionary<int, int>();
             foreach (TileEdge edge in AllEdges)
             {
@@ -768,26 +769,43 @@ namespace DungeonProto.DungeonGen.EditorTools
                     }
                     if (g == gaps.Count) break;
 
-                    // 뚫는 구간: 소켓의 아래, 옆, 위를 채운다
+                    // 뚫는 구간: 소켓의 가장자리마다 세로로 나누고, 나눈 줄마다 소켓이 없는 높이만 채운다.
+                    // 같은 층의 소켓이 맞붙어 있거나 위아래층 소켓이 엇갈려 있어도 서로의 자리를 막지 않는다
                     float m0 = gaps[g].x, m1 = gaps[g].y;
                     inGap.Clear();
+                    cuts.Clear();
+                    cuts.Add(m0);
+                    cuts.Add(m1);
                     foreach (WallOpening o in here)
-                        if (o.along + o.width * 0.5f > m0 + 0.001f && o.along - o.width * 0.5f < m1 - 0.001f) inGap.Add(o);
-                    inGap.Sort((x, y) => x.level.CompareTo(y.level));
-                    string gapStem = stem + "_Opening" + (g + 1);
-                    float top = 0f;
-                    for (int k = 0; k < inGap.Count; k++)
                     {
-                        WallOpening o = inGap[k];
-                        float y0 = o.level * s.levelHeight;
-                        float y1 = Mathf.Min(y0 + o.height, height);
-                        float o0 = Mathf.Max(m0, o.along - o.width * 0.5f), o1 = Mathf.Min(m1, o.along + o.width * 0.5f);
-                        AddEdgeBox(parent, gapStem + "_Under" + k, edge, size, m0, m1, 0f, t, top, y0, s.wallMaterial);
-                        AddEdgeBox(parent, gapStem + "_SideA" + k, edge, size, m0, o0, 0f, t, y0, y1, s.wallMaterial);
-                        AddEdgeBox(parent, gapStem + "_SideB" + k, edge, size, o1, m1, 0f, t, y0, y1, s.wallMaterial);
-                        top = Mathf.Max(top, y1);
+                        float o0 = o.along - o.width * 0.5f, o1 = o.along + o.width * 0.5f;
+                        if (o1 <= m0 + 0.001f || o0 >= m1 - 0.001f) continue;
+                        inGap.Add(o);
+                        cuts.Add(Mathf.Clamp(o0, m0, m1));
+                        cuts.Add(Mathf.Clamp(o1, m0, m1));
                     }
-                    AddEdgeBox(parent, gapStem + "_Top", edge, size, m0, m1, 0f, t, top, height, s.wallMaterial);
+                    inGap.Sort((x, y) => x.level.CompareTo(y.level));
+                    cuts.Sort();
+                    string gapStem = stem + "_Opening" + (g + 1);
+                    int column = 0;
+                    for (int c = 0; c + 1 < cuts.Count; c++)
+                    {
+                        float c0 = cuts[c], c1 = cuts[c + 1];
+                        if (c1 - c0 < 0.001f) continue;
+                        string columnStem = gapStem + (column > 0 ? "_" + (column + 1) : "");
+                        column++;
+                        float middle = (c0 + c1) * 0.5f, top = 0f;
+                        int part = 0;
+                        foreach (WallOpening o in inGap)
+                        {
+                            if (middle < o.along - o.width * 0.5f || middle > o.along + o.width * 0.5f) continue;
+                            float y0 = o.level * s.levelHeight;
+                            AddEdgeBox(parent, columnStem + "_Under" + part, edge, size, c0, c1, 0f, t, top, y0, s.wallMaterial);
+                            top = Mathf.Max(top, Mathf.Min(y0 + o.height, height));
+                            part++;
+                        }
+                        AddEdgeBox(parent, columnStem + "_Top", edge, size, c0, c1, 0f, t, top, height, s.wallMaterial);
+                    }
                     cursor = m1;
                 }
             }
