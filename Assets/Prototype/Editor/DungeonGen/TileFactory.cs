@@ -727,7 +727,9 @@ namespace DungeonProto.DungeonGen.EditorTools
             float cell = s.cellSize, t = s.wallThickness;
             Vector2 size = new Vector2(footprint.x * cell, footprint.y * cell);
             var here = new List<WallOpening>();
-            var gaps = new List<Vector2>(); // 뚫는 구간 (x 가 시작, y 가 끝). 같은 자리의 위아래층 소켓은 한 구간이 된다
+            // 뚫는 구간 (x 가 시작, y 가 끝). 위아래층 소켓처럼 실제로 겹치는 것만 한 구간이 된다.
+            // 옆으로 맞닿기만 한 소켓은 따로 뚫는다 (한 구간으로 합치면 한쪽 소켓의 옆 벽이 다른 소켓을 막는다)
+            var gaps = new List<Vector2>();
             var inGap = new List<WallOpening>();
             var used = new Dictionary<int, int>();
             foreach (TileEdge edge in AllEdges)
@@ -746,7 +748,7 @@ namespace DungeonProto.DungeonGen.EditorTools
                 {
                     float a0 = Mathf.Max(e0, o.along - o.width * 0.5f), a1 = Mathf.Min(e1, o.along + o.width * 0.5f);
                     if (a1 - a0 < 0.001f) continue;
-                    if (gaps.Count > 0 && a0 <= gaps[gaps.Count - 1].y + 0.001f)
+                    if (gaps.Count > 0 && a0 < gaps[gaps.Count - 1].y - 0.001f)
                         gaps[gaps.Count - 1] = new Vector2(gaps[gaps.Count - 1].x, Mathf.Max(gaps[gaps.Count - 1].y, a1));
                     else gaps.Add(new Vector2(a0, a1));
                 }
