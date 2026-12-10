@@ -11,11 +11,15 @@ namespace DungeonProto.DungeonGen.EditorTools
     /// 관리 창의 화면을 그림 파일로 남긴다 (Logs/DungeonGen/window_*.png). 화면을 보여 주며 확인받을 때 쓴다.
     /// 임시 던전을 만들어 창을 채운 뒤 찍고 지운다. 창이 그려져야 하므로 창 없는(batchmode) 에디터에서는 쓸 수 없다.
     /// 그림은 화면이 아니라 창에서 바로 읽는다. 다른 프로그램의 창이 위를 덮고 있어도 관리 창만 찍힌다 (창 위쪽의 탭 줄은 찍히지 않는다).
+    /// 마우스로 하는 일(소켓 끌기, 지도에서 조각 고르기)은 창에 이벤트를 보내 흉내 낸다. 결과는 dragcheck.txt, previewcheck.txt,
+    /// 그림마다 제 탭에서 찍혔는지는 capturecheck.txt 에 남는다.
     /// <c>-executeMethod DungeonProto.DungeonGen.EditorTools.DungeonGenCapture.RunFromCommandLine</c>
     /// </summary>
     public static class DungeonGenCapture
     {
         const string TempCode = "CaptureTemp";
+        static Rect WindowRect = new Rect(60f, 60f, 1280f, 720f);
+        static readonly System.Text.StringBuilder notes = new System.Text.StringBuilder();
         static DungeonGenWindow window;
         static EditorWindow popup;
         static DungeonDefinition dungeon;
@@ -24,9 +28,23 @@ namespace DungeonProto.DungeonGen.EditorTools
         static double next;
         static bool exitWhenDone;
 
+        /// <summary>
+        /// 명령줄에 <c>-dungeonGenCaptureAt x,y</c> 를 주면 창을 그 자리에 놓는다. 누가 그 PC 를 쓰는 중이면 그 사람의 마우스가 창에 닿아
+        /// 흉내 낸 누르기, 끌기와 섞일 수 있다 (찍는 도중에 탭이 바뀌고 끌던 소켓이 풀린 적이 있다). 쓰지 않는 모니터의 자리를 주면 피할 수 있다.
+        /// </summary>
         public static void RunFromCommandLine()
         {
             exitWhenDone = true;
+            string[] args = System.Environment.GetCommandLineArgs();
+            for (int i = 0; i + 1 < args.Length; i++)
+            {
+                if (args[i] != "-dungeonGenCaptureAt") continue;
+                string[] xy = args[i + 1].Split(',');
+                var culture = System.Globalization.CultureInfo.InvariantCulture;
+                if (xy.Length == 2 && float.TryParse(xy[0], System.Globalization.NumberStyles.Float, culture, out float x)
+                    && float.TryParse(xy[1], System.Globalization.NumberStyles.Float, culture, out float y))
+                    WindowRect = new Rect(x, y, WindowRect.width, WindowRect.height);
+            }
             Run();
         }
 
@@ -52,7 +70,7 @@ namespace DungeonProto.DungeonGen.EditorTools
 
             DungeonGenWindow.Open();
             window = EditorWindow.GetWindow<DungeonGenWindow>();
-            window.position = new Rect(60f, 60f, 1280f, 720f);
+            window.position = WindowRect;
             var so = new SerializedObject(window);
             so.FindProperty("dungeon").objectReferenceValue = dungeon;
             so.FindProperty("zone").objectReferenceValue = baseZone;
@@ -69,7 +87,8 @@ namespace DungeonProto.DungeonGen.EditorTools
             window.Focus();
 
             Directory.CreateDirectory("Logs/DungeonGen");
-            step = 0;
+            notes.Clear();
+            step = -1;
             next = EditorApplication.timeSinceStartup + 4.0;
             EditorApplication.update += Tick;
         }
@@ -92,23 +111,29 @@ namespace DungeonProto.DungeonGen.EditorTools
             {
                 switch (step++)
                 {
-                    case 0: Shot(window, "window_1_zones.png"); BeginDrag(); break;
-                    case 1: Shot(window, "window_7_drag.png"); EndDrag(); break;
-                    case 2: Shot(window, "window_8_dragged.png"); SetTab(1); break;
-                    case 3: Shot(window, "window_2_sockets.png"); SetTab(4); break;
-                    case 4: Shot(window, "window_6_import.png"); ShowSample(2); break;
-                    case 5: Shot(window, "window_5_dungeon.png"); SetTab(3); break;
-                    case 6: Shot(window, "window_9_preview.png"); PreviewCheck(); break;
-                    case 7: Shot(window, "window_10_preview_selected.png"); window.SelectDungeon(dungeon); break;
-                    case 8:
+                    case -1: WarmUp(); break;
+                    case 0: Shot(window, "window_1_zones.png", 0); BeginDrag(); break;
+                    case 1: Shot(window, "window_7_drag.png", 0); EndDrag(); break;
+                    case 2: Shot(window, "window_8_dragged.png", 0); SetTab(1); break;
+                    case 3: Shot(window, "window_2_sockets.png", 1); SetTab(4); break;
+                    case 4: Shot(window, "window_6_import.png", 4); ShowTempPreview(); break;
+                    case 5: HoverDescribed(); break;
+                    case 6: Shot(window, "window_11_preview_description.png", 3); ShowSample(2); break;
+                    case 7: Shot(window, "window_5_dungeon.png", 2); SetTab(3); break;
+                    case 8: Shot(window, "window_9_preview.png", 3); PreviewCheck(); break;
+                    case 9: Shot(window, "window_10_preview_selected.png", 3); window.SelectDungeon(dungeon); break;
+                    case 10:
                         TileCreateWindow.Open(window, dungeon, baseZone);
                         popup = EditorWindow.GetWindow<TileCreateWindow>(true, "조각 생성", true);
-                        popup.position = new Rect(120f, 80f, 440f, 620f);
+                        popup.position = new Rect(WindowRect.x + 60f, WindowRect.y + 20f, 440f, 620f);
                         break;
-                    case 9: Shot(popup, "window_3_create.png"); popup.Close(); ShowMall(); break;
-                    case 10: if (mallShown) Shot(window, "window_4_mall.png"); break;
+                    case 11: Shot(popup, "window_3_create.png"); popup.Close(); ShowMall(); break;
+                    case 12: if (mallShown) Shot(window, "window_4_mall.png", 0); break;
                     default:
                         EditorApplication.update -= Tick;
+                        File.WriteAllText("Logs/DungeonGen/capturecheck.txt",
+                            (notes.Length == 0 ? "OK    every picture was taken on the tab it was meant for\n" : notes.ToString())
+                            + $"      window at {window.position.x:0}, {window.position.y:0} · {window.position.width:0} x {window.position.height:0} · scale {ScaleOf(window):0.##}\n");
                         window.Close();
                         Cleanup();
                         Debug.Log("관리 창 화면을 Logs/DungeonGen 에 저장했다.");
@@ -153,6 +178,41 @@ namespace DungeonProto.DungeonGen.EditorTools
             window.Repaint();
         }
 
+        static string describedLine = "";
+
+        /// <summary>
+        /// 설명을 적은 조각이 있는 화면 확인용 던전을 미리보기 탭에 띄운다. 예시 던전이 전부터 있었으면 거기에는 설명이 없어서,
+        /// 마우스를 올렸을 때 설명이 뜨는 모습은 이 던전으로 찍는다.
+        /// </summary>
+        static void ShowTempPreview()
+        {
+            window.SelectDungeon(dungeon);
+            SetTab(3);
+            window.Focus();
+        }
+
+        /// <summary>설명을 적은 시작 조각(입장 로비)에 마우스를 올린다. 설명 상자는 다음 그림에 찍힌다.</summary>
+        static void HoverDescribed()
+        {
+            Layout.LayoutResult result = window.PreviewResult;
+            Vector2[] points = window.PreviewTilePointsInWindow;
+            if (result == null || result.tiles.Count == 0 || points.Length != result.tiles.Count)
+            {
+                describedLine = "FAIL  the preview of the capture dungeon has no tiles to hover\n";
+                return;
+            }
+            int start = result.tiles.FindIndex(t => t.role == Layout.TileRole.Start);
+            if (start < 0) start = 0;
+            string name = result.tiles[start].spec.name;
+            DungeonTile prefab = null;
+            foreach (var entry in baseZone.tiles)
+                if (entry.tile != null && entry.tile.name == name) prefab = entry.tile;
+            bool described = prefab != null && !string.IsNullOrEmpty(prefab.description);
+            Send(EventType.MouseMove, points[start]);
+            describedLine = (described ? "OK    " : "FAIL  ") + $"the mouse is over a tile that has a description ({name}, {result.tiles.Count} tiles, problems {result.problems.Count})\n";
+            window.Repaint();
+        }
+
         /// <summary>미리보기 탭에서 조각 하나를 눌러 고르고, 휠로 확대하고, 다른 조각에 마우스를 올린다 (마우스 이벤트를 창에 보낸다).</summary>
         static void PreviewCheck()
         {
@@ -184,6 +244,7 @@ namespace DungeonProto.DungeonGen.EditorTools
                 // 다른 조각에 마우스를 올려 이름과 설명이 뜨게 한다 (다음 그림에 찍힌다)
                 Send(EventType.MouseMove, window.PreviewTilePointsInWindow.Length > start ? window.PreviewTilePointsInWindow[start] : points[start]);
             }
+            lines.Append(describedLine);
             File.WriteAllText("Logs/DungeonGen/previewcheck.txt", lines.ToString());
             window.Repaint();
         }
@@ -253,11 +314,43 @@ namespace DungeonProto.DungeonGen.EditorTools
             window.Repaint();
         }
 
-        static void Shot(EditorWindow target, string file)
+        /// <summary>
+        /// 첫 그림을 찍기 전에 창을 한 번 읽어 버리고 창 크기를 다시 맞춘다. 배율이 다른 모니터가 섞인 PC 에서는 창을 연 직후의 크기가
+        /// 실행마다 달랐다 (1280x720 으로 열었는데 1356x810 으로 잡힌 적이 있다). 첫 그림과 소켓 끌기가 그 영향을 받지 않게 한 박자 쉰다.
+        /// </summary>
+        static void WarmUp()
         {
+            window.Focus();
+            float ppp = ScaleOf(window);
+            Texture2D tex = GrabWindow(window, Mathf.RoundToInt(window.position.width * ppp), Mathf.RoundToInt(window.position.height * ppp));
+            if (tex != null) Object.DestroyImmediate(tex);
+            window.position = WindowRect;
+            window.Repaint();
+        }
+
+        /// <summary>
+        /// 창이 실제로 그려지는 배율. OnGUI 밖에서 읽는 EditorGUIUtility.pixelsPerPoint 는 그 창의 값이 아닐 수 있다.
+        /// 배율이 다른 모니터가 섞인 PC 에서 부를 때마다 1 과 1.5 를 오갔고, 그 값으로 찍으면 창이 그림 한쪽 구석에 작게 찍혔다.
+        /// 그래서 그 창의 패널에서 읽는다.
+        /// </summary>
+        static float ScaleOf(EditorWindow target)
+        {
+            float scale = target.rootVisualElement != null ? target.rootVisualElement.scaledPixelsPerPoint : 0f;
+            return scale > 0f ? scale : EditorGUIUtility.pixelsPerPoint;
+        }
+
+        /// <summary>창을 그림 파일로 남긴다. expectTab 을 주면 그 탭에서 찍혔는지 보고, 아니면 capturecheck.txt 에 적는다 (찍는 동안 누가 창을 누른 경우).</summary>
+        static void Shot(EditorWindow target, string file, int expectTab = -1)
+        {
+            if (expectTab >= 0)
+            {
+                int tab = new SerializedObject(window).FindProperty("tab").intValue;
+                if (tab != expectTab)
+                    notes.AppendLine($"FAIL  {file} was taken on tab {tab}, expected tab {expectTab} (a real click on the window during the capture?)");
+            }
             target.Focus();
             Rect r = target.position;
-            float ppp = EditorGUIUtility.pixelsPerPoint;
+            float ppp = ScaleOf(target);
             int w = Mathf.RoundToInt(r.width * ppp), h = Mathf.RoundToInt(r.height * ppp);
             Texture2D tex = GrabWindow(target, w, h);
             if (tex == null)
