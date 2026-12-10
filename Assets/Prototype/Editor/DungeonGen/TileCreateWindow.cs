@@ -10,8 +10,8 @@ namespace DungeonProto.DungeonGen.EditorTools
         public static readonly string[] KindNames = { "시작", "통로", "방", "막다른 방", "구역 입구", "특수", "층 이동" };
         public static readonly string[] ZoneTypeNames = { "기본 구역", "테마 구역", "특수 구역" };
         public static readonly string[] SocketKindNames = { "연결 소켓 (같은 구역끼리)", "출입 소켓 (다른 구역과)" };
-        public static readonly string[] EdgeNames = { "남쪽 (z = 0)", "동쪽 (+X 끝)", "북쪽 (+Z 끝)", "서쪽 (x = 0)" };
-        public static readonly string[] AlignNames = { "가운데에 맞춤", "모서리에 맞춤", "원본의 원점 그대로" };
+        public static readonly string[] EdgeNames = { "남쪽 벽", "동쪽 벽", "북쪽 벽", "서쪽 벽" };
+        public static readonly string[] AlignNames = { "가운데에 맞춤", "모서리에 맞춤", "원본 원점 유지" };
 
         static GUIStyle wrapMini;
         /// <summary>줄이 넘어가는 작은 글씨. 긴 경로를 잘리지 않게 보여 줄 때 쓴다.</summary>
@@ -104,7 +104,7 @@ namespace DungeonProto.DungeonGen.EditorTools
                     }
                 }
             }
-            EditorGUILayout.LabelField("위쪽이 북(+Z), 오른쪽이 동(+X). 왼쪽 클릭: 소켓 바꾸기, 오른쪽 클릭: 층 바꾸기", EditorStyles.miniLabel);
+            EditorGUILayout.LabelField("클릭: 소켓 바꾸기 · 우클릭: 층 바꾸기 · 위쪽이 북(+Z)", EditorStyles.miniLabel);
         }
 
         static Rect SlotRect(TileEdge edge, int index, float x0, float y0, float w, float d, float cell)
@@ -222,7 +222,7 @@ namespace DungeonProto.DungeonGen.EditorTools
             DungeonGenSettings s = DungeonGenProject.Settings;
             if (s == null || dungeon == null || zones.Count == 0)
             {
-                EditorGUILayout.HelpBox("구역이 없다. 관리 창에서 구역을 먼저 만든다.", MessageType.Info);
+                EditorGUILayout.HelpBox("구역이 없습니다. 관리 창에서 구역을 먼저 만드세요.", MessageType.Info);
                 return;
             }
 
@@ -236,7 +236,7 @@ namespace DungeonProto.DungeonGen.EditorTools
             kind = (TileKind)EditorGUILayout.Popup("종류", (int)kind, DungeonGenLabels.KindNames);
             if (kind == TileKind.Special)
             {
-                custom = EditorGUILayout.Vector2IntField("겉 크기 (칸, 자유)", custom);
+                custom = EditorGUILayout.Vector2IntField("겉 크기 (칸)", custom);
                 custom = new Vector2Int(Mathf.Clamp(custom.x, 1, 16), Mathf.Clamp(custom.y, 1, 16));
                 EditorGUILayout.LabelField(" ", $"{custom.x * s.cellSize:0.#} x {custom.y * s.cellSize:0.#} m", EditorStyles.miniLabel);
             }
@@ -253,23 +253,23 @@ namespace DungeonProto.DungeonGen.EditorTools
             if (EditorGUI.EndChangeCheck()) ResetSlots();
 
             EditorGUILayout.Space();
-            EditorGUILayout.LabelField("소켓 자리", EditorStyles.boldLabel);
+            EditorGUILayout.LabelField("소켓 배치", EditorStyles.boldLabel);
             slotEditor.Draw(Footprint, sockets);
             SocketSlotEditor.DrawLegend(sockets);
-            if (GUILayout.Button("처음 배치로 되돌리기", GUILayout.Width(160f))) ResetSlots();
+            if (GUILayout.Button("기본 배치로", GUILayout.Width(100f))) ResetSlots();
 
             if (kind == TileKind.ZoneEntrance && Entrance == null)
-                EditorGUILayout.HelpBox("출입 소켓이 없다. 소켓 탭에서 출입 소켓을 먼저 만든다.", MessageType.Error);
+                EditorGUILayout.HelpBox("출입 소켓이 없습니다. 소켓 탭에서 출입 소켓을 먼저 만드세요.", MessageType.Error);
             if (kind == TileKind.LevelChange)
-                EditorGUILayout.HelpBox("위층 소켓 앞에는 발판만 만들어 둔다. 계단이나 경사는 직접 만든다.", MessageType.None);
+                EditorGUILayout.HelpBox("위층 소켓 앞에는 발판만 만들어집니다. 계단이나 경사는 직접 만드세요.", MessageType.None);
 
             EditorGUILayout.Space();
-            ceiling = EditorGUILayout.Toggle("천장도 만들기", ceiling);
-            displayName = EditorGUILayout.TextField("표시 이름 (한글 가능)", displayName);
+            ceiling = EditorGUILayout.Toggle("천장 만들기", ceiling);
+            displayName = EditorGUILayout.TextField(new GUIContent("표시 이름", "창에 보이는 이름입니다. 한글로 써도 됩니다. 비워 두면 파일 이름이 보입니다."), displayName);
             EditorGUILayout.LabelField("파일 이름 (자동)", TileFactory.NextTileName(zone, kind, Footprint) + ".prefab");
-            EditorGUILayout.LabelField("저장 위치 (자동): " + DungeonGenProject.TilesFolder(zone), DungeonGenLabels.WrapMini);
+            EditorGUILayout.LabelField("저장 위치: " + DungeonGenProject.TilesFolder(zone), DungeonGenLabels.WrapMini);
             openAfter = EditorGUILayout.Toggle("만든 뒤 프리팹 열기", openAfter);
-            EditorGUILayout.HelpBox("평평한 바닥판과 둘레 벽, 소켓을 만들어 둔다. 만든 것은 출발점이다. 테두리와 소켓 자리만 지키면 바닥과 벽을 고치거나 지워도 된다.", MessageType.None);
+            EditorGUILayout.HelpBox("평평한 바닥과 둘레 벽, 소켓이 만들어집니다. 소켓이 벽 위, 층 높이에만 있으면 바닥과 벽은 자유롭게 고치거나 지워도 됩니다.\n소켓은 만든 뒤 관리 창의 미리보기에서 끌어 옮길 수 있습니다.", MessageType.None);
             EditorGUILayout.EndScrollView();
 
             using (new EditorGUILayout.HorizontalScope())
@@ -278,7 +278,7 @@ namespace DungeonProto.DungeonGen.EditorTools
                 if (GUILayout.Button("취소", GUILayout.Width(80f))) { Close(); return; }
                 using (new EditorGUI.DisabledScope(slotEditor.slots.Count == 0))
                 {
-                    if (GUILayout.Button("생성", GUILayout.Width(100f)))
+                    if (GUILayout.Button("조각 생성", GUILayout.Width(100f)))
                     {
                         var o = new TileCreateOptions
                         {
@@ -288,7 +288,7 @@ namespace DungeonProto.DungeonGen.EditorTools
                         DungeonTile tile = TileFactory.Create(o);
                         if (tile == null)
                         {
-                            EditorUtility.DisplayDialog("조각 생성", "조각을 만들지 못했다. Console 창을 확인한다.", "확인");
+                            EditorUtility.DisplayDialog("조각을 만들지 못했습니다", "Console 창에서 원인을 확인하세요.", "확인");
                             return;
                         }
                         if (owner != null) owner.OnTileAdded(zone, tile);
@@ -342,7 +342,7 @@ namespace DungeonProto.DungeonGen.EditorTools
             DungeonGenSettings s = DungeonGenProject.Settings;
             if (s == null || dungeon == null || zones.Count == 0)
             {
-                EditorGUILayout.HelpBox("구역이 없다. 관리 창에서 구역을 먼저 만든다.", MessageType.Info);
+                EditorGUILayout.HelpBox("구역이 없습니다. 관리 창에서 구역을 먼저 만드세요.", MessageType.Info);
                 return;
             }
 
@@ -363,7 +363,7 @@ namespace DungeonProto.DungeonGen.EditorTools
             bool alreadyTile = source != null && source.GetComponent<DungeonTile>() != null && EditorUtility.IsPersistent(source);
             if (alreadyTile)
             {
-                EditorGUILayout.HelpBox("이미 조각이다. 새로 만들지 않고 이 구역의 조각 목록에만 올린다.", MessageType.Info);
+                EditorGUILayout.HelpBox("이미 조각입니다. 새로 만들지 않고 이 구역의 조각 목록에만 올립니다.", MessageType.Info);
             }
             else
             {
@@ -376,26 +376,27 @@ namespace DungeonProto.DungeonGen.EditorTools
                 {
                     EditorGUILayout.LabelField(" ", $"{footprint.x * s.cellSize:0.#} x {footprint.y * s.cellSize:0.#} m", EditorStyles.miniLabel);
                     using (new EditorGUI.DisabledScope(source == null))
-                        if (GUILayout.Button("원본 크기에 맞추기", GUILayout.Width(130f)))
+                        if (GUILayout.Button("원본 크기로", GUILayout.Width(100f)))
                         {
                             footprint = TileFactory.SuggestFootprint(source, s.cellSize);
                             slotEditor.Trim(footprint);
                         }
                 }
                 if (kind != TileKind.Special && !s.IsStandardFootprint(footprint))
-                    EditorGUILayout.HelpBox("규격에 없는 크기다. 규격에 없는 크기는 \"특수\" 조각만 쓸 수 있다.", MessageType.Warning);
-                align = (RegisterAlign)EditorGUILayout.Popup("놓는 자리", (int)align, DungeonGenLabels.AlignNames);
+                    EditorGUILayout.HelpBox("규격에 없는 크기입니다. 규격 밖 크기는 \"특수\" 조각만 쓸 수 있습니다.", MessageType.Warning);
+                align = (RegisterAlign)EditorGUILayout.Popup("맞춤", (int)align, DungeonGenLabels.AlignNames);
 
                 EditorGUILayout.Space();
-                EditorGUILayout.LabelField("소켓 자리 (문이나 통로가 있는 칸 변을 누른다)", EditorStyles.boldLabel);
+                EditorGUILayout.LabelField("소켓 배치", EditorStyles.boldLabel);
+                EditorGUILayout.LabelField("문이나 통로가 있는 칸 변을 누르세요.", EditorStyles.miniLabel);
                 slotEditor.Draw(footprint, sockets);
                 SocketSlotEditor.DrawLegend(sockets);
 
                 EditorGUILayout.Space();
-                displayName = EditorGUILayout.TextField("표시 이름 (한글 가능)", displayName);
+                displayName = EditorGUILayout.TextField(new GUIContent("표시 이름", "창에 보이는 이름입니다. 한글로 써도 됩니다. 비워 두면 파일 이름이 보입니다."), displayName);
                 EditorGUILayout.LabelField("파일 이름 (자동)", TileFactory.NextTileName(zone, kind, footprint) + ".prefab");
-                EditorGUILayout.LabelField("저장 위치 (자동): " + DungeonGenProject.TilesFolder(zone), DungeonGenLabels.WrapMini);
-                EditorGUILayout.HelpBox("원본은 옮기거나 바꾸지 않는다. 원본을 담은 새 조각 프리팹을 만든다. 벽은 만들지 않으므로 소켓 자리가 원본의 문과 맞는지 등록한 뒤 검사 결과와 씬에서 확인한다.", MessageType.None);
+                EditorGUILayout.LabelField("저장 위치: " + DungeonGenProject.TilesFolder(zone), DungeonGenLabels.WrapMini);
+                EditorGUILayout.HelpBox("원본은 그대로 두고, 원본을 담은 새 조각 프리팹을 만듭니다. 벽은 만들지 않습니다.\n등록한 뒤 관리 창의 미리보기에서 소켓을 끌어 원본의 문 자리에 맞추세요.", MessageType.None);
             }
             EditorGUILayout.EndScrollView();
 
@@ -415,7 +416,7 @@ namespace DungeonProto.DungeonGen.EditorTools
                         DungeonTile tile = TileFactory.RegisterExisting(o);
                         if (tile == null)
                         {
-                            EditorUtility.DisplayDialog("기존 프리팹 등록", "등록하지 못했다. Console 창을 확인한다.", "확인");
+                            EditorUtility.DisplayDialog("등록하지 못했습니다", "Console 창에서 원인을 확인하세요.", "확인");
                             return;
                         }
                         if (owner != null) owner.OnTileAdded(zone, tile);

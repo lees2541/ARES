@@ -36,7 +36,7 @@ namespace DungeonProto.DungeonGen.EditorTools
             if (tile == null) return issues;
             DungeonGenSettings s = tile.settings != null ? tile.settings : DungeonGenProject.Settings;
             if (tile.settings == null)
-                issues.Add(new TileIssue(IssueLevel.Warning, "규격이 비어 있다. 관리 창에서 조각을 등록하면 채워진다.", tile));
+                issues.Add(new TileIssue(IssueLevel.Warning, "규격이 연결되지 않았습니다. 관리 창에서 등록하면 연결됩니다.", tile));
             if (s == null) return issues;
 
             float cell = s.cellSize;
@@ -44,29 +44,29 @@ namespace DungeonProto.DungeonGen.EditorTools
 
             // 구역
             if (tile.zone == null)
-                issues.Add(new TileIssue(IssueLevel.Error, "구역이 정해지지 않았다.", tile));
+                issues.Add(new TileIssue(IssueLevel.Error, "구역이 지정되지 않았습니다.", tile));
             else
             {
                 string path = DungeonGenProject.AssetPathOf(tile.gameObject);
                 if (!string.IsNullOrEmpty(path) && !ZoneListsPath(tile.zone, path))
-                    issues.Add(new TileIssue(IssueLevel.Warning, $"구역 \"{tile.zone.Label}\"의 조각 목록에 없다. 목록에 없으면 생성기가 쓰지 않는다.", tile.zone));
+                    issues.Add(new TileIssue(IssueLevel.Warning, $"구역 \"{tile.zone.Label}\"의 조각 목록에 없습니다. 목록에 올려야 던전에 쓰입니다.", tile.zone));
             }
 
             // 겉 크기
             if (tile.footprint.x < 1 || tile.footprint.y < 1)
-                issues.Add(new TileIssue(IssueLevel.Error, "겉 크기는 가로세로 한 칸 이상이어야 한다.", tile));
+                issues.Add(new TileIssue(IssueLevel.Error, "겉 크기는 가로세로 1칸 이상이어야 합니다.", tile));
             else if (tile.kind != TileKind.Special && !s.IsStandardFootprint(tile.footprint))
-                issues.Add(new TileIssue(IssueLevel.Error, $"겉 크기 {tile.footprint.x}x{tile.footprint.y}칸은 규격에 없다. 규격에 없는 크기는 특수 조각만 쓸 수 있다.", tile));
+                issues.Add(new TileIssue(IssueLevel.Error, $"겉 크기 {tile.footprint.x}x{tile.footprint.y}칸은 규격에 없습니다. 규격 밖 크기는 \"특수\" 조각만 쓸 수 있습니다.", tile));
 
             // 내용이 겉 크기 안에 있는지 (위아래는 자유)
             if (TryContentBounds(tile.transform, out Bounds b))
             {
                 float over = Mathf.Max(Mathf.Max(-b.min.x, b.max.x - size.x), Mathf.Max(-b.min.z, b.max.z - size.y));
                 if (over > PosTolerance)
-                    issues.Add(new TileIssue(IssueLevel.Error, $"내용이 겉 크기 밖으로 {over:0.##} m 나갔다. 벽과 물체는 겉 크기 안쪽에 둔다.", tile));
+                    issues.Add(new TileIssue(IssueLevel.Error, $"내용이 겉 크기 밖으로 {over:0.##} m 나갔습니다. 벽과 물체를 겉 크기 안쪽으로 옮기세요.", tile));
             }
             else
-                issues.Add(new TileIssue(IssueLevel.Warning, "보이는 것이나 콜라이더가 없다.", tile));
+                issues.Add(new TileIssue(IssueLevel.Warning, "조각이 비어 있습니다. 메시와 콜라이더가 없습니다.", tile));
 
             CheckSockets(tile, s, size, issues);
             CheckKind(tile, issues);
@@ -111,13 +111,13 @@ namespace DungeonProto.DungeonGen.EditorTools
             TileSocket[] sockets = tile.Sockets;
             if (sockets.Length == 0)
             {
-                issues.Add(new TileIssue(IssueLevel.Error, "소켓이 하나도 없다. 다른 조각과 이을 수 없다.", tile));
+                issues.Add(new TileIssue(IssueLevel.Error, "소켓이 없습니다. 소켓이 있어야 다른 조각과 이어집니다.", tile));
                 return;
             }
 
-            float cell = s.cellSize;
+            float cell = s.cellSize, unit = s.SocketUnit;
             var covered = new HashSet<int>();
-            var taken = new HashSet<string>();
+            var placed = new List<PlacedSocket>();
             List<Bounds> solids = CollectSolids(tile);
 
             foreach (TileSocket socket in sockets)
@@ -125,25 +125,25 @@ namespace DungeonProto.DungeonGen.EditorTools
                 string label = socket.name;
                 if (socket.type == null)
                 {
-                    issues.Add(new TileIssue(IssueLevel.Error, $"{label}: 소켓 유형이 비어 있다.", socket));
+                    issues.Add(new TileIssue(IssueLevel.Error, $"{label}: 소켓 유형이 비어 있습니다.", socket));
                     continue;
                 }
                 if (socket.type.socketPrefab != null)
                 {
                     if (!IsInstanceOf(socket.gameObject, socket.type.socketPrefab))
-                        issues.Add(new TileIssue(IssueLevel.Warning, $"{label}: \"{socket.type.Label}\" 소켓 프리팹을 놓은 것이 아니다. 소켓 설정을 바꿔도 따라 바뀌지 않는다.", socket));
+                        issues.Add(new TileIssue(IssueLevel.Warning, $"{label}: \"{socket.type.Label}\" 소켓 프리팹의 인스턴스가 아닙니다. 소켓 설정을 바꿔도 반영되지 않습니다.", socket));
                 }
                 Vector3 scale = socket.transform.lossyScale;
                 if (Mathf.Abs(scale.x - 1f) > 0.001f || Mathf.Abs(scale.y - 1f) > 0.001f || Mathf.Abs(scale.z - 1f) > 0.001f)
-                    issues.Add(new TileIssue(IssueLevel.Error, $"{label}: 소켓의 크기(Scale)를 바꾸면 안 된다. 크기는 관리 창의 소켓 탭에서 정한다.", socket));
+                    issues.Add(new TileIssue(IssueLevel.Error, $"{label}: 소켓의 Scale이 바뀌었습니다. 크기는 소켓 탭에서 바꾸세요.", socket));
 
                 if (!TryReadSocket(tile, socket, out TileEdge edge, out Vector3 p))
                 {
-                    issues.Add(new TileIssue(IssueLevel.Error, $"{label}: 소켓의 앞(파란 화살표)이 변의 바깥을 똑바로 보지 않는다.", socket));
+                    issues.Add(new TileIssue(IssueLevel.Error, $"{label}: 소켓의 앞(파란 화살표)이 벽 바깥을 똑바로 향하지 않습니다.", socket));
                     continue;
                 }
 
-                bool alongX = edge == TileEdge.South || edge == TileEdge.North;
+                bool alongX = TileFactory.AlongX(edge);
                 float off;
                 switch (edge)
                 {
@@ -154,48 +154,136 @@ namespace DungeonProto.DungeonGen.EditorTools
                 }
                 if (Mathf.Abs(off) > PosTolerance)
                 {
-                    issues.Add(new TileIssue(IssueLevel.Error, $"{label}: 겉 크기의 테두리 위에 있지 않다 ({Mathf.Abs(off):0.##} m 벗어남).", socket));
+                    issues.Add(new TileIssue(IssueLevel.Error, $"{label}: 벽(겉 크기의 테두리)에서 {Mathf.Abs(off):0.##} m 떨어져 있습니다.", socket));
                     continue;
                 }
 
-                // 가로 자리: 소켓이 차지하는 칸 변(들)의 가운데
-                int cells = TileFactory.EdgeCells(edge, tile.footprint);
-                int span = Mathf.Max(1, Mathf.CeilToInt(socket.type.width / cell - 0.001f));
+                // 벽을 따라간 자리: 벽 안이면 어디든 되지만, 맞닿는 조각과 정확히 만나도록 자리 단위의 눈금 위에 둔다
+                float length = TileFactory.EdgeLength(edge, size);
                 float along = alongX ? p.x : p.z;
-                float startF = along / cell - span * 0.5f;
-                int start = Mathf.RoundToInt(startF);
-                if (span > cells)
-                    issues.Add(new TileIssue(IssueLevel.Error, $"{label}: 소켓(너비 {socket.type.width:0.##} m)이 이 변보다 넓다.", socket));
-                else if (Mathf.Abs(startF - start) * cell > PosTolerance || start < 0 || start + span > cells)
-                    issues.Add(new TileIssue(IssueLevel.Error, $"{label}: 가로 자리가 칸 변의 가운데가 아니다.", socket));
+                float half = socket.type.width * 0.5f;
+                bool onStep = Mathf.Abs(along / unit - Mathf.Round(along / unit)) * unit <= PosTolerance;
+                if (socket.type.width > length + PosTolerance)
+                    issues.Add(new TileIssue(IssueLevel.Error, $"{label}: 소켓(너비 {socket.type.width:0.##} m)이 이 벽보다 넓습니다.", socket));
+                else if (along - half < -PosTolerance || along + half > length + PosTolerance)
+                    issues.Add(new TileIssue(IssueLevel.Error, $"{label}: 소켓이 벽 끝을 넘어갑니다.", socket));
+                else if (!onStep)
+                    issues.Add(new TileIssue(IssueLevel.Error, $"{label}: 벽을 따라 {unit:0.##} m 간격에 맞지 않습니다. \"소켓 자리 맞추기\"를 누르거나 미리보기에서 끌어 옮기세요.", socket));
                 else
-                    for (int i = start; i < start + span; i++) covered.Add((int)edge * 1000 + i);
+                    covered.Add((int)edge * 1000 + Mathf.Clamp(Mathf.FloorToInt(along / cell), 0, TileFactory.EdgeCells(edge, tile.footprint) - 1));
 
                 // 높이: 층 높이의 배수
                 float levelF = p.y / s.levelHeight;
                 int level = Mathf.RoundToInt(levelF);
                 if (Mathf.Abs(levelF - level) * s.levelHeight > PosTolerance)
-                    issues.Add(new TileIssue(IssueLevel.Error, $"{label}: 높이 {p.y:0.##} m 는 층 높이({s.levelHeight:0.##} m)의 배수가 아니다.", socket));
+                    issues.Add(new TileIssue(IssueLevel.Error, $"{label}: 높이 {p.y:0.##} m가 층 높이({s.levelHeight:0.##} m)의 배수가 아닙니다.", socket));
 
-                if (!taken.Add((int)edge + ":" + Mathf.RoundToInt(along * 10f) + ":" + level))
-                    issues.Add(new TileIssue(IssueLevel.Error, $"{label}: 같은 자리에 소켓이 겹쳐 있다.", socket));
+                foreach (PlacedSocket other in placed)
+                    if (other.edge == edge && other.level == level && Mathf.Abs(other.along - along) < (other.socket.type.width + socket.type.width) * 0.5f - PosTolerance)
+                    {
+                        issues.Add(new TileIssue(IssueLevel.Error, $"{label}: 같은 벽, 같은 층의 소켓 {other.socket.name}과(와) 겹칩니다.", socket));
+                        break;
+                    }
+                placed.Add(new PlacedSocket { socket = socket, edge = edge, along = along, level = level, onStep = onStep });
 
                 // 소켓 자리와 그 앞
                 var zone = new Bounds();
-                Vector3 a = TileFactory.EdgePoint(edge, along - socket.type.width * 0.5f + 0.05f, 0.02f, p.y + 0.05f, size);
-                Vector3 c = TileFactory.EdgePoint(edge, along + socket.type.width * 0.5f - 0.05f, s.socketClearDepth, p.y + socket.type.height - 0.05f, size);
+                Vector3 a = TileFactory.EdgePoint(edge, along - half + 0.05f, 0.02f, p.y + 0.05f, size);
+                Vector3 c = TileFactory.EdgePoint(edge, along + half - 0.05f, s.socketClearDepth, p.y + socket.type.height - 0.05f, size);
                 zone.SetMinMax(Vector3.Min(a, c), Vector3.Max(a, c));
                 int blocked = 0;
                 foreach (Bounds solid in solids)
                     if (solid.Intersects(zone)) blocked++;
                 if (blocked > 0)
-                    issues.Add(new TileIssue(IssueLevel.Warning, $"{label}: 소켓 자리나 그 앞 {s.socketClearDepth:0.#} m 안에 콜라이더가 {blocked}개 있다. 소켓 앞은 비운다.", socket));
+                    issues.Add(new TileIssue(IssueLevel.Warning, $"{label}: 소켓 앞 {s.socketClearDepth:0.#} m 안에 콜라이더가 {blocked}개 있습니다. 소켓 앞은 비워 두세요.", socket));
             }
+
+            CheckPartners(tile, s, size, placed, issues);
 
             int total = 2 * (tile.footprint.x + tile.footprint.y);
             int empty = total - covered.Count;
             if (empty > 0 && tile.kind != TileKind.DeadEnd && tile.kind != TileKind.Special)
-                issues.Add(new TileIssue(IssueLevel.Info, $"소켓이 없는 칸 변이 {empty}곳 있다. 놓을 수 있는 칸 변에는 되도록 다 둔다 (고리가 늘어난다).", tile));
+                issues.Add(new TileIssue(IssueLevel.Info, $"소켓이 없는 칸 변이 {empty}곳 있습니다. 소켓이 많을수록 길이 여러 갈래로 이어집니다.", tile));
+        }
+
+        struct PlacedSocket
+        {
+            public TileSocket socket;
+            public TileEdge edge;
+            public float along;
+            public int level;
+            public bool onStep;
+        }
+
+        /// <summary>
+        /// 칸 변의 가운데가 아닌 소켓에 짝이 있는지 본다. 조각은 칸 단위로 놓이므로, 그런 소켓은 맞은편 조각의 같은 자리에 같은 소켓이 있어야 이어진다.
+        /// 연결 소켓은 같은 구역의 조각에서, 출입 소켓은 기본 구역과 다른 구역 사이에서 짝을 찾는다. 돌려 놓지 못하는 조각의 방향은 따지지 않는다.
+        /// </summary>
+        static void CheckPartners(DungeonTile tile, DungeonGenSettings s, Vector2 size, List<PlacedSocket> placed, List<TileIssue> issues)
+        {
+            float cell = s.cellSize;
+            List<KeyValuePair<SocketType, float>> connect = null, entrance = null;
+            foreach (PlacedSocket own in placed)
+            {
+                if (!own.onStep) continue;
+                float m = TileFactory.ClockwiseOffset(own.edge, own.along, size, cell);
+                if (Mathf.Abs(m - cell * 0.5f) <= PosTolerance) continue; // 칸 변의 가운데는 어느 조각과도 만난다
+                if (tile.zone == null) continue;
+
+                bool isEntrance = own.socket.type.kind == SocketKind.Entrance;
+                List<KeyValuePair<SocketType, float>> pool;
+                if (isEntrance) pool = entrance ?? (entrance = CollectOffsets(tile, s, placed, size, true));
+                else pool = connect ?? (connect = CollectOffsets(tile, s, placed, size, false));
+
+                float want = Mathf.Repeat(cell - m, cell);
+                bool found = false;
+                foreach (KeyValuePair<SocketType, float> other in pool)
+                    if (other.Key == own.socket.type && Mathf.Abs(Mathf.DeltaAngle(other.Value / cell * 360f, want / cell * 360f)) / 360f * cell <= PosTolerance) { found = true; break; }
+                if (!found)
+                    issues.Add(new TileIssue(IssueLevel.Warning,
+                        $"{own.socket.name}: 맞는 짝이 없습니다. 칸 변의 가운데가 아닌 소켓은 맞은편 조각의 같은 자리에 같은 소켓이 있어야 이어집니다.", own.socket));
+            }
+        }
+
+        /// <summary>짝이 될 수 있는 소켓들의 (유형, 시계 방향 자리). 연결 소켓은 같은 구역(이 조각 포함), 출입 소켓은 구역 유형이 맞는 다른 구역에서 모은다.</summary>
+        static List<KeyValuePair<SocketType, float>> CollectOffsets(DungeonTile tile, DungeonGenSettings s, List<PlacedSocket> placed, Vector2 size, bool entrance)
+        {
+            var list = new List<KeyValuePair<SocketType, float>>();
+            float cell = s.cellSize;
+            string selfPath = DungeonGenProject.AssetPathOf(tile.gameObject);
+            var zones = new List<ZoneDefinition>();
+            if (!entrance)
+            {
+                zones.Add(tile.zone);
+                // 이 조각을 두 번 놓으면 자기 자신과도 이어진다. 저장하지 않은 지금 상태로 본다
+                foreach (PlacedSocket own in placed)
+                    if (own.socket.type.kind != SocketKind.Entrance)
+                        list.Add(new KeyValuePair<SocketType, float>(own.socket.type, TileFactory.ClockwiseOffset(own.edge, own.along, size, cell)));
+            }
+            else
+            {
+                bool selfBase = tile.zone.zoneType == ZoneType.Base;
+                foreach (DungeonDefinition dungeon in DungeonGenProject.Dungeons())
+                {
+                    if (!dungeon.zones.Contains(tile.zone)) continue;
+                    foreach (ZoneDefinition z in dungeon.zones)
+                        if (z != null && z != tile.zone && (z.zoneType == ZoneType.Base) != selfBase) zones.Add(z);
+                }
+            }
+            foreach (ZoneDefinition zone in zones)
+                foreach (ZoneTileEntry e in zone.tiles)
+                {
+                    if (e == null || e.tile == null) continue;
+                    if (!string.IsNullOrEmpty(selfPath) && AssetDatabase.GetAssetPath(e.tile) == selfPath) continue;
+                    Vector2 otherSize = new Vector2(e.tile.footprint.x * cell, e.tile.footprint.y * cell);
+                    foreach (TileSocket socket in e.tile.Sockets)
+                    {
+                        if (socket.type == null || (socket.type.kind == SocketKind.Entrance) != entrance) continue;
+                        if (!TileFactory.TryReadPlace(e.tile, socket, s.levelHeight, out TileEdge edge, out float along, out _)) continue;
+                        list.Add(new KeyValuePair<SocketType, float>(socket.type, TileFactory.ClockwiseOffset(edge, along, otherSize, cell)));
+                    }
+                }
+            return list;
         }
 
         static void CheckKind(DungeonTile tile, List<TileIssue> issues)
@@ -212,17 +300,17 @@ namespace DungeonProto.DungeonGen.EditorTools
 
             bool mayHaveEntrance = tile.kind == TileKind.ZoneEntrance || tile.kind == TileKind.Special;
             if (entrance > 0 && !mayHaveEntrance)
-                issues.Add(new TileIssue(IssueLevel.Error, "출입 소켓은 \"구역 입구\" 조각과 \"특수\" 조각에만 둔다.", tile));
+                issues.Add(new TileIssue(IssueLevel.Error, "출입 소켓은 \"구역 입구\"와 \"특수\" 조각에만 둘 수 있습니다.", tile));
             if (entrance == 0 && tile.kind == TileKind.ZoneEntrance)
-                issues.Add(new TileIssue(IssueLevel.Error, "\"구역 입구\" 조각에는 출입 소켓이 있어야 한다.", tile));
+                issues.Add(new TileIssue(IssueLevel.Error, "\"구역 입구\" 조각에는 출입 소켓이 필요합니다.", tile));
             if (entrance == 0 && tile.kind == TileKind.Special && sockets.Length > 0)
-                issues.Add(new TileIssue(IssueLevel.Warning, "\"특수\" 조각에 출입 소켓이 없다. 기본 구역과 이으려면 출입 소켓이 필요하다.", tile));
+                issues.Add(new TileIssue(IssueLevel.Warning, "\"특수\" 조각에 출입 소켓이 없습니다. 기본 구역과 이으려면 출입 소켓을 추가하세요.", tile));
             if (tile.kind == TileKind.DeadEnd && sockets.Length != 1)
-                issues.Add(new TileIssue(IssueLevel.Error, $"\"막다른 방\"은 소켓이 하나여야 한다 (지금 {sockets.Length}개).", tile));
+                issues.Add(new TileIssue(IssueLevel.Error, $"\"막다른 방\"은 소켓이 하나여야 합니다 (지금 {sockets.Length}개).", tile));
             if (tile.kind == TileKind.LevelChange && levels.Count < 2)
-                issues.Add(new TileIssue(IssueLevel.Warning, "\"층 이동\" 조각인데 소켓이 모두 같은 층에 있다.", tile));
+                issues.Add(new TileIssue(IssueLevel.Warning, "\"층 이동\" 조각인데 소켓이 모두 같은 층에 있습니다.", tile));
             if (tile.kind != TileKind.LevelChange && tile.kind != TileKind.Special && levels.Count > 1)
-                issues.Add(new TileIssue(IssueLevel.Info, "소켓이 서로 다른 층에 있다. 층을 오가는 조각이면 종류를 \"층 이동\"으로 둔다.", tile));
+                issues.Add(new TileIssue(IssueLevel.Info, "소켓이 여러 층에 있습니다. 층을 오가는 조각이면 종류를 \"층 이동\"으로 바꾸세요.", tile));
 
             if (tile.kind == TileKind.Start)
             {
@@ -230,7 +318,7 @@ namespace DungeonProto.DungeonGen.EditorTools
                 foreach (SpawnMarker m in tile.GetComponentsInChildren<SpawnMarker>(true))
                     if (m.kind == SpawnKind.PlayerSpawn) found = true;
                 if (!found)
-                    issues.Add(new TileIssue(IssueLevel.Error, "\"시작\" 조각에 플레이어 시작 표식(SpawnMarker, PlayerSpawn)이 없다.", tile));
+                    issues.Add(new TileIssue(IssueLevel.Error, "\"시작\" 조각에 플레이어 시작 표식(SpawnMarker, PlayerSpawn)이 없습니다.", tile));
             }
         }
 
@@ -240,19 +328,19 @@ namespace DungeonProto.DungeonGen.EditorTools
             foreach (Collider c in tile.GetComponentsInChildren<Collider>(true))
                 if (!c.isTrigger && !UnderSocket(c.transform)) { anyCollider = true; break; }
             if (!anyCollider)
-                issues.Add(new TileIssue(IssueLevel.Warning, "콜라이더가 없다. 바닥, 벽, 큰 물건에는 콜라이더를 둔다.", tile));
+                issues.Add(new TileIssue(IssueLevel.Warning, "콜라이더가 없습니다. 바닥, 벽, 큰 물건에 콜라이더를 넣으세요.", tile));
 
             foreach (Light light in tile.GetComponentsInChildren<Light>(true))
                 if (light.lightmapBakeType != LightmapBakeType.Realtime)
                 {
-                    issues.Add(new TileIssue(IssueLevel.Warning, $"{light.name}: 굽는 조명이다. 조각의 조명은 실시간(Realtime)만 쓴다.", light));
+                    issues.Add(new TileIssue(IssueLevel.Warning, $"{light.name}: 굽는 조명입니다. 조각의 조명은 실시간(Realtime)만 씁니다.", light));
                     break;
                 }
 
             foreach (Component c in tile.GetComponentsInChildren<Component>(true))
                 if (c != null && c.GetType().Name == "NavMeshSurface")
                 {
-                    issues.Add(new TileIssue(IssueLevel.Warning, $"{c.name}: NavMeshSurface 가 있다. NavMesh 는 조각에 굽지 않고 던전을 만든 뒤 한 번에 굽는다.", c));
+                    issues.Add(new TileIssue(IssueLevel.Warning, $"{c.name}: NavMeshSurface가 있습니다. NavMesh는 던전을 만든 뒤 한 번에 굽습니다.", c));
                     break;
                 }
         }
@@ -337,9 +425,9 @@ namespace DungeonProto.DungeonGen.EditorTools
             string z = $"구역 \"{zone.Label}\"";
 
             if (zone.minEntrances > zone.maxEntrances)
-                issues.Add(new TileIssue(IssueLevel.Error, $"{z}: 출입구 수의 최소가 최대보다 크다.", zone));
+                issues.Add(new TileIssue(IssueLevel.Error, $"{z}: 출입구 수의 최소가 최대보다 큽니다.", zone));
             if (zone.zoneType == ZoneType.Base && zone.edgeOnly)
-                issues.Add(new TileIssue(IssueLevel.Warning, $"{z}: 기본 구역은 가장자리 전용이 될 수 없다.", zone));
+                issues.Add(new TileIssue(IssueLevel.Warning, $"{z}: 기본 구역은 가장자리 전용으로 둘 수 없습니다.", zone));
 
             int start = 0, entrance = 0, special = 0, count = 0;
             var listed = new HashSet<string>();
@@ -348,15 +436,15 @@ namespace DungeonProto.DungeonGen.EditorTools
                 ZoneTileEntry e = zone.tiles[i];
                 if (e == null || e.tile == null)
                 {
-                    issues.Add(new TileIssue(IssueLevel.Error, $"{z}: 조각 목록의 {i + 1}번째 줄이 비어 있다 (지워진 조각).", zone));
+                    issues.Add(new TileIssue(IssueLevel.Error, $"{z}: 조각 목록 {i + 1}번째 줄이 비어 있습니다 (삭제된 조각). 목록에서 빼세요.", zone));
                     continue;
                 }
                 count++;
                 listed.Add(AssetDatabase.GetAssetPath(e.tile));
                 if (e.tile.zone != zone)
-                    issues.Add(new TileIssue(IssueLevel.Warning, $"{z}: 조각 \"{e.tile.name}\"에 적힌 구역이 이 구역이 아니다.", e.tile));
+                    issues.Add(new TileIssue(IssueLevel.Warning, $"{z}: 조각 \"{e.tile.name}\"에 지정된 구역이 이 구역이 아닙니다.", e.tile));
                 if (e.mainWeight < 0f || e.branchWeight < 0f)
-                    issues.Add(new TileIssue(IssueLevel.Error, $"{z}: 조각 \"{e.tile.name}\"의 가중치가 음수다.", zone));
+                    issues.Add(new TileIssue(IssueLevel.Error, $"{z}: 조각 \"{e.tile.name}\"의 가중치가 음수입니다.", zone));
                 if (e.tile.kind == TileKind.Start) start++;
                 if (e.tile.kind == TileKind.ZoneEntrance) entrance++;
                 if (e.tile.kind == TileKind.Special) special++;
@@ -369,31 +457,31 @@ namespace DungeonProto.DungeonGen.EditorTools
                     string path = AssetDatabase.GUIDToAssetPath(guid);
                     var go = AssetDatabase.LoadAssetAtPath<GameObject>(path);
                     if (go != null && go.GetComponent<DungeonTile>() != null && !listed.Contains(path))
-                        issues.Add(new TileIssue(IssueLevel.Warning, $"{z}: 폴더에 있는 조각 \"{go.name}\"이 목록에 없다. 목록에 없으면 생성기가 쓰지 않는다.", go));
+                        issues.Add(new TileIssue(IssueLevel.Warning, $"{z}: 폴더의 조각 \"{go.name}\"이(가) 목록에 없습니다. 목록에 올려야 던전에 쓰입니다.", go));
                 }
 
             if (count == 0)
             {
-                issues.Add(new TileIssue(IssueLevel.Warning, $"{z}: 아직 조각이 없다.", zone));
+                issues.Add(new TileIssue(IssueLevel.Warning, $"{z}: 조각이 없습니다.", zone));
                 return issues;
             }
             switch (zone.zoneType)
             {
                 case ZoneType.Base:
                     if (start == 0)
-                        issues.Add(new TileIssue(IssueLevel.Warning, $"{z}: \"시작\" 조각이 없다. 입장 지점이 될 조각이 필요하다.", zone));
+                        issues.Add(new TileIssue(IssueLevel.Warning, $"{z}: \"시작\" 조각이 없습니다. 입장 지점이 될 조각을 만드세요.", zone));
                     if (entrance == 0 && dungeon != null && HasOtherZones(dungeon, zone))
-                        issues.Add(new TileIssue(IssueLevel.Warning, $"{z}: \"구역 입구\" 조각이 없다. 다른 구역을 붙일 자리에 놓을 조각이 필요하다.", zone));
+                        issues.Add(new TileIssue(IssueLevel.Warning, $"{z}: \"구역 입구\" 조각이 없습니다. 다른 구역을 붙이려면 필요합니다.", zone));
                     break;
                 case ZoneType.Theme:
                     if (entrance == 0)
-                        issues.Add(new TileIssue(IssueLevel.Warning, $"{z}: \"구역 입구\" 조각이 없다. 기본 구역과 이어질 조각이 필요하다.", zone));
+                        issues.Add(new TileIssue(IssueLevel.Warning, $"{z}: \"구역 입구\" 조각이 없습니다. 기본 구역과 이어지려면 필요합니다.", zone));
                     break;
                 case ZoneType.Special:
                     if (special == 0)
-                        issues.Add(new TileIssue(IssueLevel.Warning, $"{z}: \"특수\" 조각이 없다. 특수 구역은 조각 하나가 구역 전체다.", zone));
+                        issues.Add(new TileIssue(IssueLevel.Warning, $"{z}: \"특수\" 조각이 없습니다. 특수 구역은 조각 하나가 구역 전체입니다.", zone));
                     if (special != count)
-                        issues.Add(new TileIssue(IssueLevel.Warning, $"{z}: 특수 구역에 \"특수\"가 아닌 조각이 있다.", zone));
+                        issues.Add(new TileIssue(IssueLevel.Warning, $"{z}: 특수 구역에 \"특수\"가 아닌 조각이 있습니다.", zone));
                     break;
             }
             return issues;
@@ -414,7 +502,7 @@ namespace DungeonProto.DungeonGen.EditorTools
             foreach (ZoneDefinition z in DungeonGenProject.Zones(dungeon))
                 if (z.zoneType == ZoneType.Base) baseZones++;
             if (baseZones != 1)
-                issues.Add(new TileIssue(IssueLevel.Error, $"던전 \"{dungeon.Label}\": 기본 구역은 하나여야 한다 (지금 {baseZones}개).", dungeon));
+                issues.Add(new TileIssue(IssueLevel.Error, $"던전 \"{dungeon.Label}\": 기본 구역은 하나여야 합니다 (지금 {baseZones}개).", dungeon));
             return issues;
         }
 
@@ -425,15 +513,15 @@ namespace DungeonProto.DungeonGen.EditorTools
             string n = $"소켓 \"{socket.Label}\"";
             DungeonGenSettings s = DungeonGenProject.Settings;
             if (socket.width <= 0f || socket.height <= 0f)
-                issues.Add(new TileIssue(IssueLevel.Error, $"{n}: 너비와 높이는 0보다 커야 한다.", socket));
+                issues.Add(new TileIssue(IssueLevel.Error, $"{n}: 너비와 높이는 0보다 커야 합니다.", socket));
             if (socket.socketPrefab == null)
-                issues.Add(new TileIssue(IssueLevel.Error, $"{n}: 소켓 프리팹이 없다. 소켓 탭에서 \"바꾼 내용 적용\"을 누르면 만들어진다.", socket));
+                issues.Add(new TileIssue(IssueLevel.Error, $"{n}: 소켓 프리팹이 없습니다. 소켓 탭에서 \"변경 적용\"을 누르면 만들어집니다.", socket));
             else if (!SocketAssetsUpToDate(socket))
-                issues.Add(new TileIssue(IssueLevel.Warning, $"{n}: 설정을 바꾼 뒤 적용하지 않았다. 소켓 탭에서 \"바꾼 내용 적용\"을 누른다.", socket));
+                issues.Add(new TileIssue(IssueLevel.Warning, $"{n}: 바꾼 설정이 적용되지 않았습니다. 소켓 탭에서 \"변경 적용\"을 누르세요.", socket));
             if (socket.blockerPrefab == null)
-                issues.Add(new TileIssue(IssueLevel.Warning, $"{n}: 어디와도 이어지지 않을 때 놓을 프리팹이 비어 있다.", socket));
+                issues.Add(new TileIssue(IssueLevel.Warning, $"{n}: 막혔을 때 놓을 프리팹이 비어 있습니다.", socket));
             if (s != null && socket.height > s.wallHeight)
-                issues.Add(new TileIssue(IssueLevel.Warning, $"{n}: 높이가 기본 벽 높이({s.wallHeight:0.##} m)보다 높다.", socket));
+                issues.Add(new TileIssue(IssueLevel.Warning, $"{n}: 높이가 기본 벽 높이({s.wallHeight:0.##} m)보다 높습니다.", socket));
             return issues;
         }
 

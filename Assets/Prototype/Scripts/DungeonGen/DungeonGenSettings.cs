@@ -30,12 +30,32 @@ namespace DungeonProto.DungeonGen
         [Tooltip("소켓 앞에 비워 두는 깊이(m).")]
         public float socketClearDepth = 2f;
 
+        [Tooltip("소켓을 벽을 따라 옮길 때의 자리 단위(m). 맞닿는 두 조각의 소켓이 정확히 같은 자리에서 만나게 하려고 둔다. 칸 한 변을 짝수로 나누는 값이어야 한다 (아니면 가장 가까운 값으로 맞춰 쓴다).")]
+        public float socketStep = 0.5f;
+
         [Header("조각을 생성할 때 만드는 기본 도형")]
         public float wallThickness = 0.2f;
         public float wallHeight = 4f;
         public float floorThickness = 0.2f;
         public Material floorMaterial;
         public Material wallMaterial;
+
+        /// <summary>
+        /// 칸 한 변을 소켓 자리 단위로 나눈 눈금 수. 항상 짝수다 (칸 변의 가운데가 눈금 위에 오게).
+        /// 소켓은 테두리(벽) 위에서 이 눈금마다 놓을 수 있다.
+        /// </summary>
+        public int UnitsPerCell
+        {
+            get
+            {
+                float step = socketStep > 0.001f ? socketStep : cellSize * 0.5f;
+                int n = Mathf.Max(1, Mathf.RoundToInt(cellSize / step));
+                return (n & 1) != 0 ? n * 2 : n;
+            }
+        }
+
+        /// <summary>실제로 쓰는 소켓 자리 단위(m). <see cref="socketStep"/> 을 칸에 맞게 다듬은 값이다.</summary>
+        public float SocketUnit => cellSize / UnitsPerCell;
 
         /// <summary>겉 크기가 규격 목록에 있는지. 가로세로를 바꾼 것도 같은 크기로 본다.</summary>
         public bool IsStandardFootprint(Vector2Int cells)

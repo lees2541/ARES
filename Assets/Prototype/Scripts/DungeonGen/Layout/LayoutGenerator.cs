@@ -86,6 +86,9 @@ namespace DungeonProto.DungeonGen.Layout
 
         bool UseLevels => spec.levelMax > spec.levelMin;
 
+        /// <summary>칸 한 변의 눈금 수. 소켓의 자리는 이 눈금으로 적혀 있다.</summary>
+        int units;
+
         ZoneSpec ZoneOf(TileSpec tile) => zoneById[tile.zoneId];
 
         bool IsEdge(TileSpec tile)
@@ -102,6 +105,8 @@ namespace DungeonProto.DungeonGen.Layout
             rng = new LayoutRandom(LayoutRandom.Mix(seed, attempt));
             var result = new LayoutResult { seed = seed, attempt = attempt };
 
+            units = Math.Max(2, spec.unitsPerCell);
+            if ((units & 1) != 0) units *= 2;
             if (!Prepare())
             {
                 fatal = true;
@@ -133,12 +138,12 @@ namespace DungeonProto.DungeonGen.Layout
                 if (zone == baseZone) continue;
                 if (zone.type == LayoutZoneType.Base)
                 {
-                    notes.Add($"구역 \"{zone.name}\": 기본 구역은 하나만 쓴다. 건너뛰었다.");
+                    notes.Add($"구역 \"{zone.name}\": 기본 구역은 하나만 쓸 수 있어 건너뛰었습니다.");
                     continue;
                 }
                 if (zone.tiles.Count == 0)
                 {
-                    notes.Add($"구역 \"{zone.name}\": 조각이 없어 건너뛰었다.");
+                    notes.Add($"구역 \"{zone.name}\": 조각이 없어 건너뛰었습니다.");
                     continue;
                 }
                 if (zone.type == LayoutZoneType.Special && zone.edgeOnly) goalZones.Add(zone);
@@ -151,7 +156,7 @@ namespace DungeonProto.DungeonGen.Layout
             var pathDirX = new List<int>();
             var pathDirZ = new List<int>();
             ChoosePathDirections(start, pathCount, pathDirX, pathDirZ);
-            if (pathDirX.Count == 0) problems.Add("시작 조각에 연결 소켓이 없어 주 경로를 놓지 못했다.");
+            if (pathDirX.Count == 0) problems.Add("시작 조각에 연결 소켓이 없어 주 경로를 놓지 못했습니다.");
 
             var pendingGoals = new List<ZoneSpec>();
             for (int p = 0; p < pathDirX.Count; p++)
@@ -171,7 +176,7 @@ namespace DungeonProto.DungeonGen.Layout
                     }
                 }
                 if (ok) continue;
-                problems.Add($"주 경로 {p + 1}: 끝까지 놓지 못했다.");
+                problems.Add($"주 경로 {p + 1}: 끝까지 놓지 못했습니다.");
                 if (goal != null) pendingGoals.Add(goal);
             }
             for (int i = pathDirX.Count; i < goalZones.Count; i++) pendingGoals.Add(goalZones[i]);
@@ -183,7 +188,7 @@ namespace DungeonProto.DungeonGen.Layout
             for (int i = 0; i < pendingGoals.Count; i++)
             {
                 if (!PlaceGoalOnBranch(pendingGoals[i], start))
-                    problems.Add($"구역 \"{pendingGoals[i].name}\": 가장자리에 놓을 자리를 찾지 못했다.");
+                    problems.Add($"구역 \"{pendingGoals[i].name}\": 가장자리에 놓을 자리를 찾지 못했습니다.");
             }
             GrowBaseBranches(start);
 
@@ -209,7 +214,7 @@ namespace DungeonProto.DungeonGen.Layout
             }
             if (baseZone == null)
             {
-                problems.Add("조각이 있는 기본 구역이 없다. 기본 구역에 조각을 먼저 만든다.");
+                problems.Add("조각이 있는 기본 구역이 없습니다. 기본 구역에 조각을 먼저 만드세요.");
                 return false;
             }
             bool hasStart = false;
@@ -228,11 +233,11 @@ namespace DungeonProto.DungeonGen.Layout
             }
             if (!hasStart)
             {
-                problems.Add($"기본 구역 \"{baseZone.name}\"에 \"시작\" 조각이 없다.");
+                problems.Add($"기본 구역 \"{baseZone.name}\"에 \"시작\" 조각이 없습니다.");
                 return false;
             }
             if (baseMain.Count == 0)
-                problems.Add($"기본 구역 \"{baseZone.name}\"에 통로나 방 조각이 없다. 시작 조각만 놓인다.");
+                problems.Add($"기본 구역 \"{baseZone.name}\"에 통로나 방 조각이 없어 시작 조각만 놓였습니다.");
 
             for (int i = 0; i < spec.zones.Count; i++)
             {
@@ -243,10 +248,10 @@ namespace DungeonProto.DungeonGen.Layout
         }
 
         /// <summary>
-        /// 이음 통로로 쓸 조각: 1x1칸 통로이고 네 변 모두에 같은 연결 소켓이 바닥 높이에 있는 것.
+        /// 이음 통로로 쓸 조각: 1x1칸 통로이고 네 변 모두의 가운데에 같은 연결 소켓이 바닥 높이에 있는 것.
         /// 구역에 그런 조각이 없으면 그 구역에서는 이음 통로를 만들지 않는다.
         /// </summary>
-        static BridgeTile FindBridgeTile(ZoneSpec zone)
+        BridgeTile FindBridgeTile(ZoneSpec zone)
         {
             for (int i = 0; i < zone.tiles.Count; i++)
             {
@@ -256,7 +261,7 @@ namespace DungeonProto.DungeonGen.Layout
                 for (int s = 0; s < t.sockets.Count; s++)
                 {
                     SocketSpec first = t.sockets[s];
-                    if (first.entrance || first.level != 0) continue;
+                    if (first.entrance || first.level != 0 || !AtCellCenter(first.hx, first.hz, first.dx)) continue;
                     var bridge = new BridgeTile { tile = t, typeId = first.typeId };
                     bool all = true;
                     for (int d = 0; d < 4 && all; d++)
@@ -265,7 +270,7 @@ namespace DungeonProto.DungeonGen.Layout
                         for (int k = 0; k < t.sockets.Count; k++)
                         {
                             SocketSpec c = t.sockets[k];
-                            if (c.entrance || c.level != 0 || c.typeId != first.typeId) continue;
+                            if (c.entrance || c.level != 0 || c.typeId != first.typeId || !AtCellCenter(c.hx, c.hz, c.dx)) continue;
                             if (c.dx == DirX[d] && c.dz == DirZ[d]) { bridge.socketByDir[d] = k; break; }
                         }
                         if (bridge.socketByDir[d] < 0) all = false;
@@ -275,6 +280,9 @@ namespace DungeonProto.DungeonGen.Layout
             }
             return null;
         }
+
+        /// <summary>소켓이 칸 변의 한가운데에 있는지. 이음 통로는 가운데 소켓끼리만 잇는다. dx 가 0이 아니면 동·서쪽 변의 소켓이다.</summary>
+        bool AtCellCenter(int x, int z, int dx) => LayoutMath.Mod(dx != 0 ? z : x, units) == units / 2;
 
         int ClampLevel(int level) => Math.Min(spec.levelMax, Math.Max(spec.levelMin, level));
 
@@ -297,7 +305,7 @@ namespace DungeonProto.DungeonGen.Layout
             if (have.Contains(opposite)) order.Add(opposite);
             for (int i = 1; i < have.Count; i++) if (!order.Contains(have[i])) order.Add(have[i]);
             if (pathCount > order.Count)
-                notes.Add($"주 경로 {pathCount}개를 놓으려 했지만 시작 조각의 소켓이 {order.Count}방향뿐이라 같은 방향을 다시 쓴다.");
+                notes.Add($"주 경로 {pathCount}개를 놓으려 했지만 시작 조각의 소켓이 {order.Count}방향뿐이라 같은 방향을 다시 씁니다.");
             for (int p = 0; p < pathCount; p++)
             {
                 int d = order[p % order.Count];
@@ -378,7 +386,7 @@ namespace DungeonProto.DungeonGen.Layout
             if (zones.Count == 0) return;
             if (baseEntrances.Count == 0)
             {
-                problems.Add($"기본 구역 \"{baseZone.name}\"에 \"구역 입구\" 조각이 없어 다른 구역을 붙이지 못했다.");
+                problems.Add($"기본 구역 \"{baseZone.name}\"에 \"구역 입구\" 조각이 없어 다른 구역을 붙이지 못했습니다.");
                 return;
             }
 
@@ -427,7 +435,7 @@ namespace DungeonProto.DungeonGen.Layout
                         ZoneSpec zone = perPath[p][g][m];
                         int depth = Math.Max(0, Math.Min(Math.Max(0, length - 1), center + m));
                         if (!AttachZone(zone, p, depth, true, start) && !AttachZone(zone, p, depth, false, start))
-                            problems.Add($"구역 \"{zone.name}\": 붙일 자리를 찾지 못했다.");
+                            problems.Add($"구역 \"{zone.name}\": 붙일 자리를 찾지 못했습니다.");
                     }
                 }
             }
@@ -784,7 +792,9 @@ namespace DungeonProto.DungeonGen.Layout
             if (fromSocket.entrance || fromSocket.typeId != bridge.typeId || maxCells <= 0) return false;
             int level = from.socketLevel[socket];
             if (level < spec.levelMin || level > spec.levelMax) return false;
-            if (LayoutMath.FrontCells(from.socketX[socket], from.socketZ[socket], from.socketDX[socket], from.socketDZ[socket], frontX, frontZ) != 1)
+            // 이음 통로의 소켓은 칸 변의 가운데에 있다. 벽을 따라 옮겨 둔 소켓과는 맞지 않는다
+            if (!AtCellCenter(from.socketX[socket], from.socketZ[socket], from.socketDX[socket])) return false;
+            if (LayoutMath.FrontCells(from.socketX[socket], from.socketZ[socket], from.socketDX[socket], from.socketDZ[socket], units, frontX, frontZ) != 1)
                 return false;
             if (!CanPlace(bridge.tile, frontX[0], frontZ[0], 0, level)) return false;
 
@@ -803,7 +813,8 @@ namespace DungeonProto.DungeonGen.Layout
                 for (int k = 0; k < 4; k++)
                 {
                     int d = dirs[k];
-                    int ex = 2 * x + 1 + DirX[d], ez = 2 * z + 1 + DirZ[d];
+                    int half = units / 2;
+                    int ex = units * x + half + DirX[d] * half, ez = units * z + half + DirZ[d] * half;
                     long key = LayoutMath.SocketKey(ex, ez, -DirX[d], -DirZ[d], level);
                     if (!openSockets.TryGetValue(key, out long packed)) continue;
                     PlacedTile target = tiles[(int)(packed >> 16)];
@@ -1019,9 +1030,10 @@ namespace DungeonProto.DungeonGen.Layout
                     if (rdx != -tdx || rdz != -tdz) continue;
                     LayoutMath.Rotate(socket.hx, socket.hz, rot, out int rx, out int rz);
                     int originHX = tx - rx, originHZ = tz - rz;
-                    if ((originHX & 1) != 0 || (originHZ & 1) != 0) continue;
-                    int minX = originHX / 2 - LayoutMath.OriginOffsetX(tile, rot);
-                    int minZ = originHZ / 2 - LayoutMath.OriginOffsetZ(tile, rot);
+                    // 조각은 칸에 맞춰 놓이므로, 두 소켓이 벽을 따라 같은 자리에 있을 때만 맞댈 수 있다
+                    if (LayoutMath.Mod(originHX, units) != 0 || LayoutMath.Mod(originHZ, units) != 0) continue;
+                    int minX = LayoutMath.FloorDiv(originHX, units) - LayoutMath.OriginOffsetX(tile, rot);
+                    int minZ = LayoutMath.FloorDiv(originHZ, units) - LayoutMath.OriginOffsetZ(tile, rot);
                     int level = absLevel - socket.level;
                     if (!CanPlace(tile, minX, minZ, rot, level)) continue;
                     if (edge && !EdgeFree(tile, minX, minZ, rot, tdx, tdz, out _)) continue;
@@ -1089,7 +1101,7 @@ namespace DungeonProto.DungeonGen.Layout
                 socketX = new int[count], socketZ = new int[count], socketDX = new int[count], socketDZ = new int[count],
                 socketLevel = new int[count], linkTile = new int[count], linkSocket = new int[count], showsFrame = new bool[count],
             };
-            int originHX = placed.OriginX * 2, originHZ = placed.OriginZ * 2;
+            int originHX = placed.OriginX * units, originHZ = placed.OriginZ * units;
             for (int s = 0; s < count; s++)
             {
                 SocketSpec socket = tile.sockets[s];

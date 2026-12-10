@@ -231,6 +231,36 @@ namespace DungeonProto.DungeonGen.EditorTools
             AssetDatabase.SaveAssets();
         }
 
+        /// <summary>
+        /// 조각을 지운다: 프리팹 파일을 휴지통으로 보내고, 이 조각이 올라 있던 모든 구역의 조각 목록에서 뺀다.
+        /// "기존 프리팹 등록"으로 조각에 담아 둔 원본 프리팹은 남는다. 프리팹 에셋이 아니거나 지우지 못하면 false.
+        /// </summary>
+        public static bool DeleteTile(DungeonTile tile)
+        {
+            if (tile == null || !EditorUtility.IsPersistent(tile)) return false;
+            string path = AssetDatabase.GetAssetPath(tile);
+            if (string.IsNullOrEmpty(path) || !path.EndsWith(".prefab")) return false;
+
+            // 파일을 지운 뒤에는 목록의 줄이 어느 조각이었는지 가릴 수 없으므로 먼저 찾아 둔다
+            var listed = new List<KeyValuePair<ZoneDefinition, ZoneTileEntry>>();
+            foreach (DungeonDefinition dungeon in Dungeons())
+                foreach (ZoneDefinition zone in Zones(dungeon))
+                    foreach (ZoneTileEntry e in zone.tiles)
+                        if (e != null && e.tile == tile) listed.Add(new KeyValuePair<ZoneDefinition, ZoneTileEntry>(zone, e));
+
+            PrefabStage stage = PrefabStageUtility.GetCurrentPrefabStage();
+            if (stage != null && stage.assetPath == path) UnityEditor.SceneManagement.StageUtility.GoToMainStage();
+
+            if (!AssetDatabase.MoveAssetToTrash(path)) return false;
+            foreach (KeyValuePair<ZoneDefinition, ZoneTileEntry> pair in listed)
+            {
+                pair.Key.tiles.Remove(pair.Value);
+                EditorUtility.SetDirty(pair.Key);
+            }
+            AssetDatabase.SaveAssets();
+            return true;
+        }
+
         /// <summary>소켓 유형과 그 소켓 프리팹, 기본 막음을 만든다.</summary>
         public static SocketType CreateSocket(string displayName, string codeName, SocketKind kind, float width, float height, Color color)
         {
