@@ -201,9 +201,7 @@ namespace DungeonProto.DungeonGen.EditorTools
             DungeonGenSettings s = DungeonGenProject.Settings;
             zones = DungeonGenProject.Zones(dungeon);
             zoneIndex = Mathf.Max(0, zones.IndexOf(zone));
-            sockets = DungeonGenProject.Sockets();
-            sockets.RemoveAll(t => t.socketPrefab == null || t.width > s.cellSize);
-            connectTypes = sockets.FindAll(t => t.kind == SocketKind.Connect);
+            LoadSockets(zone);
 
             sizes.Clear();
             foreach (Vector2Int f in s.footprints)
@@ -217,6 +215,16 @@ namespace DungeonProto.DungeonGen.EditorTools
 
             if (zone != null && zone.zoneType == ZoneType.Special) kind = TileKind.Special;
             ResetSlots();
+        }
+
+        /// <summary>고른 구역에서 쓸 수 있는 소켓만 싣는다: 공통 소켓과 그 구역 그룹의 소켓.</summary>
+        void LoadSockets(ZoneDefinition zone)
+        {
+            DungeonGenSettings s = DungeonGenProject.Settings;
+            sockets = DungeonGenProject.SocketsFor(zone);
+            sockets.RemoveAll(t => t.socketPrefab == null || t.width > s.cellSize);
+            connectTypes = sockets.FindAll(t => t.kind == SocketKind.Connect);
+            connectIndex = Mathf.Clamp(connectIndex, 0, Mathf.Max(0, connectTypes.Count - 1));
         }
 
         Vector2Int Footprint => kind == TileKind.Special ? custom : sizes[Mathf.Clamp(sizeIndex, 0, sizes.Count - 1)];
@@ -237,8 +245,15 @@ namespace DungeonProto.DungeonGen.EditorTools
             scroll = EditorGUILayout.BeginScrollView(scroll);
             var zoneNames = new string[zones.Count];
             for (int i = 0; i < zones.Count; i++) zoneNames[i] = zones[i].Label;
+            EditorGUI.BeginChangeCheck();
             zoneIndex = EditorGUILayout.Popup("구역", Mathf.Clamp(zoneIndex, 0, zones.Count - 1), zoneNames);
             ZoneDefinition zone = zones[zoneIndex];
+            if (EditorGUI.EndChangeCheck())
+            {
+                // 구역마다 고를 수 있는 소켓이 다르다 (공통 + 그 구역 그룹)
+                LoadSockets(zone);
+                ResetSlots();
+            }
 
             EditorGUI.BeginChangeCheck();
             kind = (TileKind)EditorGUILayout.Popup("종류", (int)kind, DungeonGenLabels.KindNames);
@@ -340,11 +355,17 @@ namespace DungeonProto.DungeonGen.EditorTools
             w.dungeon = dungeon;
             w.zones = DungeonGenProject.Zones(dungeon);
             w.zoneIndex = Mathf.Max(0, w.zones.IndexOf(zone));
-            w.sockets = DungeonGenProject.Sockets();
-            w.sockets.RemoveAll(t => t.socketPrefab == null);
+            w.LoadSockets(zone);
             if (zone != null && zone.zoneType == ZoneType.Special) w.kind = TileKind.Special;
             w.minSize = new Vector2(420f, 620f);
             w.ShowUtility();
+        }
+
+        /// <summary>고른 구역에서 쓸 수 있는 소켓만 싣는다: 공통 소켓과 그 구역 그룹의 소켓.</summary>
+        void LoadSockets(ZoneDefinition zone)
+        {
+            sockets = DungeonGenProject.SocketsFor(zone);
+            sockets.RemoveAll(t => t.socketPrefab == null);
         }
 
         void OnGUI()
@@ -367,8 +388,15 @@ namespace DungeonProto.DungeonGen.EditorTools
 
             var zoneNames = new string[zones.Count];
             for (int i = 0; i < zones.Count; i++) zoneNames[i] = zones[i].Label;
+            EditorGUI.BeginChangeCheck();
             zoneIndex = EditorGUILayout.Popup("구역", Mathf.Clamp(zoneIndex, 0, zones.Count - 1), zoneNames);
             ZoneDefinition zone = zones[zoneIndex];
+            if (EditorGUI.EndChangeCheck())
+            {
+                // 구역마다 고를 수 있는 소켓이 다르다. 새 구역에서 못 쓰는 소켓은 배치에서 뺀다
+                LoadSockets(zone);
+                slotEditor.slots.RemoveAll(slot => !sockets.Contains(slot.type));
+            }
 
             bool alreadyTile = source != null && source.GetComponent<DungeonTile>() != null && EditorUtility.IsPersistent(source);
             if (alreadyTile)
