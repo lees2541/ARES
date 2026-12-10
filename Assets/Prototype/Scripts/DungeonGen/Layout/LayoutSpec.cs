@@ -12,12 +12,13 @@ namespace DungeonProto.DungeonGen.Layout
     public enum LayoutTileKind { Start, Corridor, Room, DeadEnd, ZoneEntrance, Special, LevelChange }
 
     /// <summary>
-    /// 조각 안의 소켓 하나. 자리는 반 칸 단위의 정수로 적는다 (조각의 원점이 0,0 이고 겉 크기는 +X, +Z 로 뻗는다).
-    /// 예: 2x1칸 조각의 남쪽 변 첫 칸 가운데는 (1, 0), 동쪽 변 가운데는 (4, 1).
+    /// 조각 안의 소켓 하나. 자리는 칸을 <see cref="DungeonSpec.unitsPerCell"/> 로 나눈 눈금의 정수로 적는다
+    /// (조각의 원점이 0,0 이고 겉 크기는 +X, +Z 로 뻗는다). 소켓은 조각의 테두리(벽) 위라면 벽을 따라 어느 눈금에나 있을 수 있다.
+    /// 예: 눈금이 칸마다 2개일 때 2x1칸 조각의 남쪽 변 첫 칸 가운데는 (1, 0), 동쪽 변 가운데는 (4, 1).
     /// </summary>
     public sealed class SocketSpec
     {
-        /// <summary>반 칸 단위의 자리.</summary>
+        /// <summary>눈금 단위의 자리.</summary>
         public int hx, hz;
         /// <summary>소켓이 보는 방향(조각의 바깥). (1,0), (-1,0), (0,1), (0,-1) 중 하나.</summary>
         public int dx, dz;
@@ -68,6 +69,12 @@ namespace DungeonProto.DungeonGen.Layout
     {
         public string name = "";
         public readonly List<ZoneSpec> zones = new List<ZoneSpec>();
+
+        /// <summary>
+        /// 칸 한 변을 몇 눈금으로 나누는지. 소켓의 자리는 이 눈금으로 적는다. 짝수여야 한다 (칸 변의 가운데가 눈금 위에 오게).
+        /// 칸 8 m 에 소켓 자리 단위가 0.5 m 면 16 이다.
+        /// </summary>
+        public int unitsPerCell = 2;
 
         /// <summary>주 경로의 수. 시작 조각에서 서로 다른 쪽으로 나간다.</summary>
         public int mainPathCount = 2;

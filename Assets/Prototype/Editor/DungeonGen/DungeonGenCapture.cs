@@ -57,7 +57,13 @@ namespace DungeonProto.DungeonGen.EditorTools
             so.FindProperty("tileAsset").objectReferenceValue = baseZone.tiles[2].tile;
             so.FindProperty("tab").intValue = 0;
             so.ApplyModifiedPropertiesWithoutUndo();
-            window.OnTileAdded(baseZone, baseZone.tiles[2].tile);
+
+            // 소켓 하나를 벽을 따라 옮기고 벽을 다시 만든 조각을, 그 소켓을 선택한 상태로 보여 준다
+            DungeonTile shown = baseZone.tiles[2].tile;
+            TileFactory.MoveSocket(shown, 0, TileEdge.South, 3f, 0);
+            TileFactory.RebuildWalls(shown);
+            window.OnTileAdded(baseZone, shown);
+            window.SelectSocket(shown, 0);
             window.Focus();
 
             Directory.CreateDirectory("Logs/DungeonGen");

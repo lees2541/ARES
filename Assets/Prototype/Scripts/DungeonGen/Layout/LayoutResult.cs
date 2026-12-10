@@ -46,7 +46,7 @@ namespace DungeonProto.DungeonGen.Layout
         /// <summary>가장자리 전용 조각일 때, 이 방향으로 맵 끝까지 다른 조각이 없어야 한다. 아니면 (0,0).</summary>
         public int edgeDX, edgeDZ;
 
-        // 소켓마다의 값 (spec.sockets 와 같은 순서). 자리는 반 칸 단위의 맵 좌표다
+        // 소켓마다의 값 (spec.sockets 와 같은 순서). 자리는 눈금(DungeonSpec.unitsPerCell) 단위의 맵 좌표다
         public int[] socketX, socketZ, socketDX, socketDZ, socketLevel;
         /// <summary>이어진 상대 조각의 번호. 이어지지 않았으면 -1 (막음을 놓는 자리).</summary>
         public int[] linkTile;
@@ -151,7 +151,11 @@ namespace DungeonProto.DungeonGen.Layout
             }
         }
 
-        public static int FloorDiv2(int v) => v >= 0 ? v / 2 : -((-v + 1) / 2);
+        /// <summary>내림 나눗셈. 음수도 아래쪽으로 내린다.</summary>
+        public static int FloorDiv(int v, int n) => v >= 0 ? v / n : -((-v + n - 1) / n);
+
+        /// <summary>0 이상 n 미만의 나머지.</summary>
+        public static int Mod(int v, int n) => v - FloorDiv(v, n) * n;
 
         public static long CellKey(int x, int z) => ((long)(x + 100000) << 32) | (uint)(z + 100000);
 
@@ -163,22 +167,23 @@ namespace DungeonProto.DungeonGen.Layout
         }
 
         /// <summary>
-        /// 소켓 바로 앞(조각의 바깥)의 칸. 소켓이 칸 변 하나의 가운데에 있으면 칸 하나, 두 칸 변의 사이에 있으면 둘이다.
+        /// 소켓 바로 앞(조각의 바깥)의 칸. 소켓의 가운데가 칸 변 하나의 안쪽에 있으면 칸 하나, 두 칸 변이 만나는 자리에 있으면 둘이다.
+        /// units 는 칸 한 변의 눈금 수다.
         /// </summary>
-        public static int FrontCells(int sx, int sz, int dx, int dz, int[] outX, int[] outZ)
+        public static int FrontCells(int sx, int sz, int dx, int dz, int units, int[] outX, int[] outZ)
         {
             if (dz != 0)
             {
-                int z = dz > 0 ? FloorDiv2(sz) : FloorDiv2(sz) - 1;
-                if ((sx & 1) != 0) { outX[0] = FloorDiv2(sx); outZ[0] = z; return 1; }
-                outX[0] = FloorDiv2(sx) - 1; outZ[0] = z;
-                outX[1] = FloorDiv2(sx); outZ[1] = z;
+                int z = dz > 0 ? FloorDiv(sz, units) : FloorDiv(sz, units) - 1;
+                if (Mod(sx, units) != 0) { outX[0] = FloorDiv(sx, units); outZ[0] = z; return 1; }
+                outX[0] = FloorDiv(sx, units) - 1; outZ[0] = z;
+                outX[1] = FloorDiv(sx, units); outZ[1] = z;
                 return 2;
             }
-            int x = dx > 0 ? FloorDiv2(sx) : FloorDiv2(sx) - 1;
-            if ((sz & 1) != 0) { outX[0] = x; outZ[0] = FloorDiv2(sz); return 1; }
-            outX[0] = x; outZ[0] = FloorDiv2(sz) - 1;
-            outX[1] = x; outZ[1] = FloorDiv2(sz);
+            int x = dx > 0 ? FloorDiv(sx, units) : FloorDiv(sx, units) - 1;
+            if (Mod(sz, units) != 0) { outX[0] = x; outZ[0] = FloorDiv(sz, units); return 1; }
+            outX[0] = x; outZ[0] = FloorDiv(sz, units) - 1;
+            outX[1] = x; outZ[1] = FloorDiv(sz, units);
             return 2;
         }
     }

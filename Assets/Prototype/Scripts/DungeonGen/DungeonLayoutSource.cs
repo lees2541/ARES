@@ -21,6 +21,8 @@ namespace DungeonProto.DungeonGen
 
         public float CellSize => settings != null ? settings.cellSize : 8f;
         public float LevelHeight => settings != null ? settings.levelHeight : 4f;
+        /// <summary>칸 한 변의 눈금 수. 소켓의 자리를 이 눈금으로 읽는다.</summary>
+        public int UnitsPerCell => settings != null ? settings.UnitsPerCell : 2;
 
         public static DungeonLayoutSource Build(DungeonDefinition dungeon, DungeonGenSettings settings)
         {
@@ -51,6 +53,8 @@ namespace DungeonProto.DungeonGen
                 for (int t = 0; t < zone.tiles.Count && source.settings == null; t++)
                     if (zone.tiles[t] != null && zone.tiles[t].tile != null) source.settings = zone.tiles[t].tile.settings;
             }
+
+            spec.unitsPerCell = source.UnitsPerCell;
 
             var socketTypes = new List<SocketType>();
             for (int z = 0; z < dungeon.zones.Count; z++)
@@ -118,12 +122,14 @@ namespace DungeonProto.DungeonGen
         }
 
         /// <summary>
-        /// 조각 프리팹의 소켓을 반 칸 단위의 자리로 읽는다. 칸 변 위에 있지 않거나 바깥을 보지 않는 소켓은 빼고 알린다
-        /// (그런 소켓은 관리 툴의 조각 검사에서도 잡힌다).
+        /// 조각 프리팹의 소켓을 눈금 단위의 자리로 읽는다. 테두리(벽) 위에 있지 않거나, 자리 단위나 층 높이에 맞지 않거나,
+        /// 바깥을 보지 않는 소켓은 빼고 알린다 (그런 소켓은 관리 툴의 조각 검사에서도 잡힌다).
         /// </summary>
         void ReadSockets(DungeonTile tile, TileSpec tileSpec, List<SocketType> socketTypes)
         {
-            float half = CellSize * 0.5f;
+            int units = UnitsPerCell;
+            float unit = CellSize / units;
+            float tolerance = Mathf.Min(0.05f, unit * 0.25f);
             TileSocket[] sockets = tile.Sockets;
             for (int i = 0; i < sockets.Length; i++)
             {
@@ -133,15 +139,15 @@ namespace DungeonProto.DungeonGen
                 Vector3 f = tile.transform.InverseTransformDirection(socket.transform.forward);
                 int dx = 0, dz = 0;
                 if (Mathf.Abs(f.x) > Mathf.Abs(f.z)) dx = f.x > 0f ? 1 : -1; else dz = f.z > 0f ? 1 : -1;
-                int hx = Mathf.RoundToInt(p.x / half), hz = Mathf.RoundToInt(p.z / half);
+                int hx = Mathf.RoundToInt(p.x / unit), hz = Mathf.RoundToInt(p.z / unit);
                 int level = Mathf.RoundToInt(p.y / LevelHeight);
-                bool onGrid = Mathf.Abs(p.x - hx * half) < 0.05f * CellSize && Mathf.Abs(p.z - hz * half) < 0.05f * CellSize
-                    && Mathf.Abs(p.y - level * LevelHeight) < 0.05f * LevelHeight;
-                bool onEdge = (dx > 0 && hx == tileSpec.width * 2) || (dx < 0 && hx == 0) || (dz > 0 && hz == tileSpec.depth * 2) || (dz < 0 && hz == 0);
-                bool along = dx != 0 ? hz > 0 && hz < tileSpec.depth * 2 : hx > 0 && hx < tileSpec.width * 2;
+                bool onGrid = Mathf.Abs(p.x - hx * unit) < tolerance && Mathf.Abs(p.z - hz * unit) < tolerance
+                    && Mathf.Abs(p.y - level * LevelHeight) < 0.05f;
+                bool onEdge = (dx > 0 && hx == tileSpec.width * units) || (dx < 0 && hx == 0) || (dz > 0 && hz == tileSpec.depth * units) || (dz < 0 && hz == 0);
+                bool along = dx != 0 ? hz > 0 && hz < tileSpec.depth * units : hx > 0 && hx < tileSpec.width * units;
                 if (!onGrid || !onEdge || !along || level < 0)
                 {
-                    notes.Add($"{tile.name}: 소켓 \"{socket.name}\"의 자리가 규격에 맞지 않아 배치 계산에서 뺐다 (막음으로 막힌다). 조각 검사를 돌려 본다.");
+                    notes.Add($"{tile.name}: 소켓 \"{socket.name}\"의 자리가 규격에 맞지 않아 뺐습니다. 조각 검사에서 확인하세요.");
                     continue;
                 }
                 int typeId = socketTypes.IndexOf(socket.type);

@@ -10,7 +10,8 @@ using UnityEngine.SceneManagement;
 namespace DungeonProto.DungeonGen.EditorTools
 {
     /// <summary>
-    /// 관리 툴의 자체 점검. 임시 던전을 만들어 조각 생성, 검사, 기존 프리팹 등록, 소켓 변경, 던전 생성과 씬에 놓기가 제대로 되는지 보고 임시로 만든 것을 지운다.
+    /// 관리 툴의 자체 점검. 임시 던전을 만들어 조각 생성, 검사, 기존 프리팹 등록, 소켓 변경, 소켓 옮기기와 벽 다시 만들기, 조각 삭제,
+    /// 던전 생성과 씬에 놓기가 제대로 되는지 보고 임시로 만든 것을 지운다. 조각 삭제를 시험하느라 임시 조각 하나가 휴지통에 남는다.
     /// 메뉴 Tools > Dungeon Prototype > Map Generator Self Check, 또는 창 없는 에디터에서
     /// <c>-executeMethod DungeonProto.DungeonGen.EditorTools.DungeonGenVerify.RunFromCommandLine</c>.
     /// 결과는 Console 과 Logs/DungeonGen/report.txt 에 남는다.
@@ -18,6 +19,7 @@ namespace DungeonProto.DungeonGen.EditorTools
     public static class DungeonGenVerify
     {
         const string TempCode = "VerifyTemp";
+        const string OffCenterCode = "VerifyTempOff";
         const string TempSocketCode = "VerifySock";
 
         static StringBuilder report;
@@ -108,6 +110,8 @@ namespace DungeonProto.DungeonGen.EditorTools
                 if (deadEnd != null) NegativeTests(deadEnd);
                 RegisterTests(s, tempAssets, theme, baseZone, door);
                 SocketChangeTest(baseZone);
+                EditTests(s, baseZone, theme, door, entrance);
+                OffCenterTests(s, door, entrance, tempAssets);
             }
             catch (System.Exception e)
             {
@@ -186,7 +190,7 @@ namespace DungeonProto.DungeonGen.EditorTools
             LayoutResult again = LayoutGenerator.Generate(DungeonLayoutSource.Build(dungeon, s).spec, 1);
             Check(first != null && Fingerprint(first) == Fingerprint(again), "같은 시드는 같은 배치가 된다");
 
-            SceneTests(dungeon, tempAssets);
+            SceneTests(dungeon, tempAssets, "", new[] { "VBase_", "VTheme_" });
         }
 
         static string Fingerprint(LayoutResult r)
@@ -213,13 +217,13 @@ namespace DungeonProto.DungeonGen.EditorTools
         }
 
         /// <summary>실제 씬에 놓아 본다: 조각의 자리와 회전, 막음, 그리고 씬 파일에 저장되지 않는지.</summary>
-        static void SceneTests(DungeonDefinition dungeon, string tempAssets)
+        static void SceneTests(DungeonDefinition dungeon, string tempAssets, string label, string[] tilePrefixes)
         {
             Scene previous = SceneManager.GetActiveScene();
             bool additive = !Application.isBatchMode;
             if (additive && string.IsNullOrEmpty(previous.path))
             {
-                report.AppendLine("  건너뜀  씬에 놓기 (지금 열린 씬이 저장되지 않은 새 씬이라 옆에 시험 씬을 열 수 없다. 씬을 저장한 뒤 다시 돌린다)");
+                report.AppendLine("  건너뜀  " + label + "씬에 놓기 (지금 열린 씬이 저장되지 않은 새 씬이라 옆에 시험 씬을 열 수 없다. 씬을 저장한 뒤 다시 돌린다)");
                 return;
             }
             Scene scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, additive ? NewSceneMode.Additive : NewSceneMode.Single);
@@ -230,9 +234,9 @@ namespace DungeonProto.DungeonGen.EditorTools
                 EditorSceneManager.SaveScene(scene, scenePath);
 
                 GeneratedDungeon root = DungeonSceneImport.BuildInto(scene, dungeon, 1, true, out LayoutResult result, out string error);
-                Check(root != null, "씬에 던전을 만든다" + (root == null ? " (" + error + ")" : ""));
+                Check(root != null, label + "씬에 던전을 만든다" + (root == null ? " (" + error + ")" : ""));
                 if (root == null) return;
-                Check(root.gameObject.scene == scene && root.transform.childCount == result.tiles.Count, $"배치의 조각이 전부 고른 씬에 놓인다 ({result.tiles.Count}개)");
+                Check(root.gameObject.scene == scene && root.transform.childCount == result.tiles.Count, label + $"배치의 조각이 전부 고른 씬에 놓인다 ({result.tiles.Count}개)");
 
                 int apart = 0;
                 foreach (LayoutConnection c in result.connections)
@@ -240,7 +244,7 @@ namespace DungeonProto.DungeonGen.EditorTools
                     Transform a = SocketOf(root, result, c.tileA, c.socketA).transform, b = SocketOf(root, result, c.tileB, c.socketB).transform;
                     if (Vector3.Distance(a.position, b.position) > 0.01f || Vector3.Dot(a.forward, b.forward) > -0.99f) apart++;
                 }
-                Check(apart == 0, $"이어진 소켓 {result.connections.Count}쌍이 실제로 같은 자리에서 마주 본다" + (apart > 0 ? $" (어긋난 것 {apart}쌍)" : ""));
+                Check(apart == 0, label + $"이어진 소켓 {result.connections.Count}쌍이 실제로 같은 자리에서 마주 본다" + (apart > 0 ? $" (어긋난 것 {apart}쌍)" : ""));
 
                 int open = 0, blocked = 0, wronglyBlocked = 0, visible = 0;
                 foreach (PlacedTile t in result.tiles)
@@ -255,9 +259,9 @@ namespace DungeonProto.DungeonGen.EditorTools
                         if (visual != null && visual.gameObject.activeSelf) visible++;
                     }
                 }
-                Check(open == blocked && wronglyBlocked == 0, $"이어지지 않은 소켓 {open}곳에만 막음이 놓인다");
-                Check(visible == 0, "소켓의 반투명 상자는 만든 맵에서 보이지 않는다");
-                Check(!scene.isDirty, "던전을 만들어도 씬이 고친 것으로 표시되지 않는다");
+                Check(open == blocked && wronglyBlocked == 0, label + $"이어지지 않은 소켓 {open}곳에만 막음이 놓인다");
+                Check(visible == 0, label + "소켓의 반투명 상자는 만든 맵에서 보이지 않는다");
+                Check(!scene.isDirty, label + "던전을 만들어도 씬이 고친 것으로 표시되지 않는다");
 
                 // 다른 것을 고쳐 씬을 저장해도 만든 던전은 씬 파일에 들어가지 않아야 한다
                 SceneManager.SetActiveScene(scene);
@@ -265,11 +269,13 @@ namespace DungeonProto.DungeonGen.EditorTools
                 EditorSceneManager.MarkSceneDirty(scene);
                 EditorSceneManager.SaveScene(scene);
                 string text = File.ReadAllText(scenePath);
-                Check(text.Contains("VerifyKeep") && !text.Contains("VBase_") && !text.Contains("VTheme_"), "씬을 저장해도 만든 던전은 씬 파일에 들어가지 않는다");
-                Check(DungeonSceneImport.FindRoot(scene) != null, "씬을 저장한 뒤에도 만든 던전은 씬에 그대로 보인다");
+                bool leaked = false;
+                foreach (string prefix in tilePrefixes) leaked |= text.Contains(prefix);
+                Check(text.Contains("VerifyKeep") && !leaked, label + "씬을 저장해도 만든 던전은 씬 파일에 들어가지 않는다");
+                Check(DungeonSceneImport.FindRoot(scene) != null, label + "씬을 저장한 뒤에도 만든 던전은 씬에 그대로 보인다");
 
                 DungeonSceneImport.DestroyRoots(scene);
-                Check(DungeonSceneImport.FindRoot(scene) == null, "지우면 씬에서 사라진다");
+                Check(DungeonSceneImport.FindRoot(scene) == null, label + "지우면 씬에서 사라진다");
             }
             finally
             {
@@ -306,8 +312,14 @@ namespace DungeonProto.DungeonGen.EditorTools
                 Vector3 pos = socket.transform.localPosition;
                 Quaternion rot = socket.transform.localRotation;
 
+                // 벽을 따라간 자리는 자유다 (PM 2026-12-10). 눈금에서 벗어나거나 벽 끝을 넘을 때만 오류
                 socket.transform.localPosition = pos + new Vector3(1f, 0f, 0f);
-                ExpectError(tile, "가운데", "소켓을 옆으로 1 m 옮기면 오류");
+                Check(!TileValidator.Validate(tile).Exists(i => i.level == IssueLevel.Error), "소켓을 벽을 따라 1 m 옮겨도 오류가 아니다");
+                ExpectIssue(tile, IssueLevel.Warning, "짝", "칸 변의 가운데가 아닌 소켓에 짝이 없으면 경고");
+                socket.transform.localPosition = pos + new Vector3(0.3f, 0f, 0f);
+                ExpectError(tile, "간격", "소켓이 눈금에서 벗어나면 오류");
+                socket.transform.localPosition = pos + new Vector3(3.5f, 0f, 0f);
+                ExpectError(tile, "벽 끝", "소켓이 벽 끝을 넘으면 오류");
                 socket.transform.localPosition = pos + new Vector3(0f, 1f, 0f);
                 ExpectError(tile, "배수", "소켓을 위로 1 m 올리면 오류");
                 socket.transform.localPosition = pos + new Vector3(0f, 0f, 1f);
@@ -317,7 +329,7 @@ namespace DungeonProto.DungeonGen.EditorTools
                 ExpectError(tile, "똑바로", "소켓을 30도 돌리면 오류");
 
                 // 어긋난 소켓을 "소켓 자리 맞추기"로 되돌린다
-                socket.transform.localPosition = pos + new Vector3(0.7f, 0.4f, 0.3f);
+                socket.transform.localPosition = pos + new Vector3(0.2f, 0.4f, 0.3f);
                 int moved = TileFactory.SnapSockets(tile);
                 Check(moved == 1 && (socket.transform.localPosition - pos).magnitude < 0.001f && Quaternion.Angle(socket.transform.localRotation, rot) < 0.01f,
                     "소켓 자리 맞추기가 어긋난 소켓을 제자리로 옮긴다");
@@ -332,13 +344,16 @@ namespace DungeonProto.DungeonGen.EditorTools
                 extra.transform.localPosition = new Vector3(tile.SizeMeters.x * 0.5f, 0f, tile.SizeMeters.y);
                 extra.transform.localRotation = Quaternion.identity;
                 ExpectError(tile, "하나여야", "막다른 방에 소켓이 둘이면 오류");
+                extra.transform.localPosition = pos + new Vector3(1f, 0f, 0f);
+                extra.transform.localRotation = rot;
+                ExpectError(tile, "겹칩", "같은 벽, 같은 층에서 소켓이 겹치면 오류");
                 Object.DestroyImmediate(extra);
 
                 tile.kind = TileKind.Start;
                 ExpectError(tile, "플레이어 시작", "시작 조각에 플레이어 시작 표식이 없으면 오류");
                 tile.kind = TileKind.DeadEnd;
                 tile.footprint = new Vector2Int(1, 3);
-                ExpectError(tile, "규격에 없다", "규격에 없는 겉 크기면 오류");
+                ExpectError(tile, "규격에 없", "규격에 없는 겉 크기면 오류");
             }
             finally
             {
@@ -387,6 +402,149 @@ namespace DungeonProto.DungeonGen.EditorTools
                 Check(again != null && AssetDatabase.GetAssetPath(again) == before && theme.FindEntry(again) != null && again.zone == theme,
                     "이미 조각인 프리팹은 옮기지 않고 구역의 목록에만 올린다");
             }
+        }
+
+        static DungeonTile Reload(DungeonTile tile, string path)
+        {
+            var go = AssetDatabase.LoadAssetAtPath<GameObject>(path);
+            return go != null ? go.GetComponent<DungeonTile>() : null;
+        }
+
+        static int IndexOf(DungeonTile tile, string socketName)
+        {
+            TileSocket[] sockets = tile.Sockets;
+            for (int i = 0; i < sockets.Length; i++)
+                if (sockets[i].name == socketName) return i;
+            return -1;
+        }
+
+        static bool At(DungeonGenSettings s, DungeonTile tile, int index, TileEdge edge, float along, int level)
+        {
+            TileSocket[] sockets = tile.Sockets;
+            if (index < 0 || index >= sockets.Length) return false;
+            return TileFactory.TryReadPlace(tile, sockets[index], s.levelHeight, out TileEdge e, out float a, out int l)
+                && e == edge && Mathf.Abs(a - along) < 0.001f && l == level;
+        }
+
+        /// <summary>만든 조각 고치기: 소켓 옮기기, 더하기, 벽 다시 만들기, 조각 삭제. 관리 창의 미리보기와 표가 부르는 것과 같은 함수를 쓴다.</summary>
+        static void EditTests(DungeonGenSettings s, ZoneDefinition zone, ZoneDefinition otherZone, SocketType door, SocketType entrance)
+        {
+            DungeonTile room = Make(zone, TileKind.Room, new Vector2Int(1, 2), door, entrance, false);
+            if (room == null) return;
+            string path = AssetDatabase.GetAssetPath(room);
+            int south = IndexOf(room, "Socket_S0"), north = IndexOf(room, "Socket_N0");
+            int count = room.Sockets.Length;
+
+            // 옮기기 (프리팹 에셋을 바로 고친다)
+            bool moved = TileFactory.MoveSocket(room, south, TileEdge.South, 2.7f, 0);
+            room = Reload(room, path);
+            Check(moved && At(s, room, south, TileEdge.South, 2.5f, 0), "소켓 옮기기: 벽을 따라 옮기고 눈금에 맞춘다 (2.7 m 를 넣으면 2.5 m)");
+            Check(!TileValidator.Validate(room).Exists(i => i.level == IssueLevel.Error), "소켓 옮기기: 옮긴 뒤 오류가 없다");
+            ExpectIssue(room, IssueLevel.Warning, "콜라이더", "소켓 옮기기: 벽을 다시 만들기 전에는 소켓 앞이 막혔다고 알린다");
+            ExpectIssue(room, IssueLevel.Warning, "짝", "소켓 옮기기: 맞은편에 같은 자리의 소켓이 없으면 짝이 없다고 알린다");
+
+            TileFactory.MoveSocket(room, north, TileEdge.North, 2.5f, 0);
+            room = Reload(room, path);
+            Check(!TileValidator.Validate(room).Exists(i => i.message.Contains("짝")), "소켓 옮기기: 맞은편 벽의 같은 자리에 소켓이 있으면 짝이 된다");
+
+            Check(!TileFactory.MoveSocket(room, south, TileEdge.East, 4f, 0), "소켓 옮기기: 다른 소켓과 겹치는 자리로는 옮기지 않는다");
+            room = Reload(room, path);
+            Check(At(s, room, south, TileEdge.South, 2.5f, 0), "소켓 옮기기: 옮기지 못하면 제자리에 둔다");
+
+            TileFactory.MoveSocket(room, south, TileEdge.South, 0.1f, 0);
+            room = Reload(room, path);
+            Check(At(s, room, south, TileEdge.South, 1.5f, 0), "소켓 옮기기: 벽 끝에서 벽 두께만큼 띄운다 (0.1 m 를 넣으면 1.5 m)");
+            TileFactory.MoveSocket(room, south, TileEdge.South, 2.5f, 0);
+            room = Reload(room, path);
+
+            // 다른 벽, 다른 층으로
+            int west = IndexOf(room, "Socket_W1");
+            TileFactory.MoveSocket(room, west, TileEdge.West, 10.5f, 1);
+            room = Reload(room, path);
+            Check(At(s, room, west, TileEdge.West, 10.5f, 1) && room.Sockets[west].name == "Socket_W1_L1", "소켓 옮기기: 층을 바꾸면 높이와 이름이 따라 바뀐다 (" + room.Sockets[west].name + ")");
+
+            // 더하기
+            int added = TileFactory.AddSocket(room, door, TileEdge.South, 1);
+            room = Reload(room, path);
+            Check(added >= 0 && room.Sockets.Length == count + 1 && At(s, room, added, TileEdge.South, 4f, 1), "소켓 추가: 빈 자리 중 칸 변의 가운데에 놓는다 (남쪽, 한 층 위)");
+            int crowded = TileFactory.AddSocket(room, door, TileEdge.North, 0);
+            room = Reload(room, path);
+            Check(crowded >= 0 && !TileValidator.Validate(room).Exists(i => i.message.Contains("겹칩")), "소켓 추가: 이미 소켓이 있는 벽에는 겹치지 않는 자리에 놓는다");
+
+            // 벽 다시 만들기
+            Check(TileFactory.CanRebuildWalls(room) && TileFactory.RebuildWalls(room), "벽 다시 만들기: 툴이 만든 둘레 벽을 다시 만든다");
+            room = Reload(room, path);
+            Check(!TileValidator.Validate(room).Exists(i => i.level == IssueLevel.Error || i.message.Contains("콜라이더")), "벽 다시 만들기: 옮기고 더한 소켓 앞이 모두 뚫린다");
+            Transform geometry = room.transform.Find(TileFactory.GeometryName);
+            int landings = 0;
+            foreach (Transform child in geometry)
+                if (child.name.StartsWith("Landing_")) landings++;
+            Check(landings == 2, $"벽 다시 만들기: 위층 소켓 앞에 발판을 만든다 ({landings}곳)");
+            Check(TileValidator.TryContentBounds(room.transform, out Bounds b) && b.min.x > -0.01f && b.min.z > -0.01f && b.max.x < 8.01f && b.max.z < 16.01f,
+                "벽 다시 만들기: 벽이 겉 크기 안에 선다");
+            Check(geometry.Find("Floor") != null, "벽 다시 만들기: 바닥은 그대로 둔다");
+
+            // 조각 삭제 (두 구역의 목록에 올라 있는 조각)
+            TileFactory.AddToZone(otherZone, room);
+            AssetDatabase.SaveAssets();
+            int before = zone.tiles.Count, otherBefore = otherZone.tiles.Count;
+            bool deleted = DungeonGenProject.DeleteTile(room);
+            Check(deleted && AssetDatabase.LoadAssetAtPath<GameObject>(path) == null, "조각 삭제: 프리팹 파일이 휴지통으로 간다");
+            Check(zone.tiles.Count == before - 1 && otherZone.tiles.Count == otherBefore - 1
+                && !zone.tiles.Exists(e => e == null || e.tile == null) && !otherZone.tiles.Exists(e => e == null || e.tile == null),
+                "조각 삭제: 올라 있던 모든 구역의 목록에서 빠지고 빈 줄이 남지 않는다");
+        }
+
+        /// <summary>
+        /// 모든 소켓이 칸 변의 가운데에서 벗어난 조각들로 던전을 만든다. 옮긴 자리에서도 조각이 서로 만나고, 씬에서 소켓이 정확히 겹치는지 본다.
+        /// 소켓을 모두 같은 쪽(-X, -Z)으로 1.5 m 옮기면 마주 보는 소켓끼리 같은 자리가 된다.
+        /// </summary>
+        static void OffCenterTests(DungeonGenSettings s, SocketType door, SocketType entrance, string tempAssets)
+        {
+            DungeonDefinition dungeon = DungeonGenProject.CreateDungeon("검사용 던전 (옮긴 소켓)", OffCenterCode);
+            ZoneDefinition zone = DungeonGenProject.CreateZone(dungeon, "검사 옮긴 소켓", "VOff", ZoneType.Base, Color.gray);
+            held.AddRange(new Object[] { dungeon, zone });
+            var made = new List<string>();
+            foreach (var spec in new[]
+            {
+                new KeyValuePair<TileKind, Vector2Int>(TileKind.Start, new Vector2Int(1, 1)),
+                new KeyValuePair<TileKind, Vector2Int>(TileKind.Corridor, new Vector2Int(1, 1)),
+                new KeyValuePair<TileKind, Vector2Int>(TileKind.Room, new Vector2Int(1, 2)),
+                new KeyValuePair<TileKind, Vector2Int>(TileKind.Room, new Vector2Int(2, 2)),
+                new KeyValuePair<TileKind, Vector2Int>(TileKind.DeadEnd, new Vector2Int(1, 1)),
+            })
+            {
+                DungeonTile tile = Make(zone, spec.Key, spec.Value, door, entrance, false);
+                if (tile == null) return;
+                string path = AssetDatabase.GetAssetPath(tile);
+                int n = tile.Sockets.Length;
+                for (int i = 0; i < n; i++)
+                {
+                    tile = Reload(tile, path);
+                    TileFactory.TryReadPlace(tile, tile.Sockets[i], s.levelHeight, out TileEdge edge, out float along, out int level);
+                    TileFactory.MoveSocket(tile, i, edge, along - 1.5f, level);
+                }
+                TileFactory.RebuildWalls(Reload(tile, path));
+                made.Add(path);
+            }
+            foreach (string path in made)
+                ExpectClean(Reload(null, path), "옮긴 소켓 조각 " + System.IO.Path.GetFileNameWithoutExtension(path));
+
+            DungeonLayoutSource source = DungeonLayoutSource.Build(dungeon, s);
+            Check(source.notes.Count == 0, "옮긴 소켓: 생성기가 소켓을 전부 읽는다" + (source.notes.Count > 0 ? " (" + source.notes[0] + ")" : ""));
+            int ok = 0, links = 0, fewest = int.MaxValue;
+            string firstProblem = "";
+            for (int seed = 1; seed <= 20; seed++)
+            {
+                LayoutResult r = LayoutGenerator.Generate(source.spec, seed);
+                if (r.Ok) ok++;
+                else if (firstProblem.Length == 0) firstProblem = $" (시드 {seed}: {(r.problems.Count > 0 ? r.problems[0] : "조각 없음")})";
+                links += r.connections.Count;
+                fewest = Mathf.Min(fewest, r.tiles.Count);
+            }
+            Check(ok == 20, $"옮긴 소켓: 시드 20개가 모두 규칙을 지킨 배치가 된다 ({ok}개)" + firstProblem);
+            Check(fewest >= 4 && links > 0, $"옮긴 소켓: 조각이 옮긴 자리에서 서로 이어진다 (가장 적은 배치도 조각 {fewest}개, 이은 곳 모두 {links}곳)");
+            SceneTests(dungeon, tempAssets, "옮긴 소켓: ", new[] { "VOff_" });
         }
 
         static void SocketChangeTest(ZoneDefinition zone)
@@ -443,6 +601,12 @@ namespace DungeonProto.DungeonGen.EditorTools
             Check(found, what);
         }
 
+        static void ExpectIssue(DungeonTile tile, IssueLevel level, string keyword, string what)
+        {
+            bool found = TileValidator.Validate(tile).Exists(i => i.level == level && i.message.Contains(keyword));
+            Check(found, what);
+        }
+
         static void Check(bool ok, string what)
         {
             report.AppendLine((ok ? "  OK    " : "  FAIL  ") + what);
@@ -453,8 +617,11 @@ namespace DungeonProto.DungeonGen.EditorTools
 
         static void Cleanup(string tempAssets)
         {
-            string dungeonFolder = DungeonGenProject.DungeonsFolder + "/" + TempCode;
-            if (AssetDatabase.IsValidFolder(dungeonFolder)) AssetDatabase.DeleteAsset(dungeonFolder);
+            foreach (string code in new[] { TempCode, OffCenterCode })
+            {
+                string dungeonFolder = DungeonGenProject.DungeonsFolder + "/" + code;
+                if (AssetDatabase.IsValidFolder(dungeonFolder)) AssetDatabase.DeleteAsset(dungeonFolder);
+            }
             if (AssetDatabase.IsValidFolder(tempAssets)) AssetDatabase.DeleteAsset(tempAssets);
             foreach (string file in new[] { "Socket_" + TempSocketCode + ".prefab", "Socket_" + TempSocketCode + "_Mat.mat", "Blocker_" + TempSocketCode + ".prefab", TempSocketCode + ".asset" })
             {

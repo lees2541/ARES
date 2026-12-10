@@ -71,9 +71,9 @@ namespace DungeonProto.DungeonGen.EditorTools
         public static bool Import(SceneAsset sceneAsset, DungeonDefinition dungeon, int seed, bool tintFloors, out string error)
         {
             error = "";
-            if (EditorApplication.isPlayingOrWillChangePlaymode) { error = "Play 중에는 가져올 수 없다. Play 를 끄고 다시 누른다."; return false; }
-            if (sceneAsset == null) { error = "씬을 먼저 고른다."; return false; }
-            if (dungeon == null) { error = "던전을 먼저 고른다."; return false; }
+            if (EditorApplication.isPlayingOrWillChangePlaymode) { error = "Play 중에는 가져올 수 없습니다. Play를 끄고 다시 시도하세요."; return false; }
+            if (sceneAsset == null) { error = "씬을 먼저 선택하세요."; return false; }
+            if (dungeon == null) { error = "던전을 먼저 선택하세요."; return false; }
 
             // 조각이 하나도 놓이지 않는 던전이면 씬을 건드리기 전에 알린다
             DungeonLayoutSource source = DungeonLayoutSource.Build(dungeon, DungeonGenProject.Settings);
@@ -90,7 +90,7 @@ namespace DungeonProto.DungeonGen.EditorTools
             Scene scene = SceneManager.GetSceneByPath(path);
             if (!scene.IsValid() || !scene.isLoaded)
             {
-                if (!EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo()) { error = "씬을 열지 않았다 (취소)."; return false; }
+                if (!EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo()) { error = "취소했습니다. 씬을 열지 않았습니다."; return false; }
                 DestroyAllRoots();
                 scene = EditorSceneManager.OpenScene(path, OpenSceneMode.Single);
             }
