@@ -517,7 +517,12 @@ namespace DungeonProto.DungeonGen.EditorTools
             {
                 Check(socket.socketPrefab != null && socket.socketPrefab.GetComponent<TileSocket>() != null, $"소켓 \"{socket.Label}\": 소켓 프리팹이 있다");
                 Check(socket.blockerPrefab != null, $"소켓 \"{socket.Label}\": 이어지지 않을 때 놓을 프리팹이 있다");
-                ExpectNoProblems(TileValidator.ValidateSocket(socket), $"소켓 \"{socket.Label}\" 검사");
+                // 툴이 만드는 기본 소켓 셋은 경고도 없어야 한다. 팀이 더한 소켓의 경고는 그 소켓의 내용이라 점검의 실패로 세지 않고 적어만 둔다
+                List<TileIssue> found = TileValidator.ValidateSocket(socket);
+                if (socket.name == "Door" || socket.name == "WidePassage" || socket.name == "ZoneEntrance")
+                    ExpectNoProblems(found, $"소켓 \"{socket.Label}\" 검사");
+                else
+                    ExpectNoErrors(found, $"소켓 \"{socket.Label}\" 검사 (팀이 더한 소켓: 오류만 본다)");
             }
         }
 

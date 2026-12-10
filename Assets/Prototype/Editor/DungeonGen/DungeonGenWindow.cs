@@ -1859,7 +1859,7 @@ namespace DungeonProto.DungeonGen.EditorTools
             string caption = dragging
                 ? PlaceText(dragEdge, dragAlong, dragLevel) + (dragBlocked ? " · 다른 소켓과 겹칩니다" : "")
                 : (editable
-                    ? "빈 자리(흐린 네모) 클릭: 소켓 추가 · 끌기: 벽을 따라 옮기기\n선택한 소켓 클릭: 다음 소켓 · 우클릭: 이전 소켓 (끝을 넘으면 삭제) · Shift+클릭: 층 바꾸기\n"
+                    ? "빈 자리(흐린 네모) 클릭: 소켓 추가 · 끌기: 옮기기\n선택한 소켓 클릭: 다음 소켓 · 우클릭: 이전 소켓\n끝을 넘으면 삭제 · Shift+클릭: 층 바꾸기\n"
                     : "소켓을 끌면 벽을 따라 옮겨집니다. " + PlacedSocketNote + "\n")
                   + "색 막대: 소켓 · 흰 점: 위층 소켓 · 하늘색 점: 플레이어 시작 · 바깥 눈금: 칸 변의 가운데 · 위쪽이 북(+Z)";
             GUILayout.Label(caption, wrapMini);

@@ -521,7 +521,9 @@ namespace DungeonProto.DungeonGen.EditorTools
             {
                 DungeonGenSettings s = SettingsOf(t);
                 if (s == null || !FindFreeAlong(t, type, edge, level, s, out float along)) return false;
-                added = System.Array.IndexOf(t.Sockets, NewSocket(t, type, edge, along, level, s, undo, null, -1));
+                // 새 소켓을 먼저 만든 뒤에 목록을 읽는다 (한 줄에 쓰면 목록이 먼저 읽혀 새 소켓이 빠진다)
+                TileSocket made = NewSocket(t, type, edge, along, level, s, undo, null, -1);
+                added = System.Array.IndexOf(t.Sockets, made);
                 return true;
             });
             return added;
@@ -543,7 +545,9 @@ namespace DungeonProto.DungeonGen.EditorTools
                 Vector2 size = new Vector2(t.footprint.x * s.cellSize, t.footprint.y * s.cellSize);
                 along = SnapAlong(along, type.width, EdgeLength(edge, size), s.SocketUnit, s.wallThickness);
                 if (OverlapsOther(t, -1, edge, along, level, type.width)) return false;
-                added = System.Array.IndexOf(t.Sockets, NewSocket(t, type, edge, along, level, s, undo, null, -1));
+                // 새 소켓을 먼저 만든 뒤에 목록을 읽는다 (한 줄에 쓰면 목록이 먼저 읽혀 새 소켓이 빠진다)
+                TileSocket made = NewSocket(t, type, edge, along, level, s, undo, null, -1);
+                added = System.Array.IndexOf(t.Sockets, made);
                 return true;
             });
             return added;
