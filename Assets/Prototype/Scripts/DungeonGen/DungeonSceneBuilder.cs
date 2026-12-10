@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using DungeonProto.DungeonGen.Layout;
 using UnityEngine;
 
@@ -38,10 +39,20 @@ namespace DungeonProto.DungeonGen
                 instance.transform.localRotation = Quaternion.Euler(0f, 90f * placed.rotation, 0f);
 
                 var tile = instance.GetComponent<DungeonTile>();
-                tile.ApplySeed(LayoutRandom.Mix(result.seed, 1000 + i));
 
                 // 소켓: 프리팹과 같은 순서로 나온다
                 TileSocket[] sockets = tile.Sockets;
+
+                // 이웃 조각과 이어진 소켓을 먼저 알리고, 그 다음에 시드를 준다 (열린 입구를 보고 안쪽을 배치하는 조각이 있다)
+                var linked = new List<TileSocket>();
+                for (int s = 0; s < placed.spec.sockets.Count; s++)
+                {
+                    int at = placed.spec.sockets[s].sourceIndex;
+                    if (at >= 0 && at < sockets.Length && placed.linkTile[s] >= 0) linked.Add(sockets[at]);
+                }
+                tile.ApplyLinks(linked);
+                tile.ApplySeed(LayoutRandom.Mix(result.seed, 1000 + i));
+
                 var handled = new bool[sockets.Length];
                 for (int s = 0; s < placed.spec.sockets.Count; s++)
                 {

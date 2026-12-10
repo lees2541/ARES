@@ -10,6 +10,36 @@ using UnityEngine.SceneManagement;
 namespace DungeonProto.DungeonGen.EditorTools
 {
     /// <summary>
+    /// 자체 점검용: 조각이 받은 연결 정보와 시드를 적어 둔다 (<see cref="ITileLinked"/>, <see cref="ITileSeeded"/>).
+    /// 에셋에 저장하지 않고, 점검하는 동안 씬에 잠깐 있는 조각에만 붙인다.
+    /// </summary>
+    class DungeonGenLinkProbe : MonoBehaviour, ITileLinked, ITileSeeded
+    {
+        [System.NonSerialized] public List<TileSocket> got;
+        [System.NonSerialized] public int linkCalls, seedCalls;
+        [System.NonSerialized] public bool linksBeforeSeed, blockersAtSeed;
+        [System.NonSerialized] public Vector3 positionAtLinks;
+        [System.NonSerialized] public Quaternion rotationAtLinks;
+
+        public void ApplyLinks(IReadOnlyList<TileSocket> linkedSockets)
+        {
+            linkCalls++;
+            got = new List<TileSocket>(linkedSockets);
+            positionAtLinks = transform.position;
+            rotationAtLinks = transform.rotation;
+        }
+
+        public void ApplySeed(int seed)
+        {
+            seedCalls++;
+            linksBeforeSeed = linkCalls == 1;
+            foreach (TileSocket socket in GetComponent<DungeonTile>().Sockets)
+                foreach (Transform child in socket.transform)
+                    if (child.name.StartsWith("Blocker ")) blockersAtSeed = true;
+        }
+    }
+
+    /// <summary>
     /// 관리 툴의 자체 점검. 임시 던전을 만들어 조각 생성, 검사, 기존 프리팹 등록, 소켓 변경, 소켓 옮기기와 벽 다시 만들기, 조각 삭제, 던전 삭제,
     /// 던전 생성과 씬에 놓기가 제대로 되는지 보고 임시로 만든 것을 지운다. 삭제를 시험하느라 임시 조각 하나와 임시 던전 폴더 하나가 휴지통에 남는다.
     /// 메뉴 Tools > Dungeon Prototype > Map Generator Self Check, 또는 창 없는 에디터에서
@@ -195,6 +225,109 @@ namespace DungeonProto.DungeonGen.EditorTools
             Check(first != null && Fingerprint(first) == Fingerprint(again), "같은 시드는 같은 배치가 된다");
 
             SceneTests(dungeon, tempAssets, "", new[] { "VBase_", "VTheme_" });
+            LinkTests(s, dungeon);
+        }
+
+        /// <summary>
+        /// 연결 정보 전달: 조각마다 이웃과 이어진 소켓의 목록을 시드보다 먼저, 제자리에 놓인 뒤에 받는지 본다.
+        /// 기록용 컴포넌트를 에셋에 저장하지 않으려고, 프리팹을 씬에 복사해 거기에 붙인 것을 조각 원본으로 쓴다.
+        /// </summary>
+        static void LinkTests(DungeonGenSettings s, DungeonDefinition dungeon)
+        {
+            DungeonLayoutSource source = DungeonLayoutSource.Build(dungeon, s);
+            var holder = new GameObject("VerifyLinkTemplates") { hideFlags = HideFlags.HideAndDontSave };
+            var roots = new List<GameObject>();
+            try
+            {
+                for (int i = 0; i < source.tilePrefabs.Count; i++)
+                {
+                    GameObject copy = Object.Instantiate(source.tilePrefabs[i].gameObject, holder.transform);
+                    copy.name = source.tilePrefabs[i].name;
+                    copy.AddComponent<DungeonGenLinkProbe>();
+                    source.tilePrefabs[i] = copy.GetComponent<DungeonTile>();
+                }
+
+                int tiles = 0, missing = 0, wrongOrder = 0, wrongList = 0, moved = 0, blockedGiven = 0, apart = 0;
+                int links = 0, rotatedLinks = 0, frameless = 0, framelessGiven = 0, loops = 0;
+                var seen = new Dictionary<int, HashSet<string>>(); // 조각 원본마다, 시드에 따라 받은 목록의 모양
+                for (int seed = 1; seed <= 6; seed++)
+                {
+                    LayoutResult result = LayoutGenerator.Generate(source.spec, seed);
+                    if (!result.Ok) continue;
+                    GeneratedDungeon root = DungeonSceneBuilder.Build(dungeon, source, result, false);
+                    root.gameObject.hideFlags = HideFlags.HideAndDontSave;
+                    roots.Add(root.gameObject);
+
+                    foreach (PlacedTile t in result.tiles)
+                    {
+                        tiles++;
+                        Transform instance = root.transform.GetChild(t.index);
+                        var probe = instance.GetComponent<DungeonGenLinkProbe>();
+                        if (probe == null || probe.got == null) { missing++; continue; }
+                        if (probe.linkCalls != 1 || probe.seedCalls != 1 || !probe.linksBeforeSeed || probe.blockersAtSeed) wrongOrder++;
+                        if (Vector3.Distance(probe.positionAtLinks, instance.position) > 0.001f || Quaternion.Angle(probe.rotationAtLinks, instance.rotation) > 0.01f) moved++;
+
+                        var expected = new List<TileSocket>();
+                        var shape = new StringBuilder();
+                        for (int k = 0; k < t.spec.sockets.Count; k++)
+                        {
+                            if (t.linkTile[k] < 0) continue;
+                            TileSocket socket = SocketOf(root, result, t.index, k);
+                            expected.Add(socket);
+                            shape.Append(t.spec.sockets[k].sourceIndex).Append(',');
+                            links++;
+                            if (t.rotation != 0) rotatedLinks++;
+                            if (!t.showsFrame[k])
+                            {
+                                frameless++;
+                                if (probe.got.Contains(socket)) framelessGiven++;
+                            }
+                        }
+                        bool same = expected.Count == probe.got.Count;
+                        foreach (TileSocket socket in expected) same &= probe.got.Contains(socket);
+                        if (!same) wrongList++;
+                        foreach (TileSocket socket in probe.got)
+                            if (HasChild(socket.transform, "Blocker ")) blockedGiven++;
+
+                        if (!seen.TryGetValue(t.spec.id, out HashSet<string> shapes)) seen[t.spec.id] = shapes = new HashSet<string>();
+                        shapes.Add(shape.ToString());
+                    }
+
+                    foreach (LayoutConnection c in result.connections)
+                    {
+                        if (c.loop) loops++;
+                        TileSocket a = SocketOf(root, result, c.tileA, c.socketA), b = SocketOf(root, result, c.tileB, c.socketB);
+                        var probeA = root.transform.GetChild(c.tileA).GetComponent<DungeonGenLinkProbe>();
+                        var probeB = root.transform.GetChild(c.tileB).GetComponent<DungeonGenLinkProbe>();
+                        bool given = probeA != null && probeA.got != null && probeA.got.Contains(a) && probeB != null && probeB.got != null && probeB.got.Contains(b);
+                        if (!given || Vector3.Distance(a.transform.position, b.transform.position) > 0.01f || Vector3.Dot(a.transform.forward, b.transform.forward) > -0.99f) apart++;
+                    }
+                }
+
+                int varied = 0;
+                foreach (HashSet<string> shapes in seen.Values)
+                    if (shapes.Count > 1) varied++;
+
+                Check(tiles > 0 && missing == 0, $"연결 정보: 놓인 조각이 모두 이어진 소켓의 목록을 받는다 ({tiles}개" + (missing > 0 ? $", 못 받은 것 {missing}개)" : ")"));
+                Check(wrongOrder == 0, "연결 정보: 목록을 한 번, 시드보다 먼저, 막음 벽이 놓이기 전에 받는다" + (wrongOrder > 0 ? $" (어긋난 조각 {wrongOrder}개)" : ""));
+                Check(moved == 0, "연결 정보: 목록을 받을 때 조각은 이미 제자리에 놓이고 돌려져 있다" + (moved > 0 ? $" (어긋난 조각 {moved}개)" : ""));
+                Check(wrongList == 0 && links > 0, $"연결 정보: 받은 목록이 배치의 연결과 같다 (이어진 소켓 {links}곳, 여러 곳이 이어진 조각 포함)" + (wrongList > 0 ? $" (다른 조각 {wrongList}개)" : ""));
+                Check(blockedGiven == 0, "연결 정보: 막음 벽이 놓인 소켓은 목록에 없다" + (blockedGiven > 0 ? $" ({blockedGiven}곳)" : ""));
+                Check(frameless > 0 && framelessGiven == frameless, $"연결 정보: 문틀이 이웃 쪽에만 생기는 연결도 목록에 있다 ({framelessGiven}/{frameless}곳)");
+                Check(apart == 0 && rotatedLinks > 0, $"연결 정보: 조각을 돌려도 받은 소켓이 이웃의 소켓과 같은 자리에서 마주 본다 (돌려 놓인 조각의 연결 {rotatedLinks}곳, 고리 {loops}곳)" + (apart > 0 ? $" (어긋난 것 {apart}쌍)" : ""));
+                Check(varied > 0, $"연결 정보: 같은 조각도 시드에 따라 받는 목록이 달라진다 (조각 {varied}종)");
+
+                // 이어진 곳이 없으면 빈 목록을 받는다. ITileSeeded 만 구현한 것은 전과 같이 시드를 받는다
+                var alone = source.tilePrefabs[0].GetComponent<DungeonGenLinkProbe>();
+                source.tilePrefabs[0].ApplyLinks(new List<TileSocket>());
+                source.tilePrefabs[0].ApplySeed(7);
+                Check(alone.got != null && alone.got.Count == 0 && alone.seedCalls == 1, "연결 정보: 이어진 곳이 없으면 빈 목록을 받고, 시드는 전과 같이 받는다");
+            }
+            finally
+            {
+                foreach (GameObject root in roots) Object.DestroyImmediate(root);
+                Object.DestroyImmediate(holder);
+            }
         }
 
         // ───────── 미리보기: 여러 시드 통계 ─────────
@@ -384,7 +517,12 @@ namespace DungeonProto.DungeonGen.EditorTools
             {
                 Check(socket.socketPrefab != null && socket.socketPrefab.GetComponent<TileSocket>() != null, $"소켓 \"{socket.Label}\": 소켓 프리팹이 있다");
                 Check(socket.blockerPrefab != null, $"소켓 \"{socket.Label}\": 이어지지 않을 때 놓을 프리팹이 있다");
-                ExpectNoProblems(TileValidator.ValidateSocket(socket), $"소켓 \"{socket.Label}\" 검사");
+                // 툴이 만드는 기본 소켓 셋은 경고도 없어야 한다. 팀이 더한 소켓의 경고는 그 소켓의 내용이라 점검의 실패로 세지 않고 적어만 둔다
+                List<TileIssue> found = TileValidator.ValidateSocket(socket);
+                if (socket.name == "Door" || socket.name == "WidePassage" || socket.name == "ZoneEntrance")
+                    ExpectNoProblems(found, $"소켓 \"{socket.Label}\" 검사");
+                else
+                    ExpectNoErrors(found, $"소켓 \"{socket.Label}\" 검사 (팀이 더한 소켓: 오류만 본다)");
             }
         }
 
@@ -574,6 +712,9 @@ namespace DungeonProto.DungeonGen.EditorTools
                 "벽 다시 만들기: 벽이 겉 크기 안에 선다");
             Check(geometry.Find("Floor") != null, "벽 다시 만들기: 바닥은 그대로 둔다");
 
+            SocketListTests(s, room, path, door);
+            room = Reload(room, path);
+
             // 조각 삭제 (두 구역의 목록에 올라 있는 조각)
             TileFactory.AddToZone(otherZone, room);
             AssetDatabase.SaveAssets();
@@ -583,6 +724,81 @@ namespace DungeonProto.DungeonGen.EditorTools
             Check(zone.tiles.Count == before - 1 && otherZone.tiles.Count == otherBefore - 1
                 && !zone.tiles.Exists(e => e == null || e.tile == null) && !otherZone.tiles.Exists(e => e == null || e.tile == null),
                 "조각 삭제: 올라 있던 모든 구역의 목록에서 빠지고 빈 줄이 남지 않는다");
+        }
+
+        static string Names(DungeonTile tile, int skip)
+        {
+            var sb = new StringBuilder();
+            TileSocket[] sockets = tile.Sockets;
+            for (int i = 0; i < sockets.Length; i++)
+                if (i != skip) sb.Append(sockets[i].name).Append('|');
+            return sb.ToString();
+        }
+
+        /// <summary>
+        /// 만든 조각의 소켓을 그 자리에 더하고, 유형을 바꾸고, 지운다. 관리 창의 조각 그림이 부르는 것과 같은 함수를 쓴다.
+        /// 방 1x2 (8 x 16 m)의 동쪽 벽에는 4 m 와 12 m 에 소켓이 있다. 그 사이 8 m 에서 해 본다.
+        /// </summary>
+        static void SocketListTests(DungeonGenSettings s, DungeonTile room, string path, SocketType door)
+        {
+            SocketType wide = FindSocket("WidePassage");
+            int count = room.Sockets.Length;
+            Check(TileFactory.CanEditSocketList(room), "소켓 고치기: 프리팹 에셋의 소켓은 더하고 지울 수 있다");
+
+            int added = TileFactory.AddSocketAt(room, door, TileEdge.East, 8.2f, 0);
+            room = Reload(room, path);
+            Check(added >= 0 && room.Sockets.Length == count + 1 && At(s, room, added, TileEdge.East, 8f, 0) && room.Sockets[added].type == door,
+                "소켓 고치기: 고른 자리에 소켓을 더하고 눈금에 맞춘다 (동쪽 8.2 m 를 넣으면 8 m)");
+            if (added < 0) return;
+            Check(TileFactory.AddSocketAt(room, door, TileEdge.East, 8f, 0) < 0 && Reload(room, path).Sockets.Length == count + 1,
+                "소켓 고치기: 다른 소켓과 겹치는 자리에는 더하지 않는다");
+            room = Reload(room, path);
+
+            // 유형 바꾸기: 좁은 틈에서는 넓은 유형으로 못 바꾼다
+            if (wide.width > door.width)
+            {
+                TileFactory.MoveSocket(room, added, TileEdge.East, 4f + door.width, 0);
+                room = Reload(room, path);
+                bool refused = !TileFactory.ChangeSocketType(room, added, wide);
+                room = Reload(room, path);
+                Check(refused && room.Sockets[added].type == door && At(s, room, added, TileEdge.East, 4f + door.width, 0),
+                    "소켓 고치기: 넓은 유형으로 바꾸면 옆 소켓과 겹치는 자리에서는 바꾸지 않는다");
+                TileFactory.MoveSocket(room, added, TileEdge.East, 8f, 0);
+                room = Reload(room, path);
+            }
+
+            TileFactory.EditTile(room, (t, undo) => { t.Sockets[added].name = "Socket_Hand"; return true; });
+            room = Reload(room, path);
+            string others = Names(room, added);
+            bool changed = TileFactory.ChangeSocketType(room, added, wide);
+            room = Reload(room, path);
+            TileSocket now = room.Sockets[added];
+            Check(changed && room.Sockets.Length == count + 1 && now.type == wide && At(s, room, added, TileEdge.East, 8f, 0),
+                "소켓 고치기: 유형을 바꾸면 같은 자리에 새 유형의 소켓이 놓인다 (문에서 넓은 통로)");
+            Check(PrefabUtility.GetCorrespondingObjectFromSource(now.gameObject) == wide.socketPrefab,
+                "소켓 고치기: 바꾼 소켓은 새 유형의 소켓 프리팹이다");
+            Check(now.name == "Socket_Hand" && Names(room, added) == others, "소켓 고치기: 유형을 바꿔도 목록에서의 순서와 손으로 붙인 이름은 그대로다");
+            Check(!TileFactory.ChangeSocketType(room, added, wide), "소켓 고치기: 같은 유형으로는 바꾸지 않는다");
+            Check(!TileValidator.Validate(Reload(room, path)).Exists(i => i.level == IssueLevel.Error), "소켓 고치기: 더하고 바꾼 뒤 오류가 없다");
+            room = Reload(room, path);
+
+            bool removed = TileFactory.RemoveSocket(room, added);
+            room = Reload(room, path);
+            Check(removed && room.Sockets.Length == count && Names(room, -1) == others, "소켓 고치기: 소켓을 지우면 그 소켓만 없어진다");
+            Check(!TileFactory.RemoveSocket(room, 99), "소켓 고치기: 없는 번호의 소켓은 지우지 않는다");
+            room = Reload(room, path);
+
+            // 씬에 놓은 조각(프리팹 인스턴스)에서는 소켓을 더하거나 지우지 않는다
+            var placed = (GameObject)PrefabUtility.InstantiatePrefab(room.gameObject);
+            try
+            {
+                placed.hideFlags = HideFlags.HideAndDontSave;
+                var tile = placed.GetComponent<DungeonTile>();
+                bool refused = !TileFactory.CanEditSocketList(tile) && TileFactory.AddSocketAt(tile, door, TileEdge.East, 8f, 0) < 0
+                    && !TileFactory.RemoveSocket(tile, 0) && !TileFactory.ChangeSocketType(tile, 0, wide);
+                Check(refused && tile.Sockets.Length == count, "소켓 고치기: 씬에 놓은 조각에서는 소켓을 더하거나 지우거나 바꾸지 않는다");
+            }
+            finally { Object.DestroyImmediate(placed); }
         }
 
         /// <summary>
