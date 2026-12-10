@@ -61,6 +61,15 @@ namespace DungeonProto.DungeonGen.Layout
         /// <summary>회전을 반영한 세로(+Z) 칸 수.</summary>
         public int Depth => (rotation & 1) == 0 ? spec.depth : spec.width;
 
+        /// <summary>이 조각의 소켓 가운데 other 조각과 이어진 것의 번호. 이어져 있지 않으면 -1.</summary>
+        public int SocketTo(PlacedTile other)
+        {
+            if (other == null || linkTile == null) return -1;
+            for (int s = 0; s < linkTile.Length; s++)
+                if (linkTile[s] == other.index) return s;
+            return -1;
+        }
+
         /// <summary>조각 프리팹의 원점이 놓이는 칸 좌표 (칸 크기를 곱하면 월드 좌표).</summary>
         public int OriginX => cellX + LayoutMath.OriginOffsetX(spec, rotation);
         public int OriginZ => cellZ + LayoutMath.OriginOffsetZ(spec, rotation);
@@ -110,6 +119,62 @@ namespace DungeonProto.DungeonGen.Layout
             int n = 0;
             for (int i = 0; i < tiles.Count; i++) if (tiles[i].zoneId == zoneId) n++;
             return n;
+        }
+
+        /// <summary>주 경로의 수 (주 경로 조각에 적힌 번호 가운데 가장 큰 것 + 1).</summary>
+        public int MainPathCount
+        {
+            get
+            {
+                int n = 0;
+                for (int i = 0; i < tiles.Count; i++)
+                    if (tiles[i].role == TileRole.MainPath && tiles[i].pathIndex + 1 > n) n = tiles[i].pathIndex + 1;
+                return n;
+            }
+        }
+
+        /// <summary>
+        /// 주 경로 하나를 지나는 조각을 차례대로 into 에 담는다: 시작 조각, 주 경로 조각들, 그리고 끝에 놓인 것
+        /// (목표가 있으면 기본 구역의 "구역 입구"와 목표, 없으면 막다른 방). 이웃한 두 조각은 서로 이어져 있다.
+        /// 미리보기에서 주 경로의 선을 그릴 때 쓴다. 그 경로에 조각이 없으면 아무것도 담지 않는다.
+        /// </summary>
+        public void MainPathTiles(int pathIndex, List<PlacedTile> into)
+        {
+            into.Clear();
+            PlacedTile start = null, goal = null;
+            for (int i = 0; i < tiles.Count; i++)
+            {
+                PlacedTile t = tiles[i];
+                if (t.role == TileRole.Start && start == null) start = t;
+                if (t.pathIndex != pathIndex) continue;
+                if (t.role == TileRole.MainPath) into.Add(t);
+                else if (t.role == TileRole.Goal) goal = t;
+            }
+            if (start == null || into.Count == 0) { into.Clear(); return; }
+            into.Sort((a, b) => a.depth.CompareTo(b.depth));
+            PlacedTile last = into[into.Count - 1];
+            into.Insert(0, start);
+
+            if (goal != null)
+            {
+                // 목표는 기본 구역의 "구역 입구" 조각에 붙어 있다
+                for (int s = 0; s < goal.linkTile.Length; s++)
+                {
+                    int other = goal.linkTile[s];
+                    if (other < 0 || other >= tiles.Count || tiles[other].role != TileRole.BaseEntrance) continue;
+                    if (tiles[other].SocketTo(last) >= 0) into.Add(tiles[other]);
+                    break;
+                }
+                into.Add(goal);
+                return;
+            }
+            for (int i = 0; i < tiles.Count; i++)
+            {
+                PlacedTile t = tiles[i];
+                if (t.role != TileRole.DeadEnd || t.pathIndex != pathIndex || t.SocketTo(last) < 0) continue;
+                into.Add(t);
+                break;
+            }
         }
     }
 

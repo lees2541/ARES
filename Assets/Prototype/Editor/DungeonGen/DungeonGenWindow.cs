@@ -575,8 +575,23 @@ namespace DungeonProto.DungeonGen.EditorTools
                     string shown = string.IsNullOrEmpty(tile.displayName) ? tile.name : tile.displayName + "  (" + tile.name + ")";
                     // 설명이 있으면 이름 뒤에 첫 줄을 흐리게 붙이고, 마우스를 올리면 전부 보여 준다
                     string note = FirstLine(tile.description);
-                    var nameContent = new GUIContent(note.Length > 0 ? shown + "  <color=#9a9a9a>· " + note + "</color>" : shown,
-                        string.IsNullOrEmpty(tile.description) ? "" : tile.description);
+                    var nameContent = new GUIContent(shown, string.IsNullOrEmpty(tile.description) ? "" : tile.description);
+                    if (note.Length > 0)
+                    {
+                        // 칸을 넘으면 설명의 끝을 말줄임표로 줄인다 (그냥 두면 글자 중간에서 끊긴다). 다 줄여도 안 들어가면 이름만 둔다
+                        string Composed(string text) => shown + "  <color=#9a9a9a>· " + text + "</color>";
+                        nameContent.text = Composed(note);
+                        if (Event.current.type == EventType.Repaint && rowButton.CalcSize(nameContent).x > nameRect.width)
+                        {
+                            string cut = note;
+                            do
+                            {
+                                cut = cut.Substring(0, cut.Length - 1);
+                                nameContent.text = cut.Length > 0 ? Composed(cut.TrimEnd() + "…") : shown;
+                            }
+                            while (cut.Length > 0 && rowButton.CalcSize(nameContent).x > nameRect.width);
+                        }
+                    }
                     if (GUI.Button(nameRect, nameContent, rowButton))
                     {
                         tileAsset = tile;

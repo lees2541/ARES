@@ -182,24 +182,21 @@ namespace DungeonProto.DungeonGen.EditorTools
                 }
             }
 
-            // 주 경로: 시작 조각에서 주 경로 조각을 놓인 순서대로 잇는다. 경로마다 (NaN, NaN) 으로 끊는다
-            PlacedTile start = null;
-            int paths = 0;
-            for (int i = 0; i < r.tiles.Count; i++)
-            {
-                if (r.tiles[i].role == TileRole.Start && start == null) start = r.tiles[i];
-                if (r.tiles[i].role == TileRole.MainPath) paths = Mathf.Max(paths, r.tiles[i].pathIndex + 1);
-            }
+            // 주 경로: 시작 조각에서 주 경로 조각을 놓인 순서대로 잇고, 끝의 구역 입구와 목표(없으면 막다른 방)까지 간다.
+            // 조각 가운데에서 이어진 문을 지나 다음 조각 가운데로 가므로 선이 다른 조각 위를 지나지 않는다. 경로마다 (NaN, NaN) 으로 끊는다
             var onPath = new List<PlacedTile>();
-            for (int p = 0; p < paths && start != null; p++)
+            int paths = r.MainPathCount;
+            for (int p = 0; p < paths; p++)
             {
-                onPath.Clear();
-                for (int i = 0; i < r.tiles.Count; i++)
-                    if (r.tiles[i].role == TileRole.MainPath && r.tiles[i].pathIndex == p) onPath.Add(r.tiles[i]);
-                if (onPath.Count == 0) continue;
-                onPath.Sort((a, b) => a.depth.CompareTo(b.depth));
-                previewPathPoints.Add(CenterOf(start));
-                for (int i = 0; i < onPath.Count; i++) previewPathPoints.Add(CenterOf(onPath[i]));
+                r.MainPathTiles(p, onPath);
+                if (onPath.Count < 2) continue;
+                previewPathPoints.Add(CenterOf(onPath[0]));
+                for (int i = 1; i < onPath.Count; i++)
+                {
+                    int door = onPath[i - 1].SocketTo(onPath[i]);
+                    if (door >= 0) previewPathPoints.Add(new Vector3(onPath[i - 1].socketX[door] / units, onPath[i - 1].socketZ[door] / units, 0f));
+                    previewPathPoints.Add(CenterOf(onPath[i]));
+                }
                 previewPathPoints.Add(new Vector3(float.NaN, float.NaN, 0f));
             }
         }
@@ -397,7 +394,7 @@ namespace DungeonProto.DungeonGen.EditorTools
             string zoneName = placed.zoneId >= 0 && placed.zoneId < source.zones.Count ? source.zones[placed.zoneId].Label : "?";
             string role = (int)placed.role >= 0 && (int)placed.role < RoleNames.Length ? RoleNames[(int)placed.role] : placed.role.ToString();
             string kind = DungeonGenLabels.KindNames[Mathf.Clamp((int)placed.spec.kind, 0, DungeonGenLabels.KindNames.Length - 1)];
-            return $"{zoneName} · {kind} · {placed.spec.width}x{placed.spec.depth}칸 · {role}" + (placed.level != 0 ? " · 층 " + placed.level.ToString("+0;-0") : "");
+            return $"{zoneName} · {kind} · {placed.spec.width}x{placed.spec.depth}칸" + (role != kind ? " · " + role : "") + (placed.level != 0 ? " · 층 " + placed.level.ToString("+0;-0") : "");
         }
 
         /// <summary>"구역과 조각" 탭으로 가서 그 조각을 표에서 선택한다.</summary>
@@ -757,7 +754,7 @@ namespace DungeonProto.DungeonGen.EditorTools
                     if (previewNames && rect.width >= 56f)
                     {
                         DungeonTile prefab = PrefabOf(source, tile);
-                        string name = prefab != null ? prefab.Label : tile.spec.name;
+                        string name = FitMapName(prefab != null ? prefab.Label : tile.spec.name, rect.width - 6f);
                         text = text.Length > 0 && rect.height >= 28f ? text + "\n" + name : text.Length > 0 ? text : name;
                     }
                     if (tile.level != 0 && rect.height >= 28f) text += (text.Length > 0 ? "\n" : "") + "층 " + tile.level.ToString("+0;-0");
@@ -791,6 +788,42 @@ namespace DungeonProto.DungeonGen.EditorTools
                 }
             }
             GUI.EndClip();
+        }
+
+        static readonly GUIContent mapNameContent = new GUIContent();
+        readonly Dictionary<string, string> mapNameCache = new Dictionary<string, string>();
+
+        /// <summary>
+        /// 지도의 조각 칸에 들어가게 이름을 줄인다. 넘치면 앞의 구역 코드(첫 밑줄까지)를 떼고, 그래도 넘치면 끝을 말줄임표로 줄인다.
+        /// 가운데 정렬로 그냥 자르면 긴 이름의 앞뒤가 다 잘려 읽을 수 없다.
+        /// </summary>
+        string FitMapName(string name, float width)
+        {
+            if (string.IsNullOrEmpty(name)) return "";
+            // 칸 크기가 같은 조각이 많다. 같은 너비에서는 한 번만 잰다
+            float rounded = Mathf.Round(width);
+            if (mapNameCache.Count > 512) mapNameCache.Clear();
+            string key = name + "|" + rounded.ToString("0");
+            if (mapNameCache.TryGetValue(key, out string fitted)) return fitted;
+
+            float Measure(string text)
+            {
+                mapNameContent.text = text;
+                return mapLabel.CalcSize(mapNameContent).x;
+            }
+            fitted = name;
+            if (Measure(fitted) > rounded)
+            {
+                int cut = fitted.IndexOf('_');
+                if (cut > 0 && cut < fitted.Length - 1) fitted = fitted.Substring(cut + 1);
+                if (Measure(fitted) > rounded)
+                {
+                    while (fitted.Length > 1 && Measure(fitted + "…") > rounded) fitted = fitted.Substring(0, fitted.Length - 1);
+                    fitted += "…";
+                }
+            }
+            mapNameCache[key] = fitted;
+            return fitted;
         }
 
         static void Outline(Rect r, Color c, float t)

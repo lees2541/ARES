@@ -222,6 +222,27 @@ namespace DungeonProto.DungeonGen.EditorTools
 
             LayoutSurvey stopped = LayoutSurvey.Run(source.spec, 1, 20, (done, total) => done < 3);
             Check(stopped.cancelled && stopped.seedCount == 3, "여러 시드 통계: 도중에 멈출 수 있다");
+
+            // 미리보기의 주 경로 선: 이웃한 조각이 실제로 이어져 있고, 목표가 있는 경로는 목표에서 끝난다
+            int paths = 0, broken = 0, missedGoal = 0;
+            var onPath = new List<PlacedTile>();
+            for (int seed = 1; seed <= 20; seed++)
+            {
+                LayoutResult result = LayoutGenerator.Generate(source.spec, seed);
+                for (int p = 0; p < result.MainPathCount; p++)
+                {
+                    result.MainPathTiles(p, onPath);
+                    if (onPath.Count == 0) continue;
+                    paths++;
+                    if (onPath[0].role != TileRole.Start) broken++;
+                    for (int i = 1; i < onPath.Count; i++)
+                        if (onPath[i - 1].SocketTo(onPath[i]) < 0) broken++;
+                    bool hasGoal = result.tiles.Exists(t => t.role == TileRole.Goal && t.pathIndex == p);
+                    if (hasGoal && onPath[onPath.Count - 1].role != TileRole.Goal) missedGoal++;
+                }
+            }
+            Check(paths > 0 && broken == 0 && missedGoal == 0,
+                $"미리보기의 주 경로 선: 시작에서 이어진 조각만 지나 목표까지 간다 (경로 {paths}개, 끊긴 곳 {broken}, 목표에 못 간 경로 {missedGoal})");
         }
 
         // ───────── 조각 설명 ─────────
