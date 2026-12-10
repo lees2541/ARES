@@ -42,9 +42,9 @@ namespace DungeonProto.DungeonGen.EditorTools
             baseZone = DungeonGenProject.CreateZone(dungeon, "창고 (예시)", "DemoBase", ZoneType.Base, new Color(0.55f, 0.6f, 0.66f));
             ZoneDefinition theme = DungeonGenProject.CreateZone(dungeon, "마트 (예시)", "DemoTheme", ZoneType.Theme, new Color(0.95f, 0.6f, 0.25f));
             DungeonGenProject.CreateZone(dungeon, "카페테리아 (예시)", "DemoSpecial", ZoneType.Special, new Color(0.95f, 0.8f, 0.3f));
-            Make(baseZone, TileKind.Start, 2, 2, door, entrance, "입장 로비");
+            Make(baseZone, TileKind.Start, 2, 2, door, entrance, "입장 로비", "던전에 들어오는 곳 (화면 확인용 예시 설명)");
             Make(baseZone, TileKind.Corridor, 1, 2, door, entrance, "");
-            Make(baseZone, TileKind.Room, 2, 3, wide, entrance, "하역장");
+            Make(baseZone, TileKind.Room, 2, 3, wide, entrance, "하역장", "화물을 내리는 넓은 방. 선반 사이로 길이 갈린다 (화면 확인용 예시 설명)");
             Make(baseZone, TileKind.DeadEnd, 1, 1, door, entrance, "");
             Make(baseZone, TileKind.ZoneEntrance, 2, 2, door, entrance, "");
             Make(baseZone, TileKind.LevelChange, 2, 2, door, entrance, "계단실");
@@ -74,12 +74,12 @@ namespace DungeonProto.DungeonGen.EditorTools
             EditorApplication.update += Tick;
         }
 
-        static void Make(ZoneDefinition zone, TileKind kind, int w, int d, SocketType connect, SocketType entrance, string displayName)
+        static void Make(ZoneDefinition zone, TileKind kind, int w, int d, SocketType connect, SocketType entrance, string displayName, string description = "")
         {
             var f = new Vector2Int(w, d);
             TileFactory.Create(new TileCreateOptions
             {
-                zone = zone, kind = kind, footprint = f, displayName = displayName,
+                zone = zone, kind = kind, footprint = f, displayName = displayName, description = description,
                 sockets = TileFactory.DefaultSlots(kind, f, connect, entrance),
             });
         }
@@ -95,16 +95,18 @@ namespace DungeonProto.DungeonGen.EditorTools
                     case 0: Shot(window, "window_1_zones.png"); BeginDrag(); break;
                     case 1: Shot(window, "window_7_drag.png"); EndDrag(); break;
                     case 2: Shot(window, "window_8_dragged.png"); SetTab(1); break;
-                    case 3: Shot(window, "window_2_sockets.png"); SetTab(2); break;
-                    case 4: Shot(window, "window_5_dungeon.png"); SetTab(3); break;
-                    case 5: Shot(window, "window_6_import.png"); SetTab(0); break;
-                    case 6:
+                    case 3: Shot(window, "window_2_sockets.png"); SetTab(4); break;
+                    case 4: Shot(window, "window_6_import.png"); ShowSample(2); break;
+                    case 5: Shot(window, "window_5_dungeon.png"); SetTab(3); break;
+                    case 6: Shot(window, "window_9_preview.png"); PreviewCheck(); break;
+                    case 7: Shot(window, "window_10_preview_selected.png"); window.SelectDungeon(dungeon); break;
+                    case 8:
                         TileCreateWindow.Open(window, dungeon, baseZone);
                         popup = EditorWindow.GetWindow<TileCreateWindow>(true, "조각 생성", true);
-                        popup.position = new Rect(120f, 80f, 440f, 600f);
+                        popup.position = new Rect(120f, 80f, 440f, 620f);
                         break;
-                    case 7: Shot(popup, "window_3_create.png"); popup.Close(); ShowMall(); break;
-                    case 8: if (mallShown) Shot(window, "window_4_mall.png"); break;
+                    case 9: Shot(popup, "window_3_create.png"); popup.Close(); ShowMall(); break;
+                    case 10: if (mallShown) Shot(window, "window_4_mall.png"); break;
                     default:
                         EditorApplication.update -= Tick;
                         window.Close();
@@ -124,6 +126,67 @@ namespace DungeonProto.DungeonGen.EditorTools
         }
 
         static bool mallShown;
+
+        // ── 던전 미리보기: 조각이 넉넉한 예시 던전(내 PC 전용)으로 보여 준다. 결과는 Logs/DungeonGen/previewcheck.txt
+
+        static bool sampleCreated;
+
+        /// <summary>예시 던전을 골라 그 탭을 보여 준다. 예시 던전이 없으면 만들고, 끝날 때 지운다.</summary>
+        static void ShowSample(int tab)
+        {
+            DungeonDefinition sample = DungeonGenSample.Find();
+            if (sample == null)
+            {
+                sample = DungeonGenSample.Create();
+                sampleCreated = sample != null;
+                // 설명이 지도에서 어떻게 보이는지 찍으려고 시작 조각에 예시 설명을 적는다 (새로 만든 예시 던전에만)
+                if (sample != null && sample.zones.Count > 0 && sample.zones[0].tiles.Count > 0 && sample.zones[0].tiles[0].tile != null)
+                    TileFactory.SetDescription(sample.zones[0].tiles[0].tile, "던전에 들어오는 곳. 여기서 주 경로가 양쪽으로 뻗는다 (예시 설명)");
+            }
+            if (sample == null) return;
+            window.SelectDungeon(sample);
+            var so = new SerializedObject(window);
+            so.FindProperty("importSeed").intValue = 7;
+            so.FindProperty("tab").intValue = tab;
+            so.ApplyModifiedPropertiesWithoutUndo();
+            window.Focus();
+            window.Repaint();
+        }
+
+        /// <summary>미리보기 탭에서 조각 하나를 눌러 고르고, 휠로 확대하고, 다른 조각에 마우스를 올린다 (마우스 이벤트를 창에 보낸다).</summary>
+        static void PreviewCheck()
+        {
+            var lines = new System.Text.StringBuilder();
+            void Line(bool ok, string what) => lines.AppendLine((ok ? "OK    " : "FAIL  ") + what);
+
+            Layout.LayoutResult result = window.PreviewResult;
+            Line(result != null && result.tiles.Count > 0, $"the preview tab computed a layout ({(result != null ? result.tiles.Count : 0)} tiles, seed {(result != null ? result.seed : 0)}, problems {(result != null ? result.problems.Count : -1)})");
+            Vector2[] points = window.PreviewTilePointsInWindow;
+            Line(result != null && points.Length == result.tiles.Count && points.Length > 0, $"the map reported where each tile is drawn ({points.Length} points)");
+            if (result != null && points.Length == result.tiles.Count && points.Length > 1)
+            {
+                Rect size = window.position;
+                int inside = 0;
+                foreach (Vector2 p in points) if (p.x > 0f && p.y > 0f && p.x < size.width && p.y < size.height) inside++;
+                Line(inside == points.Length, $"every tile is drawn inside the window at fit zoom ({inside}/{points.Length})");
+
+                int start = result.tiles.FindIndex(t => t.role == Layout.TileRole.Start);
+                if (start < 0) start = 0;
+                Send(EventType.MouseDown, points[start]);
+                Send(EventType.MouseUp, points[start]);
+                Line(window.PreviewSelectedIndex == start, $"clicking a tile on the map selects it (clicked {start}, selected {window.PreviewSelectedIndex})");
+
+                float before = window.PreviewZoom;
+                var wheel = new Event { type = EventType.ScrollWheel, mousePosition = points[start], delta = new Vector2(0f, -3f) };
+                try { window.SendEvent(wheel); } catch (ExitGUIException) { }
+                Line(window.PreviewZoom > before, $"the mouse wheel zooms the map ({before:0.##} to {window.PreviewZoom:0.##})");
+
+                // 다른 조각에 마우스를 올려 이름과 설명이 뜨게 한다 (다음 그림에 찍힌다)
+                Send(EventType.MouseMove, window.PreviewTilePointsInWindow.Length > start ? window.PreviewTilePointsInWindow[start] : points[start]);
+            }
+            File.WriteAllText("Logs/DungeonGen/previewcheck.txt", lines.ToString());
+            window.Repaint();
+        }
 
         // ── 미리보기에서 소켓 끌기를 흉내 낸다 (마우스 이벤트를 창에 보낸다). 결과는 Logs/DungeonGen/dragcheck.txt
 
@@ -260,6 +323,13 @@ namespace DungeonProto.DungeonGen.EditorTools
         {
             string folder = DungeonGenProject.DungeonsFolder + "/" + TempCode;
             if (AssetDatabase.IsValidFolder(folder)) AssetDatabase.DeleteAsset(folder);
+            if (sampleCreated)
+            {
+                // 찍으려고 만든 예시 던전은 지운다. 전부터 있던 예시 던전은 건드리지 않는다
+                string sample = DungeonGenProject.LocalRoot + "/Dungeons/" + DungeonGenSample.Code;
+                if (AssetDatabase.IsValidFolder(sample)) AssetDatabase.DeleteAsset(sample);
+                sampleCreated = false;
+            }
             AssetDatabase.SaveAssets();
         }
     }

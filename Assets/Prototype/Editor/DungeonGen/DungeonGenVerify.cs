@@ -106,6 +106,8 @@ namespace DungeonProto.DungeonGen.EditorTools
                 }
 
                 GeneratorTests(s, dungeon, baseZone, theme, special, door, wide, entrance, tempAssets);
+                SurveyTests(s, dungeon);
+                DescriptionTests(s, baseZone, door, entrance);
 
                 if (deadEnd != null) NegativeTests(deadEnd);
                 RegisterTests(s, tempAssets, theme, baseZone, door);
@@ -191,6 +193,69 @@ namespace DungeonProto.DungeonGen.EditorTools
             Check(first != null && Fingerprint(first) == Fingerprint(again), "같은 시드는 같은 배치가 된다");
 
             SceneTests(dungeon, tempAssets, "", new[] { "VBase_", "VTheme_" });
+        }
+
+        // ───────── 미리보기: 여러 시드 통계 ─────────
+
+        static void SurveyTests(DungeonGenSettings s, DungeonDefinition dungeon)
+        {
+            DungeonLayoutSource source = DungeonLayoutSource.Build(dungeon, s);
+            LayoutSurvey survey = LayoutSurvey.Run(source.spec, 1, 20);
+            Check(survey.seedCount == 20 && survey.okCount == 20, $"여러 시드 통계: 시드 20개를 계산하고 모두 규칙을 지킨다 ({survey.okCount}/{survey.seedCount})");
+            Check(survey.tileSeeds.Length == source.tilePrefabs.Count, $"여러 시드 통계: 조각마다 놓인 횟수를 센다 ({survey.tileSeeds.Length}개)");
+
+            long placed = 0, direct = 0;
+            foreach (int n in survey.tilePlacements) placed += n;
+            int min = int.MaxValue, max = 0;
+            for (int seed = 1; seed <= 20; seed++)
+            {
+                int count = LayoutGenerator.Generate(source.spec, seed).tiles.Count;
+                direct += count;
+                min = Mathf.Min(min, count);
+                max = Mathf.Max(max, count);
+            }
+            Check(placed == direct && survey.tilesMin == min && survey.tilesMax == max,
+                $"여러 시드 통계: 하나씩 계산한 것과 조각 수가 같다 (모두 {placed}개, {min} ~ {max})");
+
+            int startId = source.tilePrefabs.FindIndex(t => t != null && t.kind == TileKind.Start);
+            Check(startId >= 0 && survey.tileSeeds[startId] == 20, "여러 시드 통계: 시작 조각은 모든 시드에서 놓인다");
+
+            LayoutSurvey stopped = LayoutSurvey.Run(source.spec, 1, 20, (done, total) => done < 3);
+            Check(stopped.cancelled && stopped.seedCount == 3, "여러 시드 통계: 도중에 멈출 수 있다");
+        }
+
+        // ───────── 조각 설명 ─────────
+
+        static void DescriptionTests(DungeonGenSettings s, ZoneDefinition zone, SocketType door, SocketType entrance)
+        {
+            var f = new Vector2Int(1, 2);
+            DungeonTile tile = TileFactory.Create(new TileCreateOptions
+            {
+                zone = zone, kind = TileKind.Room, footprint = f, description = "  선반이 늘어선 방\r\n둘째 줄  ",
+                sockets = TileFactory.DefaultSlots(TileKind.Room, f, door, entrance),
+            });
+            if (tile == null) { Fail("조각 설명: 조각을 만들지 못했다"); return; }
+            held.Add(tile);
+            string path = AssetDatabase.GetAssetPath(tile);
+            Check(tile.description == "선반이 늘어선 방\n둘째 줄", "조각 설명: 만들 때 적은 설명이 다듬어져 저장된다 (앞뒤 빈칸, 줄바꿈)");
+
+            Check(TileFactory.SetDescription(tile, "바꾼 설명"), "조각 설명: 설명을 바꾼다");
+            DungeonTile saved = AssetDatabase.LoadAssetAtPath<GameObject>(path).GetComponent<DungeonTile>();
+            Check(saved != null && saved.description == "바꾼 설명", "조각 설명: 바꾼 설명이 프리팹 파일에 저장된다");
+            Check(File.ReadAllText(path).Contains("description:"), "조각 설명: 프리팹 파일에 설명 칸이 있다");
+            Check(!TileFactory.SetDescription(saved, "바꾼 설명"), "조각 설명: 같은 글이면 저장하지 않는다");
+
+            TileFactory.SetDescription(saved, new string('가', TileFactory.DescriptionMaxLength + 50));
+            saved = AssetDatabase.LoadAssetAtPath<GameObject>(path).GetComponent<DungeonTile>();
+            Check(saved.description.Length == TileFactory.DescriptionMaxLength, $"조각 설명: {TileFactory.DescriptionMaxLength}자를 넘으면 자른다");
+
+            Check(TileFactory.SetDescription(saved, null), "조각 설명: 비울 수 있다");
+            saved = AssetDatabase.LoadAssetAtPath<GameObject>(path).GetComponent<DungeonTile>();
+            Check(saved.description == "", "조각 설명: 비운 설명이 저장된다");
+            Check(!TileValidator.Validate(saved).Exists(i => i.level == IssueLevel.Error), "조각 설명: 설명을 바꿔도 조각 검사는 그대로 통과한다");
+
+            // 설명은 생성 결과를 바꾸지 않는다. 점검용 조각은 여기서 지운다 (뒤의 점검이 조각 수를 센다)
+            Check(DungeonGenProject.DeleteTile(saved), "조각 설명: 점검용 조각을 지운다");
         }
 
         static string Fingerprint(LayoutResult r)
