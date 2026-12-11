@@ -151,6 +151,17 @@ namespace DungeonProto.DungeonGen.EditorTools
             return true;
         }
 
+        /// <summary>조각 그림의 i 번째 빈 자리가 바닥·천장 소켓의 자리면 어느 칸의 어느 면(up 이 true 면 천장)인지.</summary>
+        public bool TryGetEmptyVerticalSlot(int i, out Vector2Int cell, out bool up)
+        {
+            cell = Vector2Int.zero;
+            up = false;
+            if (i < 0 || i >= emptySlots.Count || !emptySlots[i].vertical) return false;
+            cell = emptySlots[i].cell;
+            up = emptySlots[i].up;
+            return true;
+        }
+
         List<DungeonDefinition> dungeons = new List<DungeonDefinition>();
         List<ZoneDefinition> zones = new List<ZoneDefinition>();
         List<SocketType> sockets = new List<SocketType>();
@@ -3467,17 +3478,16 @@ namespace DungeonProto.DungeonGen.EditorTools
                             float distance = (bars[i].center - e.mousePosition).sqrMagnitude;
                             if (grown.Contains(e.mousePosition) && distance < best) { hit = i; best = distance; }
                         }
+                        // 빈 자리도 함께 견준다: 작은 그림에서는 같은 칸의 바닥 네모와 천장 자리가 가까워서, 더 가까운 쪽을 누른 것으로 본다
                         int slot = -1;
-                        if (hit < 0)
+                        for (int i = 0; i < emptySlots.Count; i++)
                         {
-                            for (int i = 0; i < emptySlots.Count; i++)
-                            {
-                                Rect r = emptySlots[i].rect;
-                                Rect grown = new Rect(r.x - 4f, r.y - 4f, r.width + 8f, r.height + 8f);
-                                float distance = (r.center - e.mousePosition).sqrMagnitude;
-                                if (grown.Contains(e.mousePosition) && distance < best) { slot = i; best = distance; }
-                            }
+                            Rect r = emptySlots[i].rect;
+                            Rect grown = new Rect(r.x - 4f, r.y - 4f, r.width + 8f, r.height + 8f);
+                            float distance = (r.center - e.mousePosition).sqrMagnitude;
+                            if (grown.Contains(e.mousePosition) && distance < best) { slot = i; best = distance; }
                         }
+                        if (slot >= 0) hit = -1;
                         bool left = e.button == 0, shift = e.shift;
                         bool wasSelected = hit >= 0 && hit == selectedSocket;
                         selectedSocket = hit;
