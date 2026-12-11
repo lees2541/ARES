@@ -65,8 +65,21 @@ namespace DungeonProto.DungeonGen.Layout
         /// </summary>
         public bool baseSide;
 
+        /// <summary>
+        /// 위아래 방향: 0은 벽 소켓, -1은 바닥 소켓(아래를 본다), +1은 천장 소켓(위를 본다). 0이 아니면 dx, dz 는 0이다.
+        /// 바닥·천장 소켓의 자리(hx, hz)는 칸의 가운데이고, level 은 조각 안에서 그 면의 높이다:
+        /// 바닥 소켓은 그 층의 번호, 천장 소켓은 그 층의 번호 + 1. 위 조각의 바닥 소켓과 바로 아래 조각의 천장 소켓이 같은 높이에서 만난다.
+        /// </summary>
+        public int dy;
+        /// <summary>한 방향(내려가기만): 이 소켓으로 이어진 곳은 위에서 아래로만 지날 수 있다. 바닥·천장 소켓에서만 뜻이 있다.</summary>
+        public bool oneWay;
+
         /// <summary>같은 구역의 조각과 잇는 연결 소켓으로 쓰이는지 (연결 소켓과 겸용 소켓). 중개 방의 기본 구역 쪽 소켓은 아니다.</summary>
         public bool IsConnect => (!entrance || dual) && !baseSide;
+        /// <summary>바닥·천장 소켓인지.</summary>
+        public bool IsVertical => dy != 0;
+        /// <summary>이 소켓이 놓인 바닥의 층 (조각 안에서). 천장 소켓은 그 아래 층이다.</summary>
+        public int FloorLevel => dy > 0 ? level - 1 : level;
     }
 
     /// <summary>소켓 유형 하나에 거는 값. 번호는 <see cref="SocketSpec.typeId"/> 와 같다.</summary>
@@ -191,6 +204,8 @@ namespace DungeonProto.DungeonGen.Layout
         public bool useBaseLevelChange = true;
         /// <summary>출입 소켓과 안쪽 소켓이 다른 층에 있는 구역 입구(층을 바꾸는 구역 입구)를 쓰는지.</summary>
         public bool useLevelChangingEntrances = true;
+        /// <summary>바닥·천장 소켓으로 위아래 조각을 잇는지. 끄면 그런 소켓은 이어지지 않고 막힌다.</summary>
+        public bool useVerticalSockets = true;
         /// <summary>등장 풀. 풀에 넣지 않은 구역은 항상 등장한다.</summary>
         public readonly List<PoolSpec> pools = new List<PoolSpec>();
         /// <summary>소켓 유형마다의 값 (없으면 제한이 없다).</summary>

@@ -1901,7 +1901,7 @@ namespace DungeonProto.DungeonGen.EditorTools
         /// <summary>시험 던전을 코드로 짓는 도우미. 소켓은 칸 변의 가운데에 둔다 (눈금 2개가 한 칸).</summary>
         static class B
         {
-            public const int Door = 0, Wide = 1, Ent = 2, Dual = 3;
+            public const int Door = 0, Wide = 1, Ent = 2, Dual = 3, Hatch = 4, EntV = 5;
             static int nextTile;
             public static void Reset() { nextTile = 0; }
 
@@ -1926,6 +1926,14 @@ namespace DungeonProto.DungeonGen.EditorTools
             public static SocketSpec Add(TileSpec t, int hx, int hz, int dx, int dz, int level, int type, bool entrance, bool dual = false)
             {
                 var s = new SocketSpec { hx = hx, hz = hz, dx = dx, dz = dz, level = level, typeId = type, entrance = entrance, dual = dual, sourceIndex = t.sockets.Count };
+                t.sockets.Add(s);
+                return s;
+            }
+
+            // 바닥(dy -1)·천장(dy +1) 소켓: 칸 (cx, cz)의 가운데. level 은 그 면의 높이 (바닥은 층 번호, 천장은 층 번호 + 1)
+            public static SocketSpec Vert(TileSpec t, int cx, int cz, int dy, int level, int type, bool entrance)
+            {
+                var s = new SocketSpec { hx = 2 * cx + 1, hz = 2 * cz + 1, dy = dy, level = level, typeId = type, entrance = entrance, sourceIndex = t.sockets.Count };
                 t.sockets.Add(s);
                 return s;
             }
@@ -2069,6 +2077,7 @@ namespace DungeonProto.DungeonGen.EditorTools
             TallTiles();
             Everything();
             AntechamberZones();
+            VerticalSockets();
         }
 
         // ---- 2-1
@@ -2724,6 +2733,177 @@ namespace DungeonProto.DungeonGen.EditorTools
             d.useLevelChangingEntrances = false;
             one = LayoutGenerator.Generate(d, 4);
             Check(!one.tiles.Any(t => t.zoneId == theme.id), "중개 방: 층을 바꾸는 구역 입구를 끄면 층을 바꾸는 중개 방도 쓰지 않는다");
+        }
+
+        // ---- 바닥·천장 소켓: 위 조각의 바닥 소켓과 바로 아래 조각의 천장 소켓이 만난다
+
+        /// <summary>
+        /// 떨어지는 중개 방: 옆으로 기본 구역에 붙고(벽 소켓), 바닥의 출입 소켓으로 바로 아래의 입구 조각(천장의 출입 소켓)과 이어진다.
+        /// 테마 구역은 기본 구역의 아래층(-1)에 놓인다.
+        /// </summary>
+        static DungeonSpec DropSpec(out ZoneSpec bz, out ZoneSpec theme, bool oneWay)
+        {
+            var d = AnteSpec(out bz, out theme, out _, false);
+            d.levelMin = -1;
+            theme.tiles.Remove(Find(d, "T_Ante"));
+            var room = new TileSpec { id = 900, name = "T_AnteDrop", zoneId = theme.id, kind = LayoutTileKind.Antechamber };
+            theme.tiles.Add(room);
+            B.Add(room, 1, 0, 0, -1, 0, B.Door, false).baseSide = true;
+            B.Add(room, 0, 1, -1, 0, 0, B.Door, false).baseSide = true;
+            B.Add(room, 2, 1, 1, 0, 0, B.Door, false).baseSide = true;
+            B.Vert(room, 0, 0, -1, 0, B.EntV, true).oneWay = oneWay;
+            var entry = new TileSpec { id = 901, name = "T_EntCeil", zoneId = theme.id, kind = LayoutTileKind.ZoneEntrance, width = 2, depth = 2 };
+            theme.tiles.Add(entry);
+            B.Vert(entry, 0, 0, 1, 1, B.EntV, true);
+            for (int x = 0; x < 2; x++) { B.Add(entry, 2 * x + 1, 0, 0, -1, 0, B.Wide, false); B.Add(entry, 2 * x + 1, 4, 0, 1, 0, B.Wide, false); }
+            for (int y = 0; y < 2; y++) { B.Add(entry, 0, 2 * y + 1, -1, 0, 0, B.Wide, false); B.Add(entry, 4, 2 * y + 1, 1, 0, 0, B.Wide, false); }
+            return d;
+        }
+
+        /// <summary>기본 구역 방의 바닥에 연결 소켓(해치)을 두고, 그 아래에 붙는 중개 방(천장의 기본 구역 쪽 소켓)을 구역에 준다.</summary>
+        static TileSpec UnderAnte(DungeonSpec d, ZoneSpec zone, string name, int id)
+        {
+            var room = new TileSpec { id = id, name = name, zoneId = zone.id, kind = LayoutTileKind.Antechamber };
+            zone.tiles.Add(room);
+            B.Vert(room, 0, 0, 1, 1, B.Hatch, false).baseSide = true;
+            B.Add(room, 1, 2, 0, 1, 0, B.Ent, true);
+            return room;
+        }
+
+        static void AddHatches(DungeonSpec d)
+        {
+            foreach (var name in new[] { "B_Room2x2", "B_Room2x3", "B_Room3x3" }) B.Vert(Find(d, name), 0, 0, -1, 0, B.Hatch, false);
+        }
+
+        static bool Covers(PlacedTile t, PlacedTile cell) =>
+            cell.cellX >= t.cellX && cell.cellX < t.cellX + t.Width && cell.cellZ >= t.cellZ && cell.cellZ < t.cellZ + t.Depth;
+
+        static void VerticalSockets()
+        {
+            // 1. 떨어지는 중개 방: 구역이 기본 구역의 아래층에 놓이고, 입구 조각은 중개 방의 바로 아래에 있다
+            var d = DropSpec(out var bz, out var theme, false);
+            var st = Report("떨어지는 중개 방", d);
+            bool below = true, under = true, record = true;
+            foreach (var r in st.results.Where(r => r.Ok))
+            {
+                if (!r.tiles.Any(t => t.zoneId == theme.id && t.spec.kind != LayoutTileKind.Antechamber)) below = false;
+                foreach (var t in r.tiles.Where(t => t.zoneId == theme.id))
+                    if (t.level != (t.spec.kind == LayoutTileKind.Antechamber ? 0 : -1)) below = false;
+                foreach (var c in r.connections.Where(c => c.vertical))
+                {
+                    var a = r.tiles[c.tileA]; var b = r.tiles[c.tileB];
+                    var room = a.spec.kind == LayoutTileKind.Antechamber ? a : b;
+                    var entry = room == a ? b : a;
+                    if (room.spec.name != "T_AnteDrop" || entry.spec.name != "T_EntCeil" || !Covers(entry, room) || room.level != entry.level + 1) under = false;
+                    if (c.upperTile != room.index || c.oneWay || c.entrance) record = false;
+                }
+                if (r.connections.Count(c => c.vertical) != r.tiles.Count(t => t.spec.name == "T_AnteDrop")) under = false;
+            }
+            Check(st.ok >= st.n * 99 / 100, "바닥·천장 소켓: 떨어지는 중개 방으로 시드의 99% 이상이 규칙을 지킨다");
+            Check(below, "바닥·천장 소켓: 구역의 조각은 모두 기본 구역의 아래층에, 중개 방은 기본 구역의 층에 놓인다");
+            Check(under, "바닥·천장 소켓: 입구 조각은 중개 방의 바로 아래 칸에서 위아래로 이어진다 (같은 구역이어도 중개 방과는 겹친다)");
+            Check(record, "바닥·천장 소켓: 위아래 연결에 위 조각이 적히고, 한 방향이 아니다");
+            Check(st.results.Where(r => r.Ok).All(r => r.tiles.Where(t => t.zoneId == theme.id).All(t => t.startDistance > 0)), "바닥·천장 소켓: 아래층의 조각도 시작에서의 거리가 세어진다");
+            var again = LayoutGenerator.Generate(DropSpec(out _, out _, false), 7);
+            Check(Fingerprint(again) == Fingerprint(st.results[6]), "바닥·천장 소켓: 같은 시드는 같은 배치");
+
+            // 2. 한 방향(내려가기만)뿐인 구역: 돌아올 길이 없다고 알린다
+            d = DropSpec(out bz, out theme, true);
+            d.maxAttempts = 4;
+            st = Report("한 방향으로만 들어가는 구역", d, 30);
+            Check(st.ok == 0 && st.results.All(r => r.problems.Any(t => t.Contains("돌아올 길") && t.Contains(theme.name))),
+                "바닥·천장 소켓: 한 방향 소켓으로만 들어가는 구역은 돌아올 길이 없다고 알린다");
+            Check(st.results.All(r => r.tiles.Where(t => t.zoneId == theme.id && t.spec.kind != LayoutTileKind.Antechamber).All(t => t.startDistance > 0)),
+                "바닥·천장 소켓: 한 방향으로 내려간 곳도 시작에서 닿는 것으로 센다");
+
+            // 2-1. 돌아올 길이 되는 출입구(계단이 있는 중개 방)가 하나 더 있으면 규칙을 지킨다
+            d = DropSpec(out bz, out theme, true);
+            B.Entrance(theme, "T_Ent2x2", 2, 2, B.Wide);
+            var stairs = new TileSpec { id = 902, name = "T_AnteStairs", zoneId = theme.id, kind = LayoutTileKind.Antechamber, levels = 2 };
+            theme.tiles.Add(stairs);
+            B.Add(stairs, 1, 0, 0, -1, 1, B.Door, false).baseSide = true; // 기본 구역 쪽 소켓은 위층에
+            B.Add(stairs, 1, 2, 0, 1, 0, B.Ent, true);                    // 구역 쪽 소켓은 아래층에
+            theme.minEntrances = 2; theme.maxEntrances = 2;
+            theme.tileCountMin = 5; theme.tileCountMax = 8;
+            d.useBridges = true; d.maxBridgeCells = 3;
+            st = Report("한 방향 입구와 돌아올 계단", d);
+            int dropped = st.results.Count(r => r.Ok && r.connections.Any(c => c.oneWay));
+            Note($"   한 방향 입구가 쓰인 시드 {dropped}/{st.n}");
+            Check(st.ok >= st.n * 90 / 100 && dropped > 0, "바닥·천장 소켓: 한 방향 입구가 있어도 돌아올 출입구가 있으면 규칙을 지킨다");
+
+            // 3. 기본 구역 방의 바닥 소켓 아래에 붙는 중개 방: 구역이 기본 구역 아래에 놓인다
+            d = B.Basic(out bz, out theme, out _);
+            d.levelMin = -1;
+            AddHatches(d);
+            var ga = SmallTheme(d, "가");
+            UnderAnte(d, ga, "가_AnteUnder", 910);
+            st = Report("기본 구역 아래에 붙는 중개 방", d);
+            bool placed = true, frame = true;
+            foreach (var r in st.results.Where(r => r.Ok))
+            {
+                if (!r.tiles.Any(t => t.zoneId == ga.id) || r.tiles.Any(t => t.zoneId == ga.id && t.level != -1)) placed = false;
+                foreach (var c in r.connections.Where(c => c.vertical))
+                {
+                    var a = r.tiles[c.tileA]; var b = r.tiles[c.tileB];
+                    var room = a.zoneId == ga.id ? a : b;
+                    var host = room == a ? b : a;
+                    if (host.zoneId != bz.id || !c.entrance || c.upperTile != host.index || !Covers(host, room)) placed = false;
+                    if (!room.showsFrame[room == a ? c.socketA : c.socketB]) frame = false;
+                }
+            }
+            Check(st.ok >= st.n * 95 / 100 && placed, "바닥·천장 소켓: 기본 구역 방의 바닥 소켓 아래에 중개 방이 붙고 구역이 아래층에 놓인다");
+            Check(frame, "바닥·천장 소켓: 위아래 출입구의 문틀은 구역 쪽이 켠다");
+
+            // 4. 옆으로 붙는 중개 방과 아래로 붙는 중개 방을 함께 가진 구역들: 덜 붐비는 층으로 나뉜다
+            d = B.Basic(out bz, out theme, out _);
+            d.levelMin = -1;
+            AddHatches(d);
+            var zones = new List<ZoneSpec>();
+            int nextId = 920;
+            foreach (var name in new[] { "가", "나", "다" })
+            {
+                var z = SmallTheme(d, name);
+                B.Ante(z, name + "_AnteSide", B.Door, true);
+                UnderAnte(d, z, name + "_AnteUnder", nextId++);
+                zones.Add(z);
+            }
+            st = Report("옆과 아래의 중개 방을 가진 구역 셋", d);
+            int onBase = 0, onLower = 0, bothLevels = 0;
+            foreach (var r in st.results.Where(r => r.Ok))
+            {
+                int up = 0, down = 0;
+                foreach (var z in zones)
+                {
+                    var first = r.tiles.FirstOrDefault(t => t.zoneId == z.id && t.spec.kind != LayoutTileKind.Antechamber);
+                    if (first == null) continue;
+                    if (first.level == 0) up++; else down++;
+                }
+                onBase += up; onLower += down;
+                if (up > 0 && down > 0) bothLevels++;
+            }
+            Note($"   기본 구역의 층에 놓인 구역 {onBase}, 아래층에 놓인 구역 {onLower}, 두 층에 나뉜 시드 {bothLevels}/{st.n}");
+            Check(st.ok >= st.n * 95 / 100 && onBase > 0 && onLower > 0 && bothLevels >= st.n / 2, "바닥·천장 소켓: 구역이 기본 구역의 층과 아래층으로 나뉘어 놓인다");
+
+            // 5. 던전 설정에서 바닥·천장 소켓을 끄면 위아래로 이어지지 않는다
+            d = DropSpec(out bz, out theme, false);
+            d.useVerticalSockets = false;
+            var one = LayoutGenerator.Generate(d, 2);
+            Check(!one.connections.Any(c => c.vertical) && !one.tiles.Any(t => t.zoneId == theme.id), "바닥·천장 소켓: 던전 설정에서 끄면 위아래로 이어지지 않는다");
+
+            // 6. 같은 구역의 조각끼리는 위에서 보아 겹치지 않으므로(중개 방만 예외) 바닥·천장 소켓으로 이어지지 않는다
+            d = B.Basic(out bz, out theme, out _);
+            d.levelMin = -1;
+            AddHatches(d);
+            var cellar = new TileSpec { id = 930, name = "B_Cellar", zoneId = bz.id, kind = LayoutTileKind.Room, width = 2, depth = 2 };
+            bz.tiles.Add(cellar);
+            B.Vert(cellar, 0, 0, 1, 1, B.Hatch, false);
+            B.Add(cellar, 1, 0, 0, -1, 0, B.Door, false);
+            B.Add(cellar, 4, 1, 1, 0, 0, B.Door, false);
+            st = Report("기본 구역의 지하 방", d);
+            int cellars = st.results.Count(r => r.Ok && r.tiles.Any(t => t.spec.name == "B_Cellar" && t.level == -1));
+            Note($"   지하 방이 놓인 시드 {cellars}/{st.n}");
+            Check(st.ok >= st.n * 99 / 100 && cellars == 0 && !st.results.Any(r => r.connections.Any(c => c.vertical)),
+                "바닥·천장 소켓: 같은 구역의 조각끼리는 위아래로 이어지지 않는다 (중개 방만 자기 구역과 겹친다)");
         }
     }
 }
