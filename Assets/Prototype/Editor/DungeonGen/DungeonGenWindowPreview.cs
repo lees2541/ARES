@@ -440,7 +440,7 @@ namespace DungeonProto.DungeonGen.EditorTools
             using (new EditorGUI.DisabledScope(!preview3D || !manyLevels))
                 previewSpread = EditorGUILayout.Slider(new GUIContent("층 벌리기", "층 사이를 벌려, 위아래로 겹친 구역을 떼어 봅니다."), manyLevels ? previewSpread : 0f, 0f, 1f);
             using (new EditorGUI.DisabledScope(!preview3D || previewZone < 0))
-                previewZoneMap = EditorGUILayout.ToggleLeft(new GUIContent("구역 지도처럼 보기", "고른 구역만 위에서 봅니다. 게임에서 그 구역의 지도가 그려질 모습입니다. 위의 \"구역\"에서 구역을 먼저 고르세요."), previewZoneMap);
+                previewZoneMap = EditorGUILayout.ToggleLeft(new GUIContent("구역 지도처럼 보기", "고른 구역만 위에서 봅니다. 구역 하나가 지도 한 장으로 읽히는지 볼 때 씁니다. 주 경로는 그리지 않습니다. 위의 \"구역\"에서 구역을 먼저 고르세요."), previewZoneMap);
         }
 
         /// <summary>지도 위의 한 줄: 3D와 평면, 층 고르기, 구역 고르기, 위에서 보기, 화면에 맞추기.</summary>
@@ -982,7 +982,8 @@ namespace DungeonProto.DungeonGen.EditorTools
                     if (rect.width < 30f || rect.height < 14f) continue;
                     string text = tile.role == TileRole.Start ? "시작" : tile.role == TileRole.Goal ? "목표" : "";
                     // 이름을 적을지는 들여 그리기 전의 너비로 정한다. 들인 너비로 보면 같은 조각인데 겹친 것만 이름이 빠진다
-                    if (previewNames && RectOf(tile).width >= 56f)
+                    // 지도 위에 단추 줄이 생겨 지도가 조금 작아졌다. 전에 이름이 보이던 두 칸 너비 조각에서 이름이 빠지지 않게 기준을 조금 낮춘다
+                    if (previewNames && RectOf(tile).width >= 52f)
                     {
                         DungeonTile prefab = PrefabOf(source, tile);
                         string name = FitMapName(prefab != null ? prefab.Label : tile.spec.name, rect.width - 6f);
@@ -1393,6 +1394,26 @@ namespace DungeonProto.DungeonGen.EditorTools
             Handles.DrawAAPolyLine(width, 2, seg3D);
         }
 
+        /// <summary>점선. Handles.DrawDottedLine 은 창 안에서 점이 너무 잘아 실선처럼 보여서 토막을 직접 그린다.</summary>
+        static void Dashed3D(Vector2 a, Vector2 b, Color color, float width, float dash, float gap)
+        {
+            float length = (b - a).magnitude;
+            if (length < 0.5f) return;
+            Vector2 dir = (b - a) / length;
+            for (float at = 0f; at < length; at += dash + gap)
+                Line3D(a + dir * at, a + dir * Mathf.Min(length, at + dash), color, width);
+        }
+
+        /// <summary>화면의 네모(글자가 차지할 자리)가 조각 상자의 보이는 면과 닿는지. 네모의 모서리, 변의 가운데, 한가운데를 본다.</summary>
+        bool BoxTouches3D(int tile, Rect rect)
+        {
+            if (!boxRects[tile].Overlaps(rect)) return false;
+            for (int ix = 0; ix <= 2; ix++)
+                for (int iy = 0; iy <= 2; iy++)
+                    if (InBox3D(tile, new Vector2(rect.x + rect.width * 0.5f * ix, rect.y + rect.height * 0.5f * iy))) return true;
+            return rect.Contains(TopCenter3D(tile));
+        }
+
         void DrawPreview3D(Rect area)
         {
             EnsureMapStyles();
@@ -1588,7 +1609,7 @@ namespace DungeonProto.DungeonGen.EditorTools
                         float y = LevelY(level);
                         Vector2 a = Screen3D(minX, y, minZ), b = Screen3D(maxX, y, minZ), c = Screen3D(maxX, y, maxZ), d = Screen3D(minX, y, maxZ);
                         bool picked = previewLevel == level;
-                        Loop3D(a, b, c, d, new Color(1f, 1f, 1f, picked ? 0.4f : 0.12f), picked ? 1.5f : 1f);
+                        Loop3D(a, b, c, d, new Color(1f, 1f, 1f, picked ? 0.45f : 0.2f), picked ? 1.5f : 1f);
                         Vector2 left = a;
                         if (b.x < left.x) left = b;
                         if (c.x < left.x) left = c;
@@ -1701,13 +1722,16 @@ namespace DungeonProto.DungeonGen.EditorTools
                     {
                         if (state3D[i] == 2 || previewLinkLow[i] >= previewLinkHigh[i]) continue;
                         PlacedTile tile = r.tiles[i];
-                        float cx = tile.cellX + tile.Width * 0.5f, cz = tile.cellZ + tile.Depth * 0.5f;
+                        // 조각의 북동쪽 모서리 안쪽에 세운다. 가운데에 두면 조각 이름과 겹친다
+                        float cx = tile.cellX + tile.Width - 0.28f, cz = tile.cellZ + tile.Depth - 0.28f;
                         Vector2 low = Screen3D(cx, LevelY(previewLinkLow[i]) + v3LevelH * 0.1f, cz);
                         Vector2 high = Screen3D(cx, LevelY(previewLinkHigh[i]) + v3LevelH * 0.1f, cz);
-                        Handles.color = new Color(1f, 1f, 1f, state3D[i] == 0 ? 0.95f : 0.3f);
+                        var linkColor = new Color(1f, 1f, 1f, state3D[i] == 0 ? 0.95f : 0.3f);
+                        Handles.color = linkColor;
                         if ((high - low).sqrMagnitude > 16f)
                         {
-                            Handles.DrawDottedLine(low, high, 3f);
+                            Dashed3D(low, high, linkColor, 2f, 5f, 4f);
+                            Handles.color = linkColor;
                             Handles.DrawSolidDisc(low, Vector3.forward, 3f);
                             Handles.DrawSolidDisc(high, Vector3.forward, 3f);
                         }
@@ -1737,13 +1761,6 @@ namespace DungeonProto.DungeonGen.EditorTools
                     if (roomX < 26f || roomY < 12f) continue;
                     Vector2 center = TopCenter3D(i);
                     if (center.x < 0f || center.y < 0f || center.x > local.width || center.y > local.height) continue;
-                    bool covered = false;
-                    for (int kk = k + 1; kk < count && !covered; kk++)
-                    {
-                        int j = order3D[kk];
-                        covered = state3D[j] == 0 && boxRects[j].Contains(center) && InBox3D(j, center);
-                    }
-                    if (covered) continue;
 
                     string text = tile.role == TileRole.Start ? "시작" : tile.role == TileRole.Goal ? "목표" : "";
                     if (previewNames && roomX >= 44f)
@@ -1754,6 +1771,16 @@ namespace DungeonProto.DungeonGen.EditorTools
                     }
                     if (text.Length == 0) continue;
                     var labelRect = new Rect(center.x - roomX * 0.5f, center.y - roomY * 0.5f, roomX, roomY);
+                    // 글자가 더 가까운 조각에 닿으면 적지 않는다. 적으면 그 조각의 이름처럼 읽힌다 (아래층 조각의 이름이 위층 조각 위에 뜬다)
+                    Rect textRect = MapTextRect(labelRect, text);
+                    textRect = new Rect(textRect.x - 2f, textRect.y - 1f, textRect.width + 4f, textRect.height + 2f);
+                    bool covered = false;
+                    for (int kk = k + 1; kk < count && !covered; kk++)
+                    {
+                        int j = order3D[kk];
+                        covered = state3D[j] == 0 && BoxTouches3D(j, textRect);
+                    }
+                    if (covered) continue;
                     Color before = GUI.contentColor;
                     GUI.contentColor = new Color(0f, 0f, 0f, 0.85f);
                     GUI.Label(new Rect(labelRect.x + 1f, labelRect.y + 1f, labelRect.width, labelRect.height), text, mapLabel);
