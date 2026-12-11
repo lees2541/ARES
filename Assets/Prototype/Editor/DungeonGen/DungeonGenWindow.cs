@@ -152,10 +152,12 @@ namespace DungeonProto.DungeonGen.EditorTools
             Reload();
         }
 
-        void OnFocus() { ZoneTileLinkRepair.Schedule(); Reload(); }
+        void OnFocus() { ZoneTileLinkRepair.RepairNow(); Reload(); }
         void OnLostFocus() => CommitDescription();
         void OnDisable() => CommitDescription();
-        void OnProjectChange() { ZoneTileLinkRepair.Schedule(); Reload(); Repaint(); }
+        void OnProjectChange() { ZoneTileLinkRepair.RepairNow(); Reload(); Repaint(); }
+        /// <summary>받은 조각을 다시 읽힌 뒤(<see cref="ZoneTileLinkRepair"/>) 목록과 검사 표시를 새로 읽는다.</summary>
+        internal void ReloadAfterRepair() { Reload(); Repaint(); }
         void OnSelectionChange() => Repaint();
 
         // ───────── 데이터 ─────────

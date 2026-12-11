@@ -746,20 +746,19 @@ namespace DungeonProto.DungeonGen.EditorTools
     /// <summary>
     /// 받아 온(pull) 조각이 구역의 조각 표에 "(삭제된 조각)"으로 뜨는 것을 스스로 고친다.
     /// 에디터가 켜진 채로 새 조각 프리팹과 그것을 가리키는 구역 설정이 한꺼번에 들어오면,
-    /// 이미 읽어 둔 구역 설정이 새 프리팹을 찾지 못한 채로 남는 일이 있다 (구역 폴더를 Reimport 하면 풀린다).
-    /// 파일에는 조각이 적혀 있고 그 프리팹도 있는데 메모리에서만 비어 있는 줄을 찾아, 그 구역 설정을 다시 읽힌다.
-    /// 구역 설정 파일의 내용은 고치지 않는다. 정말 지워진 조각의 줄은 건드리지 않는다.
+    /// 메모리의 구역 설정이 그 조각을 "없는 것"으로 든 채 남는다 (참조 자체는 맞는데 C# 쪽 오브젝트만 낡은 상태).
+    /// 구역 설정을 다시 임포트해도 풀리지 않고(임포트 결과가 같아 메모리를 다시 읽지 않는다), 메모리에서 값을 한 번 썼다가 다시 읽히면 풀린다.
+    /// 그래서 파일에는 조각이 적혀 있고 그 프리팹도 있는데 메모리에서만 비어 있는 줄을 찾아, 그 구역 설정을 메모리에서 다시 읽힌다.
+    /// 구역 설정 파일은 고치지 않고 저장할 것으로 표시하지도 않는다. 정말 지워진 조각의 줄은 건드리지 않는다.
     /// </summary>
     public sealed class ZoneTileLinkRepair : AssetPostprocessor
     {
         /// <summary>에셋이 들어올 때와 관리 창이 앞에 올 때 스스로 고칠지. 자체 점검이 "받은 직후"를 볼 때만 끈다.</summary>
         public static bool Auto = true;
 
-        static bool queued, repairing;
+        static bool queued;
         /// <summary>다시 읽혀도 풀리지 않은 구역 설정. 새 프리팹이 들어오기 전에는 다시 시도하지 않는다.</summary>
         static readonly HashSet<string> gaveUp = new HashSet<string>();
-        /// <summary>이 클래스가 다시 읽힌 에셋. 그 임포트 알림에는 반응하지 않는다.</summary>
-        static readonly HashSet<string> selfImported = new HashSet<string>();
         static readonly Regex TileLine = new Regex(@"^\s*-\s*tile:\s*\{fileID:\s*(-?\d+)(?:,\s*guid:\s*([0-9a-fA-F]{32}))?", RegexOptions.Multiline);
 
         static void OnPostprocessAllAssets(string[] imported, string[] deleted, string[] moved, string[] movedFrom)
@@ -767,7 +766,6 @@ namespace DungeonProto.DungeonGen.EditorTools
             bool relevant = false;
             foreach (string path in imported)
             {
-                if (selfImported.Remove(path)) continue;
                 if (path.EndsWith(".prefab", System.StringComparison.OrdinalIgnoreCase))
                 {
                     gaveUp.Clear();
@@ -775,10 +773,10 @@ namespace DungeonProto.DungeonGen.EditorTools
                 }
                 else if (path.EndsWith(".asset", System.StringComparison.OrdinalIgnoreCase)) relevant = true;
             }
-            if (relevant && Auto && !repairing) Schedule();
+            if (relevant) Schedule();
         }
 
-        /// <summary>다음 에디터 틱에 한 번 고친다. 임포트 도중에는 임포트하지 않으려고 미룬다.</summary>
+        /// <summary>다음 에디터 틱에 한 번 고치고, 고친 것이 있으면 열려 있는 관리 창을 다시 그린다. 임포트가 다 끝난 뒤에 보려고 미룬다.</summary>
         public static void Schedule()
         {
             if (queued || !Auto) return;
@@ -786,74 +784,57 @@ namespace DungeonProto.DungeonGen.EditorTools
             EditorApplication.delayCall += () =>
             {
                 queued = false;
-                if (Auto) RepairAll();
+                if (!Auto || RepairAll() == 0) return;
+                foreach (DungeonGenWindow window in Resources.FindObjectsOfTypeAll<DungeonGenWindow>()) window.ReloadAfterRepair();
             };
         }
 
-        /// <summary>모든 구역을 보고, 받은 조각이 빈 줄로 남은 구역 설정을 다시 읽힌다. 고친 구역 수를 돌려준다.</summary>
+        /// <summary>관리 창이 목록을 읽기 직전에 부른다. 자동으로 고치기가 켜져 있을 때만 고친다.</summary>
+        public static int RepairNow() => Auto ? RepairAll() : 0;
+
+        /// <summary>모든 구역을 보고, 받은 조각이 빈 줄로 남은 구역 설정을 메모리에서 다시 읽힌다. 고친 구역 수를 돌려준다.</summary>
         public static int RepairAll()
         {
-            if (repairing || EditorApplication.isCompiling || EditorApplication.isUpdating) return 0;
+            if (EditorApplication.isCompiling || EditorApplication.isUpdating) return 0;
             var folders = new List<string>();
             if (AssetDatabase.IsValidFolder(DungeonGenProject.Root)) folders.Add(DungeonGenProject.Root);
             if (AssetDatabase.IsValidFolder(DungeonGenProject.LocalRoot)) folders.Add(DungeonGenProject.LocalRoot);
             if (folders.Count == 0) return 0;
 
             int repaired = 0;
-            repairing = true;
-            try
+            foreach (string guid in AssetDatabase.FindAssets("t:ZoneDefinition", folders.ToArray()))
             {
-                foreach (string guid in AssetDatabase.FindAssets("t:ZoneDefinition", folders.ToArray()))
-                {
-                    string zonePath = AssetDatabase.GUIDToAssetPath(guid);
-                    if (gaveUp.Contains(zonePath)) continue;
-                    List<string> stale = StaleTilePaths(AssetDatabase.LoadAssetAtPath<ZoneDefinition>(zonePath), zonePath);
-                    if (stale.Count == 0) continue;
+                string zonePath = AssetDatabase.GUIDToAssetPath(guid);
+                if (gaveUp.Contains(zonePath)) continue;
+                var zone = AssetDatabase.LoadAssetAtPath<ZoneDefinition>(zonePath);
+                if (!HasStaleTiles(zone, zonePath)) continue;
 
-                    // 먼저 구역 설정만 다시 읽힌다. 그래도 비어 있으면 그 프리팹들까지 다시 읽힌다
-                    Reimport(zonePath);
-                    if (StaleTilePaths(AssetDatabase.LoadAssetAtPath<ZoneDefinition>(zonePath), zonePath).Count > 0)
-                    {
-                        foreach (string tilePath in stale) Reimport(tilePath);
-                        Reimport(zonePath);
-                    }
-                    if (StaleTilePaths(AssetDatabase.LoadAssetAtPath<ZoneDefinition>(zonePath), zonePath).Count > 0)
-                    {
-                        gaveUp.Add(zonePath);
-                        Debug.LogWarning($"[던전 생성기] 받은 조각을 다시 읽지 못했습니다: {zonePath}. 구역 폴더를 우클릭해 Reimport 해 주세요.");
-                    }
-                    else repaired++;
+                // 값을 한 번 썼다가 그대로 다시 읽힌다. 참조가 지금 있는 프리팹으로 다시 이어진다. 파일과 저장 표시는 그대로다
+                EditorJsonUtility.FromJsonOverwrite(EditorJsonUtility.ToJson(zone), zone);
+                if (HasStaleTiles(zone, zonePath))
+                {
+                    gaveUp.Add(zonePath);
+                    Debug.LogWarning($"[던전 생성기] 받은 조각을 다시 읽지 못했습니다: {zonePath}. 구역 폴더를 우클릭해 Reimport 해 주세요.");
                 }
-            }
-            finally
-            {
-                repairing = false;
-                selfImported.Clear();
+                else repaired++;
             }
             return repaired;
         }
 
-        static void Reimport(string path)
-        {
-            selfImported.Add(path);
-            AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate);
-        }
-
         /// <summary>
-        /// 메모리에서는 비어 있는데 구역 설정 파일에는 적혀 있고 그 프리팹 파일도 있는 조각들의 경로.
+        /// 메모리에서는 비어 있는데 구역 설정 파일에는 적혀 있고 그 프리팹 파일도 있는 조각이 있는지.
         /// 저장하지 않은 변경이 있는 구역, 파일과 줄 수가 다른 구역은 보지 않는다 (메모리 쪽이 더 새것일 수 있다).
         /// </summary>
-        static List<string> StaleTilePaths(ZoneDefinition zone, string zonePath)
+        static bool HasStaleTiles(ZoneDefinition zone, string zonePath)
         {
-            var stale = new List<string>();
-            if (zone == null || zone.tiles == null) return stale;
+            if (zone == null || zone.tiles == null) return false;
             bool anyEmpty = false;
             foreach (ZoneTileEntry e in zone.tiles)
                 if (e == null || e.tile == null) { anyEmpty = true; break; }
-            if (!anyEmpty || EditorUtility.IsDirty(zone) || !File.Exists(zonePath)) return stale;
+            if (!anyEmpty || EditorUtility.IsDirty(zone) || !File.Exists(zonePath)) return false;
 
             MatchCollection rows = TileLine.Matches(File.ReadAllText(zonePath));
-            if (rows.Count != zone.tiles.Count) return stale;
+            if (rows.Count != zone.tiles.Count) return false;
             for (int i = 0; i < rows.Count; i++)
             {
                 ZoneTileEntry e = zone.tiles[i];
@@ -861,10 +842,9 @@ namespace DungeonProto.DungeonGen.EditorTools
                 Group guid = rows[i].Groups[2];
                 if (!guid.Success || !long.TryParse(rows[i].Groups[1].Value, out long fileId) || fileId == 0) continue;
                 string tilePath = AssetDatabase.GUIDToAssetPath(guid.Value);
-                if (string.IsNullOrEmpty(tilePath) || !File.Exists(tilePath)) continue; // 정말 지워진 조각
-                if (!stale.Contains(tilePath)) stale.Add(tilePath);
+                if (!string.IsNullOrEmpty(tilePath) && File.Exists(tilePath)) return true; // 정말 지워진 조각이면 파일이 없다
             }
-            return stale;
+            return false;
         }
     }
 

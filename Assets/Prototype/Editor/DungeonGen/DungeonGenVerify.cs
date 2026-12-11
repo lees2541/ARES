@@ -1383,8 +1383,9 @@ namespace DungeonProto.DungeonGen.EditorTools
                 DungeonTile pulled = zone != null && zone.tiles.Count == 1 ? zone.tiles[0].tile : null;
                 Check(pulled != null && AssetDatabase.GetAssetPath(pulled) == pulledPath,
                     "받은 조각: 받아 온 조각이 조각 표에 빈 줄 없이 뜬다");
-                Check(emptyRow == (repaired > 0), "받은 조각: 빈 줄이 남았을 때만 구역 설정을 다시 읽힌다");
-                Check(File.ReadAllText(zonePath) == pulledZoneText, "받은 조각: 구역 설정 파일의 내용은 고치지 않는다");
+                Check(emptyRow == (repaired > 0), "받은 조각: 빈 줄이 남았을 때만 구역 설정을 메모리에서 다시 읽힌다");
+                Check(File.ReadAllText(zonePath) == pulledZoneText && zone != null && !EditorUtility.IsDirty(zone),
+                    "받은 조각: 구역 설정 파일은 고치지 않고 저장할 것으로 표시하지도 않는다");
 
                 // 정말 지워진 조각의 줄은 건드리지 않는다
                 AssetDatabase.DeleteAsset(pulledPath);
