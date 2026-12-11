@@ -428,7 +428,8 @@ namespace DungeonProto.DungeonGen.EditorTools
         public static bool EditTile(DungeonTile tile, System.Func<DungeonTile, bool, bool> edit)
         {
             if (tile == null) return false;
-            if (!EditorUtility.IsPersistent(tile)) return edit(tile, true);
+            // 편집본은 저장 전의 임시 내용이라 되돌리기(Undo)를 남기지 않는다. "되돌리기" 버튼으로 통째로 버린다
+            if (!EditorUtility.IsPersistent(tile)) return edit(tile, !IsDraft(tile));
 
             string path = AssetDatabase.GetAssetPath(tile);
             GameObject contents = PrefabUtility.LoadPrefabContents(path);
@@ -443,6 +444,64 @@ namespace DungeonProto.DungeonGen.EditorTools
             {
                 PrefabUtility.UnloadPrefabContents(contents);
             }
+        }
+
+        // ───────── 편집본: 저장을 눌러야 파일에 적는 고치기 ─────────
+
+        /// <summary>지금 열려 있는 편집본의 맨 위 물체. 없으면 null. 한 번에 하나만 둔다.</summary>
+        public static GameObject DraftRoot { get; private set; }
+
+        /// <summary>tile 이 편집본(또는 그 안의 것)인지.</summary>
+        public static bool IsDraft(DungeonTile tile)
+        {
+            return tile != null && DraftRoot != null && tile.transform.root.gameObject == DraftRoot;
+        }
+
+        /// <summary>
+        /// 조각 프리팹의 편집본을 연다. 편집본은 프리팹의 내용을 따로 읽어 둔 것이라, 이것을 고쳐도 파일은 그대로다.
+        /// 고치는 함수(<see cref="MoveSocket"/> 등)에 편집본을 넘기면 저장하지 않고 편집본만 바꾼다.
+        /// <see cref="SaveDraft"/> 로 파일에 적거나 <see cref="DropDraft"/> 로 버린다. 앞서 열어 둔 편집본은 버린다.
+        /// </summary>
+        public static DungeonTile BeginDraft(DungeonTile asset)
+        {
+            DropDraft();
+            if (asset == null || !EditorUtility.IsPersistent(asset)) return null;
+            string path = AssetDatabase.GetAssetPath(asset);
+            if (string.IsNullOrEmpty(path)) return null;
+            GameObject contents = PrefabUtility.LoadPrefabContents(path);
+            var inner = contents != null ? contents.GetComponent<DungeonTile>() : null;
+            if (inner == null)
+            {
+                if (contents != null) PrefabUtility.UnloadPrefabContents(contents);
+                return null;
+            }
+            DraftRoot = contents;
+            return inner;
+        }
+
+        /// <summary>스크립트를 다시 읽은 뒤에도 남아 있는 편집본을 다시 잡는다 (관리 창이 기억해 둔 것).</summary>
+        public static void AdoptDraft(GameObject root)
+        {
+            if (root != null && root != DraftRoot) DraftRoot = root;
+        }
+
+        /// <summary>편집본을 조각 프리팹 파일에 적고 닫는다. 적지 못하면 편집본을 그대로 두고 false 를 돌려준다.</summary>
+        public static bool SaveDraft(DungeonTile asset)
+        {
+            if (DraftRoot == null || asset == null) return false;
+            string path = AssetDatabase.GetAssetPath(asset);
+            if (string.IsNullOrEmpty(path)) return false;
+            PrefabUtility.SaveAsPrefabAsset(DraftRoot, path, out bool saved);
+            if (!saved) return false;
+            DropDraft();
+            return true;
+        }
+
+        /// <summary>편집본을 버린다. 파일은 바뀌지 않는다.</summary>
+        public static void DropDraft()
+        {
+            if (DraftRoot != null) PrefabUtility.UnloadPrefabContents(DraftRoot);
+            DraftRoot = null;
         }
 
         /// <summary>설명의 최대 길이(글자). 표와 미리보기에 한두 줄로 보이는 짧은 글이다.</summary>

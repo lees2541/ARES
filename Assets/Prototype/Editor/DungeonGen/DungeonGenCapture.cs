@@ -137,6 +137,9 @@ namespace DungeonProto.DungeonGen.EditorTools
             DungeonGenWindow.Open();
             window = EditorWindow.GetWindow<DungeonGenWindow>();
             window.position = WindowRect;
+            // 사람이 없는 실행이다. 저장하지 않은 소켓 변경을 두고 떠나도 묻는 창을 띄우지 않고 버리게 한다
+            window.Unattended = true;
+            saveChecked = false;
             var so = new SerializedObject(window);
             so.FindProperty("dungeon").objectReferenceValue = dungeon;
             so.FindProperty("zone").objectReferenceValue = baseZone;
@@ -180,7 +183,7 @@ namespace DungeonProto.DungeonGen.EditorTools
                     case -1: WarmUp(); break;
                     case 0: Shot(window, "window_1_zones.png", 0); BeginDrag(); break;
                     case 1: Shot(window, "window_7_drag.png", 0); EndDrag(); break;
-                    case 2: Shot(window, "window_8_dragged.png", 0); SetTab(1); break;
+                    case 2: Shot(window, "window_8_dragged.png", 0); SaveDragged(); SetTab(1); break;
                     case 3: Shot(window, "window_2_sockets.png", 1); ShowSocketGroup(); break;
                     case 4: Shot(window, "window_13_socket_groups.png", 1); GroupCheck(); SetTab(4); break;
                     case 5: Shot(window, "window_6_import.png", 4); ShowTempPreview(); break;
@@ -197,7 +200,21 @@ namespace DungeonProto.DungeonGen.EditorTools
                     case 12: Shot(popup, "window_3_create.png"); popup.Close(); ShowMall(); break;
                     case 13: if (mallShown) Shot(window, "window_4_mall.png", 0); ShowTempTile(3); break;
                     case 14: ClickCheck(); break;
-                    case 15: Shot(window, "window_12_socket_edit.png", 0); DoubleClickCheck(); break;
+                    case 15:
+                        // 두 번에 나눠 한다: 그림을 찍고 저장과 되돌리기를 본 뒤, 다음 차례에 다른 조각으로 떠난 결과를 본다
+                        if (!saveChecked)
+                        {
+                            Shot(window, "window_12_socket_edit.png", 0);
+                            SaveCheck();
+                            saveChecked = true;
+                            step--;
+                        }
+                        else
+                        {
+                            LeaveCheck();
+                            DoubleClickCheck();
+                        }
+                        break;
                     case 16: ShowProperties(false); break;
                     case 17: Shot(window, "window_14_tile_properties.png", 0); ShowLowerProperties(); break;
                     case 18: Shot(window, "window_16_tile_properties_lower.png", 0); ShowProperties(true); break;
@@ -536,27 +553,54 @@ namespace DungeonProto.DungeonGen.EditorTools
                         ("right click on an empty place adds the last socket type", 1, last, before + 1),
                         ("left click on the last type removes the socket", 0, "없음", before),
                     };
+                    // 그림에서 고친 것은 편집본에 들어간다. 창이 보여 주는 조각(ShownTile)에서 읽고, 프리팹 파일은 그대로인지 따로 본다
+                    bool fileKept = true;
                     foreach (var step in steps)
                     {
                         Click(at, step.button);
-                        string got = TypeAt(tile, edge, along);
-                        int count = tile.Sockets.Length;
+                        DungeonTile shown = window.ShownTile;
+                        string got = TypeAt(shown, edge, along);
+                        int count = shown.Sockets.Length;
                         bool ok = got == step.expect && count == step.count;
+                        fileKept &= tile.Sockets.Length == before && TypeAt(tile, edge, along) == "없음";
                         lines.AppendLine((ok ? "OK    " : "FAIL  ") + step.what + $"  ({edge} {along:0.##} m: {got}, sockets {count})");
                     }
+                    lines.AppendLine((fileKept ? "OK    " : "FAIL  ") + "clicks in the tile picture do not change the prefab file (Save was not pressed)");
 
-                    // 선택하지 않은 소켓은 처음 누를 때 선택만 한다 (유형이 바뀌지 않는다)
+                    // 선택하지 않은 소켓은 끌어도 옮겨지지 않고, 처음 누를 때 선택만 하며 그 소켓의 정보가 나온다
                     if (window.SocketPointsInWindow.Length > 0)
                     {
-                        string was = tile.Sockets[0].type.Label;
+                        window.SelectSocket(tile, -1);
+                        DungeonTile shown = window.ShownTile;
+                        string placeWas = PlaceOf(shown, 0);
+                        Vector2 from = window.SocketPointsInWindow[0];
+                        Send(EventType.MouseDown, from);
+                        Send(EventType.MouseDrag, from + new Vector2(18f, 0f));
+                        Send(EventType.MouseUp, from + new Vector2(18f, 0f));
+                        bool stayed = PlaceOf(window.ShownTile, 0) == placeWas;
+                        lines.AppendLine((stayed ? "OK    " : "FAIL  ") + "dragging a socket that is not selected does not move it (it only selects it)");
+
+                        window.SelectSocket(tile, -1);
+                        shown = window.ShownTile;
+                        string was = shown.Sockets[0].type.Label;
                         Click(window.SocketPointsInWindow[0], 0);
-                        bool kept = tile.Sockets.Length == before && tile.Sockets[0].type.Label == was;
+                        shown = window.ShownTile;
+                        bool kept = shown.Sockets.Length == before && shown.Sockets[0].type.Label == was;
                         lines.AppendLine((kept ? "OK    " : "FAIL  ") + "the first click on an unselected socket only selects it");
+                        string info = window.SocketInfoPlace ?? "";
+                        bool described = info.Contains("변의") && info.Contains("%");
+                        lines.AppendLine((described ? "OK    " : "FAIL  ") + "the clicked socket's information shows its place and the ratio along the side"
+                            + $"  (\"{info}\")");
                     }
 
-                    // 화면 그림에 담을 모습: 빈 자리에 소켓 하나를 더해 선택해 둔다
+                    // 화면 그림에 담을 모습: 빈 자리에 소켓 하나를 더해 선택해 둔다 (저장 전)
                     Click(at, 0);
-                    lines.AppendLine($"      left for the picture: {TypeAt(tile, edge, along)} at {edge} {along:0.##} m, sockets {tile.Sockets.Length}");
+                    clickEdge = edge;
+                    clickAlong = along;
+                    clickAt = at;
+                    clickBefore = before;
+                    lines.AppendLine($"      left for the picture: {TypeAt(window.ShownTile, edge, along)} at {edge} {along:0.##} m, sockets {window.ShownTile.Sockets.Length}"
+                        + $", unsaved {window.HasUnsavedSocketEdits}, in the file {tile.Sockets.Length}");
                 }
             }
             catch (System.Exception e)
@@ -565,6 +609,79 @@ namespace DungeonProto.DungeonGen.EditorTools
             }
             File.WriteAllText("Logs/DungeonGen/clickcheck.txt", lines.ToString());
             window.Repaint();
+        }
+
+        static bool saveChecked;
+        static TileEdge clickEdge;
+        static float clickAlong;
+        static Vector2 clickAt;
+        static int clickBefore;
+
+        /// <summary>
+        /// 저장 줄: "저장"을 눌러야 프리팹 파일에 적히고, "되돌리기"는 저장하지 않은 것을 버린다.
+        /// 끝에 저장하지 않은 변경을 둔 채 다른 조각을 골라 둔다. 그 결과는 다음 차례에 <see cref="LeaveCheck"/> 가 본다.
+        /// </summary>
+        static void SaveCheck()
+        {
+            var lines = new System.Text.StringBuilder();
+            try
+            {
+                DungeonTile tile = baseZone.tiles[3].tile;
+                string path = AssetDatabase.GetAssetPath(tile);
+                bool waiting = window.HasUnsavedSocketEdits && tile.Sockets.Length == clickBefore;
+                bool saved = window.SaveSocketEdits();
+                tile = AssetDatabase.LoadAssetAtPath<DungeonTile>(path);
+                string added = TypeAt(tile, clickEdge, clickAlong);
+                bool written = waiting && saved && !window.HasUnsavedSocketEdits && tile.Sockets.Length == clickBefore + 1 && added != "없음";
+                lines.AppendLine((written ? "OK    " : "FAIL  ") + "the added socket is written to the prefab file only when Save is pressed"
+                    + $"  (unsaved before {waiting}, saved {saved}, in the file {tile.Sockets.Length}: {added})");
+
+                // 저장한 소켓(선택된 채다)을 눌러 다음 소켓으로 바꾼 뒤 되돌린다
+                Click(clickAt, 0);
+                string changed = TypeAt(window.ShownTile, clickEdge, clickAlong);
+                bool dirty = window.HasUnsavedSocketEdits && changed != added;
+                window.DiscardSocketEdits();
+                bool reverted = dirty && !window.HasUnsavedSocketEdits && TypeAt(window.ShownTile, clickEdge, clickAlong) == added
+                    && TypeAt(AssetDatabase.LoadAssetAtPath<DungeonTile>(path), clickEdge, clickAlong) == added;
+                lines.AppendLine((reverted ? "OK    " : "FAIL  ") + "Revert discards the unsaved socket change and shows the saved tile again"
+                    + $"  (changed to {changed}, back to {TypeAt(window.ShownTile, clickEdge, clickAlong)})");
+
+                // 저장하지 않은 변경을 둔 채 다른 조각을 고른다. 사람이 있으면 저장할지 묻고, 이 실행(Unattended)에서는 버린다.
+                // 되돌린 뒤에도 그 소켓이 선택된 채라서, 한 번 더 누르면 다음 소켓으로 바뀐다
+                Click(clickAt, 0);
+                leaveDirty = window.HasUnsavedSocketEdits;
+                leaveType = added;
+                ShowTempTile(2);
+            }
+            catch (System.Exception e)
+            {
+                lines.AppendLine("FAIL  the save check stopped: " + e.GetType().Name + ": " + e.Message);
+            }
+            File.AppendAllText("Logs/DungeonGen/clickcheck.txt", lines.ToString());
+            window.Repaint();
+        }
+
+        static bool leaveDirty;
+        static string leaveType;
+
+        /// <summary>저장하지 않은 소켓 변경을 둔 채 다른 조각으로 갔을 때: 편집본이 닫히고(이 실행에서는 버림) 프리팹 파일은 저장한 모습 그대로다.</summary>
+        static void LeaveCheck()
+        {
+            string line;
+            try
+            {
+                DungeonTile tile = baseZone.tiles[3].tile;
+                string now = TypeAt(tile, clickEdge, clickAlong);
+                bool closed = leaveDirty && !window.HasUnsavedSocketEdits && TileFactory.DraftRoot == null && now == leaveType;
+                line = (closed ? "OK    " : "FAIL  ") + "leaving a tile with unsaved socket changes closes the draft (unattended: discarded, the file keeps the saved socket)"
+                    + $"  (unsaved before leaving {leaveDirty}, after {window.HasUnsavedSocketEdits}, in the file {now})\n";
+            }
+            catch (System.Exception e)
+            {
+                line = "FAIL  the leave check stopped: " + e.GetType().Name + ": " + e.Message + "\n";
+            }
+            File.AppendAllText("Logs/DungeonGen/clickcheck.txt", line);
+            ShowTempTile(3);
         }
 
         static void DoubleClickCheck()
@@ -605,20 +722,47 @@ namespace DungeonProto.DungeonGen.EditorTools
             dragFrom = window.SocketPointsInWindow[0];
             Send(EventType.MouseDown, dragFrom);
             Send(EventType.MouseDrag, dragFrom + new Vector2(18f, 0f));
+            string first = window.DiagramCaption ?? "";
             Send(EventType.MouseDrag, dragFrom + new Vector2(36f, 3f));
+            dragCaption = window.DiagramCaption ?? "";
+            dragCaptionMoved = first != dragCaption;
             window.Repaint();
         }
+
+        static string dragCaption = "";
+        static bool dragCaptionMoved;
 
         static void EndDrag()
         {
             if (dragBefore == null || window.SocketPointsInWindow.Length == 0) return;
             Send(EventType.MouseUp, dragFrom + new Vector2(36f, 3f));
             DungeonTile tile = baseZone.tiles[2].tile;
-            string after = PlaceOf(tile, 0);
+            // 끈 것은 편집본에 들어간다. 창이 보여 주는 조각에서 읽고, 프리팹 파일은 "저장" 전까지 그대로인지 본다
+            string after = PlaceOf(window.ShownTile, 0);
             bool moved = after != dragBefore && after.Contains("South") && !after.Contains("not on a wall");
+            string line = dragCaption.Split('\n')[0];
+            bool ratio = line.Contains("변의") && line.Contains("%") && dragCaptionMoved;
+            bool fileKept = window.HasUnsavedSocketEdits && PlaceOf(tile, 0) == dragBefore;
+            dragAfter = after;
             File.WriteAllText("Logs/DungeonGen/dragcheck.txt",
-                (moved ? "OK    " : "FAIL  ") + "dragging a socket in the preview moves it along the wall\n  before: " + dragBefore + "\n  after:  " + after + "\n");
+                (moved ? "OK    " : "FAIL  ") + "dragging the selected socket in the tile picture moves it along the wall\n  before: " + dragBefore + "\n  after:  " + after + "\n"
+                + (ratio ? "OK    " : "FAIL  ") + "while dragging, the caption follows the mouse with the place and the ratio along the side\n  caption: " + line + "\n"
+                + (fileKept ? "OK    " : "FAIL  ") + "the prefab file is not changed until Save is pressed\n  in the file: " + PlaceOf(tile, 0) + "\n");
             window.Repaint();
+        }
+
+        static string dragAfter;
+
+        /// <summary>끌어 옮긴 소켓을 "저장"으로 프리팹 파일에 적는다 (저장 전의 모습을 그림으로 찍은 뒤에 부른다).</summary>
+        static void SaveDragged()
+        {
+            if (dragAfter == null) return;
+            bool saved = window.SaveSocketEdits();
+            DungeonTile tile = baseZone.tiles[2].tile;
+            string inFile = PlaceOf(tile, 0);
+            bool written = saved && !window.HasUnsavedSocketEdits && inFile == dragAfter;
+            File.AppendAllText("Logs/DungeonGen/dragcheck.txt",
+                (written ? "OK    " : "FAIL  ") + "Save writes the moved socket to the prefab file\n  in the file: " + inFile + "\n");
         }
 
         /// <summary>실제 데이터(복합 쇼핑몰)가 있으면 그것을 고른 모습도 찍는다.</summary>

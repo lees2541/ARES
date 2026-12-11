@@ -1281,6 +1281,48 @@ namespace DungeonProto.DungeonGen.EditorTools
                 Check(refused && tile.Sockets.Length == count, "소켓 고치기: 씬에 놓은 조각에서는 소켓을 더하거나 지우거나 바꾸지 않는다");
             }
             finally { Object.DestroyImmediate(placed); }
+
+            DraftTests(s, Reload(room, path), path, door);
+        }
+
+        /// <summary>
+        /// 편집본: 저장을 눌러야 파일에 적는 소켓 고치기. 관리 창의 조각 그림과 "저장", "되돌리기"가 쓰는 길이다 (PM 2026-12-12).
+        /// 편집본을 고치는 동안 프리팹 파일이 그대로인지, 버리면 그대로 남는지, 저장하면 적히는지 본다.
+        /// </summary>
+        static void DraftTests(DungeonGenSettings s, DungeonTile room, string path, SocketType door)
+        {
+            int count = room.Sockets.Length;
+            string fileBefore = File.ReadAllText(path);
+            try
+            {
+                DungeonTile draft = TileFactory.BeginDraft(room);
+                Check(draft != null && draft != room && TileFactory.IsDraft(draft) && !TileFactory.IsDraft(room) && draft.Sockets.Length == count,
+                    "편집본: 조각 프리팹의 내용을 따로 열고, 소켓 수가 파일과 같다");
+                if (draft == null) return;
+                int added = TileFactory.AddSocketAt(draft, door, TileEdge.East, 8f, 0);
+                Check(added >= 0 && draft.Sockets.Length == count + 1 && At(s, draft, added, TileEdge.East, 8f, 0), "편집본: 편집본에 소켓을 더한다");
+                Check(Reload(room, path).Sockets.Length == count && File.ReadAllText(path) == fileBefore,
+                    "편집본: 저장하기 전에는 프리팹 파일이 바뀌지 않는다");
+                TileFactory.DropDraft();
+                room = Reload(room, path);
+                Check(TileFactory.DraftRoot == null && room.Sockets.Length == count && File.ReadAllText(path) == fileBefore,
+                    "편집본: 버리면 프리팹 파일은 그대로다 (되돌리기)");
+
+                draft = TileFactory.BeginDraft(room);
+                added = draft != null ? TileFactory.AddSocketAt(draft, door, TileEdge.East, 8f, 0) : -1;
+                bool moved = added >= 0 && TileFactory.MoveSocket(draft, added, TileEdge.East, 4f + door.width, 0);
+                Check(moved && Reload(room, path).Sockets.Length == count && File.ReadAllText(path) == fileBefore,
+                    "편집본: 더하고 옮기는 동안에도 프리팹 파일은 그대로다");
+                bool saved = TileFactory.SaveDraft(Reload(room, path));
+                room = Reload(room, path);
+                Check(saved && TileFactory.DraftRoot == null && room.Sockets.Length == count + 1 && added >= 0 && At(s, room, added, TileEdge.East, 4f + door.width, 0),
+                    "편집본: 저장하면 더하고 옮긴 소켓이 프리팹 파일에 적힌다");
+                Check(added >= 0 && room.Sockets.Length > added && PrefabUtility.GetCorrespondingObjectFromSource(room.Sockets[added].gameObject) == door.socketPrefab,
+                    "편집본: 저장한 소켓은 소켓 프리팹과 이어져 있다");
+                Check(!TileValidator.Validate(room).Exists(i => i.level == IssueLevel.Error), "편집본: 저장한 뒤 오류가 없다");
+                if (added >= 0 && room.Sockets.Length == count + 1) TileFactory.RemoveSocket(room, added);
+            }
+            finally { TileFactory.DropDraft(); }
         }
 
         /// <summary>
