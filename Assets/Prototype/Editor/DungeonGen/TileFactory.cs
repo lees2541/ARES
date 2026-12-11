@@ -47,6 +47,21 @@ namespace DungeonProto.DungeonGen.EditorTools
         public string description;
         public List<SocketSlot> sockets = new List<SocketSlot>();
         public bool ceiling;
+        /// <summary>조각이 차지하는 층 수. 0 이면 소켓이 놓인 가장 높은 층에 맞춘다.</summary>
+        public int levels;
+    }
+
+    /// <summary>겉 크기를 바꾼 결과.</summary>
+    public struct ResizeResult
+    {
+        /// <summary>바뀐 것이 있는지.</summary>
+        public bool changed;
+        /// <summary>새 테두리의 벽으로 따라 옮긴 소켓 수 (북쪽과 동쪽 벽의 소켓).</summary>
+        public int movedSockets;
+        /// <summary>새 테두리에 들어가지 않아 제자리에 남은 소켓 수. 옮기거나 지워야 한다.</summary>
+        public int strandedSockets;
+        /// <summary>툴이 만든 바닥, 천장, 벽을 새 크기로 다시 만들었는지.</summary>
+        public bool rebuilt;
     }
 
     /// <summary>기존 프리팹을 조각으로 등록할 때, 원본을 겉 크기의 어디에 맞출지.</summary>
@@ -279,12 +294,13 @@ namespace DungeonProto.DungeonGen.EditorTools
             var root = new GameObject(name);
             try
             {
-                FillTileComponent(root.AddComponent<DungeonTile>(), s, o.zone, o.kind, o.footprint, o.displayName, o.description);
-
-                Vector2 size = new Vector2(o.footprint.x * s.cellSize, o.footprint.y * s.cellSize);
                 int topLevel = 0;
                 foreach (SocketSlot slot in o.sockets) topLevel = Mathf.Max(topLevel, slot.level);
-                float height = topLevel * s.levelHeight + s.wallHeight;
+                int levels = Mathf.Clamp(Mathf.Max(o.levels, topLevel + 1), 1, MaxLevels);
+                FillTileComponent(root.AddComponent<DungeonTile>(), s, o.zone, o.kind, o.footprint, o.displayName, o.description, levels);
+
+                Vector2 size = new Vector2(o.footprint.x * s.cellSize, o.footprint.y * s.cellSize);
+                float height = WallTop(s, levels);
 
                 Transform geometry = NewChild(root.transform, GeometryName);
                 AddBox(geometry, "Floor", new Vector3(size.x * 0.5f, -s.floorThickness * 0.5f, size.y * 0.5f),
@@ -293,7 +309,7 @@ namespace DungeonProto.DungeonGen.EditorTools
                 BuildWalls(NewChild(geometry, WallsName), o.footprint, openings, s, height);
                 BuildLandings(geometry, o.footprint, openings, s);
                 if (o.ceiling)
-                    AddBox(geometry, CeilingName, new Vector3(size.x * 0.5f, height - s.floorThickness * 0.5f, size.y * 0.5f),
+                    AddBox(geometry, CeilingName, new Vector3(size.x * 0.5f, CeilingCenterY(s, height), size.y * 0.5f),
                         new Vector3(size.x, s.floorThickness, size.y), s.wallMaterial);
 
                 AddSockets(root.transform, o.footprint, o.sockets, s);
@@ -344,7 +360,8 @@ namespace DungeonProto.DungeonGen.EditorTools
             var root = new GameObject(name);
             try
             {
-                FillTileComponent(root.AddComponent<DungeonTile>(), s, o.zone, o.kind, o.footprint, o.displayName, o.description);
+                var made = root.AddComponent<DungeonTile>();
+                FillTileComponent(made, s, o.zone, o.kind, o.footprint, o.displayName, o.description, 1);
                 Vector2 size = new Vector2(o.footprint.x * s.cellSize, o.footprint.y * s.cellSize);
 
                 Transform geometry = NewChild(root.transform, GeometryName);
@@ -370,6 +387,8 @@ namespace DungeonProto.DungeonGen.EditorTools
                 AddSockets(root.transform, o.footprint, o.sockets, s);
                 if (o.kind == TileKind.Start && root.GetComponentInChildren<SpawnMarker>(true) == null)
                     AddPlayerStart(root.transform, size);
+                // 층 수는 원본의 높이와 소켓이 놓인 층에서 잰다
+                made.levels = MeasureLevels(made, s);
 
                 return SaveTile(root, o.zone, name);
             }
@@ -502,6 +521,7 @@ namespace DungeonProto.DungeonGen.EditorTools
                 TileSocket socket = sockets[index];
                 Vector2 size = new Vector2(t.footprint.x * s.cellSize, t.footprint.y * s.cellSize);
                 along = SnapAlong(along, socket.type.width, EdgeLength(edge, size), s.SocketUnit, s.wallThickness);
+                if (!LevelInRange(t, level)) return false; // 조각의 층 수 밖
                 if (OverlapsOther(t, index, edge, along, level, socket.type.width)) return false;
                 Place(t, socket, edge, along, level, s, undo, "소켓 옮기기");
                 return true;
@@ -520,7 +540,7 @@ namespace DungeonProto.DungeonGen.EditorTools
             EditTile(tile, (t, undo) =>
             {
                 DungeonGenSettings s = SettingsOf(t);
-                if (s == null || !FindFreeAlong(t, type, edge, level, s, out float along)) return false;
+                if (s == null || !LevelInRange(t, level) || !FindFreeAlong(t, type, edge, level, s, out float along)) return false;
                 // 새 소켓을 먼저 만든 뒤에 목록을 읽는다 (한 줄에 쓰면 목록이 먼저 읽혀 새 소켓이 빠진다)
                 TileSocket made = NewSocket(t, type, edge, along, level, s, undo, null, -1);
                 added = System.Array.IndexOf(t.Sockets, made);
@@ -541,7 +561,7 @@ namespace DungeonProto.DungeonGen.EditorTools
             EditTile(tile, (t, undo) =>
             {
                 DungeonGenSettings s = SettingsOf(t);
-                if (s == null) return false;
+                if (s == null || !LevelInRange(t, level)) return false;
                 Vector2 size = new Vector2(t.footprint.x * s.cellSize, t.footprint.y * s.cellSize);
                 along = SnapAlong(along, type.width, EdgeLength(edge, size), s.SocketUnit, s.wallThickness);
                 if (OverlapsOther(t, -1, edge, along, level, type.width)) return false;
@@ -603,18 +623,27 @@ namespace DungeonProto.DungeonGen.EditorTools
                 if (OverlapsOther(t, index, edge, along, level, type.width)) return false;
 
                 string keepName = AutoNamed.IsMatch(old.name) ? null : old.name;
+                // 소켓마다 정한 값은 새 소켓으로 옮긴다. 역할(연결, 출입구, 겸용)은 소켓 유형이 정하므로 옮길 것이 없다
                 GameObject keepBlocker = old.blockerOverride;
+                bool keepOverride = old.overrideChance, keepRequired = old.required;
+                float keepChance = old.chance;
+                SocketUse keepUse = old.use;
+                var keepLinked = new List<GameObject>(old.showWhenLinked ?? new List<GameObject>());
+                var keepBlocked = new List<GameObject>(old.showWhenBlocked ?? new List<GameObject>());
                 Transform parent = old.transform.parent;
                 int sibling = old.transform.GetSiblingIndex();
                 DestroySocket(old, undo, "소켓 유형 바꾸기");
                 TileSocket made = NewSocket(t, type, edge, along, level, s, undo, parent, sibling);
                 if (keepName != null) made.name = keepName;
-                if (keepBlocker != null)
-                {
-                    made.blockerOverride = keepBlocker;
-                    // 소켓은 소켓 프리팹의 인스턴스다. 바꾼 값을 알려 두지 않으면 저장할 때 빠진다
-                    if (PrefabUtility.IsPartOfPrefabInstance(made)) PrefabUtility.RecordPrefabInstancePropertyModifications(made);
-                }
+                made.blockerOverride = keepBlocker;
+                made.overrideChance = keepOverride;
+                made.chance = keepChance;
+                made.required = keepRequired;
+                made.use = keepUse;
+                made.showWhenLinked = keepLinked;
+                made.showWhenBlocked = keepBlocked;
+                // 소켓은 소켓 프리팹의 인스턴스다. 바꾼 값을 알려 두지 않으면 저장할 때 빠진다
+                if (PrefabUtility.IsPartOfPrefabInstance(made)) PrefabUtility.RecordPrefabInstancePropertyModifications(made);
                 return true;
             });
         }
@@ -736,17 +765,19 @@ namespace DungeonProto.DungeonGen.EditorTools
         public static bool RebuildWalls(DungeonTile tile)
         {
             if (!CanRebuildWalls(tile)) return false;
-            return EditTile(tile, (t, undo) =>
+            return EditTile(tile, (t, undo) => RebuildWallsCore(t, SettingsOf(t), undo));
+        }
+
+        /// <summary>열어 둔 조각의 둘레 벽, 발판, 천장을 지금의 겉 크기, 층 수, 소켓 자리에 맞춰 다시 만든다.</summary>
+        static bool RebuildWallsCore(DungeonTile t, DungeonGenSettings s, bool undo)
+        {
             {
-                DungeonGenSettings s = SettingsOf(t);
                 Transform geometry = t.transform.Find(GeometryName);
                 Transform walls = geometry != null ? geometry.Find(WallsName) : null;
                 if (s == null || walls == null) return false;
 
                 List<WallOpening> openings = ReadOpenings(t, s);
-                int topLevel = 0;
-                foreach (WallOpening o in openings) topLevel = Mathf.Max(topLevel, o.level);
-                float height = topLevel * s.levelHeight + s.wallHeight;
+                float height = WallTop(s, LevelsOf(t, s));
 
                 var old = new List<GameObject>();
                 foreach (Transform child in walls) old.Add(child.gameObject);
@@ -771,7 +802,7 @@ namespace DungeonProto.DungeonGen.EditorTools
                 if (ceiling != null)
                 {
                     Vector3 p = ceiling.localPosition;
-                    float y = height - s.floorThickness * 0.5f;
+                    float y = CeilingCenterY(s, height);
                     if (Mathf.Abs(p.y - y) > 0.001f)
                     {
                         if (undo) Undo.RecordObject(ceiling, "벽 다시 만들기");
@@ -779,7 +810,333 @@ namespace DungeonProto.DungeonGen.EditorTools
                     }
                 }
                 return true;
+            }
+        }
+
+        // ───────── 층 수, 겉 크기, 형식 ─────────
+
+        /// <summary>소켓을 놓을 수 있는 층인지: 0(바닥)부터 조각의 층 수 바로 아래까지. 옛 형식의 조각은 층 수가 없어 위쪽을 막지 않는다.</summary>
+        public static bool LevelInRange(DungeonTile tile, int level)
+            => level >= 0 && tile != null && (tile.IsOldFormat || level < Mathf.Max(1, tile.levels));
+
+        /// <summary>조각 하나가 가질 수 있는 층 수의 최대.</summary>
+        public const int MaxLevels = 8;
+
+        /// <summary>겉 크기 한 변의 최대(칸).</summary>
+        public const int MaxFootprint = 16;
+
+        /// <summary>층 수가 levels 인 조각에서 툴이 만드는 벽의 윗면 높이(m). 조각의 내용은 이 높이를 넘지 않는다.</summary>
+        public static float WallTop(DungeonGenSettings s, int levels)
+        {
+            return (Mathf.Max(1, levels) - 1) * s.levelHeight + Mathf.Min(s.wallHeight, s.levelHeight);
+        }
+
+        /// <summary>
+        /// 툴이 만드는 천장 판의 가운데 높이. 위에 다른 조각이 쌓이면 그 조각의 바닥 판이 벽의 윗면 바로 아래에 오므로,
+        /// 천장 판은 그 바닥 판의 바로 아래에서 끝나게 둔다 (같은 자리에 두 판이 겹쳐 깜빡이지 않게).
+        /// </summary>
+        static float CeilingCenterY(DungeonGenSettings s, float wallTop) => wallTop - s.floorThickness * 1.5f;
+
+        /// <summary>소켓이 놓인 가장 높은 층 (0이 바닥). 소켓이 없으면 0.</summary>
+        public static int TopSocketLevel(DungeonTile tile, DungeonGenSettings s)
+        {
+            float levelHeight = s != null ? s.levelHeight : 4f;
+            int top = 0;
+            foreach (TileSocket socket in tile.Sockets)
+                top = Mathf.Max(top, Mathf.RoundToInt(tile.transform.InverseTransformPoint(socket.transform.position).y / levelHeight));
+            return top;
+        }
+
+        /// <summary>
+        /// 조각이 차지하는 층 수. 새 형식의 조각은 적어 둔 값, 옛 형식의 조각은 소켓이 놓인 가장 높은 층에서 센다
+        /// (옛 형식에는 층 수가 없었다).
+        /// </summary>
+        public static int LevelsOf(DungeonTile tile, DungeonGenSettings s = null)
+        {
+            if (tile == null) return 1;
+            int bySockets = TopSocketLevel(tile, s ?? SettingsOf(tile)) + 1;
+            return tile.IsOldFormat ? bySockets : Mathf.Max(1, tile.levels);
+        }
+
+        /// <summary>조각의 내용과 소켓에서 층 수를 잰다: 소켓이 놓인 가장 높은 층과 내용의 높이를 모두 담는 가장 작은 층 수.</summary>
+        public static int MeasureLevels(DungeonTile tile, DungeonGenSettings s)
+        {
+            if (s == null) return 1;
+            int levels = TopSocketLevel(tile, s) + 1;
+            if (TileValidator.TryContentBounds(tile.transform, out Bounds b))
+                levels = Mathf.Max(levels, Mathf.CeilToInt((b.max.y - 0.02f) / s.levelHeight));
+            return Mathf.Clamp(levels, 1, MaxLevels);
+        }
+
+        /// <summary>
+        /// 조각 한 가지 값을 고친다. apply 가 조각의 값을 바꾼다. 열려 있는 조각은 되돌리기(Undo)와 함께, 프리팹 에셋은 저장까지 한다.
+        /// 옛 형식의 조각은 고치지 않는다 (먼저 <see cref="UpgradeFormat"/> 으로 옮긴다).
+        /// </summary>
+        public static bool SetValues(DungeonTile tile, string undoName, System.Action<DungeonTile> apply)
+        {
+            if (tile == null || tile.IsOldFormat || apply == null) return false;
+            return EditTile(tile, (t, undo) =>
+            {
+                if (undo) Undo.RecordObject(t, undoName);
+                apply(t);
+                CleanValues(t);
+                if (undo) EditorUtility.SetDirty(t);
+                return true;
             });
+        }
+
+        /// <summary>값을 저장할 수 있는 범위로 다듬는다. 최소가 최대보다 큰 것 같은 어긋남은 그대로 두고 검사가 알린다.</summary>
+        static void CleanValues(DungeonTile t)
+        {
+            t.levels = Mathf.Clamp(t.levels, 1, MaxLevels);
+            t.chance = Mathf.Max(0f, t.chance);
+            t.minCount = Mathf.Max(0, t.minCount);
+            t.maxCount = Mathf.Max(0, t.maxCount);
+            t.minDistanceFromStart = Mathf.Max(0, t.minDistanceFromStart);
+            t.maxDistanceFromStart = Mathf.Max(0, t.maxDistanceFromStart);
+            t.minOpenSockets = Mathf.Max(0, t.minOpenSockets);
+            t.maxOpenSockets = Mathf.Max(0, t.maxOpenSockets);
+            t.minEntranceLinks = Mathf.Max(0, t.minEntranceLinks);
+            t.maxEntranceLinks = Mathf.Max(0, t.maxEntranceLinks);
+            t.displayName = (t.displayName ?? "").Trim();
+            t.tags = CleanTags(t.tags);
+        }
+
+        /// <summary>이름표를 다듬는다: 앞뒤 빈칸을 떼고, 빈 것과 겹치는 것(대소문자 무시)을 뺀다.</summary>
+        public static List<string> CleanTags(IEnumerable<string> tags)
+        {
+            var list = new List<string>();
+            if (tags == null) return list;
+            foreach (string raw in tags)
+            {
+                string tag = (raw ?? "").Trim();
+                if (tag.Length == 0) continue;
+                if (list.Exists(x => string.Equals(x, tag, System.StringComparison.OrdinalIgnoreCase))) continue;
+                list.Add(tag);
+            }
+            return list;
+        }
+
+        /// <summary>쉼표로 나눠 적은 이름표를 목록으로 바꾼다.</summary>
+        public static List<string> ParseTags(string text) => CleanTags((text ?? "").Split(',', ';', '\n'));
+
+        /// <summary>
+        /// index 번째 소켓(<see cref="DungeonTile.Sockets"/> 의 순서)의 값을 고친다 (역할, 확률, 필수 연결 등. 자리와 유형은 따로 고친다).
+        /// 조각이 품은 다른 프리팹 안의 소켓은 그 프리팹에서 고친다.
+        /// </summary>
+        public static bool SetSocketValues(DungeonTile tile, int index, string undoName, System.Action<DungeonTile, TileSocket> apply)
+        {
+            if (tile == null || apply == null) return false;
+            return EditTile(tile, (t, undo) =>
+            {
+                TileSocket[] sockets = t.Sockets;
+                if (index < 0 || index >= sockets.Length || !IsOwnSocket(t, sockets[index])) return false;
+                TileSocket socket = sockets[index];
+                if (undo) Undo.RecordObject(socket, undoName);
+                apply(t, socket);
+                socket.chance = Mathf.Max(0f, socket.chance);
+                socket.showWhenLinked = CleanObjects(t, socket.showWhenLinked);
+                socket.showWhenBlocked = CleanObjects(t, socket.showWhenBlocked);
+                if (undo) EditorUtility.SetDirty(socket);
+                // 소켓은 소켓 프리팹의 인스턴스다. 바꾼 값을 알려 두지 않으면 저장할 때 빠진다
+                if (PrefabUtility.IsPartOfPrefabInstance(socket)) PrefabUtility.RecordPrefabInstancePropertyModifications(socket);
+                return true;
+            });
+        }
+
+        /// <summary>빈 것, 겹치는 것, 조각 밖의 물체를 뺀다.</summary>
+        static List<GameObject> CleanObjects(DungeonTile tile, List<GameObject> objects)
+        {
+            var list = new List<GameObject>();
+            if (objects == null) return list;
+            foreach (GameObject go in objects)
+                if (go != null && go != tile.gameObject && go.transform.IsChildOf(tile.transform) && !list.Contains(go)) list.Add(go);
+            return list;
+        }
+
+        /// <summary>조각 안의 물체를 가리키는 경로 (조각의 가장 위 오브젝트 기준). 조각 밖이면 null.</summary>
+        public static string PathInTile(DungeonTile tile, Transform target)
+        {
+            if (tile == null || target == null || target == tile.transform || !target.IsChildOf(tile.transform)) return null;
+            string path = target.name;
+            for (Transform p = target.parent; p != null && p != tile.transform; p = p.parent) path = p.name + "/" + path;
+            return path;
+        }
+
+        /// <summary>
+        /// 소켓의 상태에 따라 켤 수 있는 조각 안의 물체들의 경로. 소켓과 그 아래, 툴이 만든 벽의 낱장은 뺀다.
+        /// 깊이 3 까지만 본다 (조각이 품은 프리팹의 안쪽까지 다 늘어놓지 않게).
+        /// </summary>
+        public static List<string> ToggleCandidates(DungeonTile tile)
+        {
+            var list = new List<string>();
+            if (tile != null) CollectCandidates(tile, tile.transform, 0, list);
+            return list;
+        }
+
+        static void CollectCandidates(DungeonTile tile, Transform parent, int depth, List<string> list)
+        {
+            foreach (Transform child in parent)
+            {
+                if (depth == 0 && (child.name == SocketsName || child.name == MarkersName)) continue;
+                if (child.GetComponent<TileSocket>() != null) continue;
+                bool toolWalls = depth == 1 && parent.name == GeometryName && child.name == WallsName;
+                if (depth > 0 || child.name != GeometryName) list.Add(PathInTile(tile, child));
+                if (depth < 2 && !toolWalls) CollectCandidates(tile, child, depth + 1, list);
+            }
+        }
+
+        /// <summary>
+        /// 조각의 층 수를 바꾼다. 툴이 만든 둘레 벽이 있으면 새 높이로 다시 만들고 천장을 옮긴다 (그 벽을 손으로 고친 것은 사라진다).
+        /// 소켓이 놓인 층보다 작게는 줄이지 못한다 (error 에 까닭을 적는다).
+        /// </summary>
+        public static bool SetLevels(DungeonTile tile, int levels, out string error)
+        {
+            error = null;
+            if (tile == null) return false;
+            if (tile.IsOldFormat) { error = "옛 형식의 조각입니다. 먼저 조각 형식을 갱신하세요."; return false; }
+            levels = Mathf.Clamp(levels, 1, MaxLevels);
+            int top = TopSocketLevel(tile, SettingsOf(tile));
+            if (levels < top + 1)
+            {
+                error = $"층 {top}에 소켓이 있어 {levels}층으로 줄일 수 없습니다. 소켓을 먼저 아래층으로 옮기세요.";
+                return false;
+            }
+            return EditTile(tile, (t, undo) =>
+            {
+                if (t.levels == levels) return false;
+                if (undo) Undo.RecordObject(t, "조각의 층 수");
+                t.levels = levels;
+                if (undo) EditorUtility.SetDirty(t);
+                bool canRebuild = !PrefabUtility.IsPartOfPrefabInstance(t.gameObject) || EditorUtility.IsPersistent(t);
+                if (canRebuild) RebuildWallsCore(t, SettingsOf(t), undo);
+                return true;
+            });
+        }
+
+        /// <summary>
+        /// 조각의 겉 크기(칸)를 바꾼다. 원점(남서쪽 모서리)은 그대로 두고 북쪽과 동쪽으로 늘이거나 줄인다.
+        /// 북쪽과 동쪽 벽의 소켓은 새 벽으로 따라 옮기고, 새 테두리에 들어가지 않는 소켓은 제자리에 남겨 수를 돌려준다.
+        /// 툴이 만든 바닥, 천장, 둘레 벽이 있으면 새 크기로 다시 만든다 (손으로 만든 지형은 건드리지 않는다).
+        /// </summary>
+        public static ResizeResult SetFootprint(DungeonTile tile, Vector2Int footprint)
+        {
+            var result = new ResizeResult();
+            if (tile == null || tile.IsOldFormat) return result;
+            footprint = new Vector2Int(Mathf.Clamp(footprint.x, 1, MaxFootprint), Mathf.Clamp(footprint.y, 1, MaxFootprint));
+            EditTile(tile, (t, undo) =>
+            {
+                DungeonGenSettings s = SettingsOf(t);
+                if (s == null || t.footprint == footprint) return false;
+                Vector2 oldSize = new Vector2(t.footprint.x * s.cellSize, t.footprint.y * s.cellSize);
+                Vector2 newSize = new Vector2(footprint.x * s.cellSize, footprint.y * s.cellSize);
+
+                // 소켓의 자리를 옛 크기 기준으로 먼저 읽어 둔다 (벽 위에 똑바로 놓인 것만)
+                var onWall = new List<KeyValuePair<TileSocket, WallOpening>>();
+                foreach (TileSocket socket in t.Sockets)
+                {
+                    if (socket.type == null || !IsOwnSocket(t, socket)) continue;
+                    if (!TryReadPlace(t, socket, s.levelHeight, out TileEdge edge, out float along, out int level)) continue;
+                    Vector3 p = t.transform.InverseTransformPoint(socket.transform.position);
+                    Vector3 wall = EdgePoint(edge, along, 0f, p.y, oldSize);
+                    if ((wall - p).sqrMagnitude > 0.02f * 0.02f) continue;
+                    onWall.Add(new KeyValuePair<TileSocket, WallOpening>(socket,
+                        new WallOpening { edge = edge, along = along, level = level, width = socket.type.width }));
+                }
+
+                if (undo) Undo.RecordObject(t, "겉 크기 바꾸기");
+                t.footprint = footprint;
+                if (undo) EditorUtility.SetDirty(t);
+
+                foreach (KeyValuePair<TileSocket, WallOpening> pair in onWall)
+                {
+                    WallOpening o = pair.Value;
+                    if (o.along + o.width * 0.5f > EdgeLength(o.edge, newSize) + 0.001f) { result.strandedSockets++; continue; }
+                    if (o.edge != TileEdge.North && o.edge != TileEdge.East) continue; // 남쪽과 서쪽 벽은 제자리다
+                    Place(t, pair.Key, o.edge, o.along, o.level, s, undo, "겉 크기 바꾸기");
+                    result.movedSockets++;
+                }
+
+                Transform geometry = t.transform.Find(GeometryName);
+                bool canRebuild = !PrefabUtility.IsPartOfPrefabInstance(t.gameObject) || EditorUtility.IsPersistent(t);
+                if (geometry != null && canRebuild)
+                {
+                    bool floor = ResizeSlab(geometry.Find("Floor"), oldSize, newSize, undo);
+                    bool ceiling = ResizeSlab(geometry.Find(CeilingName), oldSize, newSize, undo);
+                    bool walls = geometry.Find(WallsName) != null && RebuildWallsCore(t, s, undo);
+                    result.rebuilt = floor || ceiling || walls;
+                }
+                result.changed = true;
+                return true;
+            });
+            return result;
+        }
+
+        /// <summary>툴이 만든 바닥 판이나 천장 판을 새 겉 크기로 맞춘다. 크기가 옛 겉 크기와 다르면 손으로 고친 것으로 보고 두지 않는다.</summary>
+        static bool ResizeSlab(Transform slab, Vector2 oldSize, Vector2 newSize, bool undo)
+        {
+            if (slab == null) return false;
+            Vector3 scale = slab.localScale, p = slab.localPosition;
+            if (Mathf.Abs(scale.x - oldSize.x) > 0.01f || Mathf.Abs(scale.z - oldSize.y) > 0.01f) return false;
+            if (undo) Undo.RecordObject(slab, "겉 크기 바꾸기");
+            slab.localScale = new Vector3(newSize.x, scale.y, newSize.y);
+            slab.localPosition = new Vector3(newSize.x * 0.5f, p.y, newSize.y * 0.5f);
+            return true;
+        }
+
+        /// <summary>
+        /// 옛 형식의 조각을 지금 형식(<see cref="DungeonTile.CurrentFormat"/>)으로 옮긴다. 새로 생긴 값은 조각에서 재서 채운다:
+        /// 층 수는 소켓이 놓인 층과 내용의 높이에서, 최대 개수는 옛 "한 번만"에서. 지형은 건드리지 않는다.
+        /// 옮겼으면 true 이고 note 에 무엇을 채웠는지 적는다. 이미 지금 형식이면 false.
+        /// </summary>
+        public static bool UpgradeFormat(DungeonTile tile, out string note)
+        {
+            string made = null;
+            bool done = EditTile(tile, (t, undo) =>
+            {
+                if (!t.IsOldFormat) return false;
+                DungeonGenSettings s = SettingsOf(t);
+                if (undo) Undo.RecordObject(t, "조각 형식 갱신");
+                t.levels = MeasureLevels(t, s);
+                bool once = t.oncePerDungeon;
+                if (once) t.maxCount = 1;
+                t.oncePerDungeon = false;
+                t.formatVersion = DungeonTile.CurrentFormat;
+                CleanValues(t);
+                if (undo) EditorUtility.SetDirty(t);
+                made = $"층 수 {t.levels}" + (once ? ", 최대 개수 1 (\"한 번만\"을 옮김)" : "");
+                if (s != null && TileValidator.TryContentBounds(t.transform, out Bounds b) && b.min.y < -s.floorThickness - 0.02f)
+                    made += $", 바닥 판 아래로 {-s.floorThickness - b.min.y:0.##} m 내려간 내용이 있음";
+                return true;
+            });
+            note = made;
+            return done;
+        }
+
+        /// <summary>구역의 조각 목록에 옛 형식의 조각이 몇 개인지.</summary>
+        public static int CountOldFormat(ZoneDefinition zone)
+        {
+            int n = 0;
+            if (zone != null)
+                foreach (ZoneTileEntry e in zone.tiles)
+                    if (e != null && e.tile != null && e.tile.IsOldFormat) n++;
+            return n;
+        }
+
+        /// <summary>구역의 옛 형식 조각을 모두 지금 형식으로 옮긴다. 조각마다 "이름: 채운 값" 한 줄을 돌려준다.</summary>
+        public static List<string> UpgradeZone(ZoneDefinition zone)
+        {
+            var notes = new List<string>();
+            if (zone == null) return notes;
+            foreach (ZoneTileEntry e in zone.tiles)
+            {
+                if (e == null || e.tile == null || !e.tile.IsOldFormat) continue;
+                string name = e.tile.name;
+                if (UpgradeFormat(e.tile, out string note)) notes.Add(name + ": " + note);
+                else notes.Add(name + ": 옮기지 못했습니다");
+            }
+            if (notes.Count > 0) AssetDatabase.SaveAssets();
+            return notes;
         }
 
         /// <summary>조각의 소켓에서 벽에 뚫을 자리를 읽는다. 벽 위에 똑바로 놓이지 않은 소켓은 뺀다.</summary>
@@ -818,16 +1175,18 @@ namespace DungeonProto.DungeonGen.EditorTools
 
         // ───────── 안쪽 ─────────
 
-        static void FillTileComponent(DungeonTile tile, DungeonGenSettings s, ZoneDefinition zone, TileKind kind, Vector2Int footprint, string displayName, string description)
+        static void FillTileComponent(DungeonTile tile, DungeonGenSettings s, ZoneDefinition zone, TileKind kind, Vector2Int footprint, string displayName, string description, int levels)
         {
+            tile.formatVersion = DungeonTile.CurrentFormat;
             tile.settings = s;
             tile.zone = zone;
             tile.kind = kind;
             tile.footprint = footprint;
-            tile.displayName = displayName ?? "";
+            tile.levels = Mathf.Clamp(levels, 1, MaxLevels);
+            tile.displayName = (displayName ?? "").Trim();
             tile.description = CleanDescription(description);
-            // 특수 조각은 구역 전체라서 던전에 한 번만 놓이고, 구역이 가장자리 전용이면 조각도 그렇다
-            tile.oncePerDungeon = kind == TileKind.Special;
+            // 특수 조각은 구역 전체라서 던전에 한 번만 놓이고(최대 개수 1), 구역이 가장자리 전용이면 조각도 그렇다
+            tile.maxCount = kind == TileKind.Special ? 1 : 0;
             tile.edgeOnly = kind == TileKind.Special && zone.edgeOnly;
         }
 

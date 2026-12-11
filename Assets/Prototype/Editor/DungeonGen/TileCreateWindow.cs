@@ -9,9 +9,22 @@ namespace DungeonProto.DungeonGen.EditorTools
     {
         public static readonly string[] KindNames = { "시작", "통로", "방", "막다른 방", "구역 입구", "특수", "층 이동" };
         public static readonly string[] ZoneTypeNames = { "기본 구역", "테마 구역", "특수 구역" };
-        public static readonly string[] SocketKindNames = { "연결 소켓 (같은 구역끼리)", "출입 소켓 (다른 구역과)" };
         public static readonly string[] EdgeNames = { "남쪽 벽", "동쪽 벽", "북쪽 벽", "서쪽 벽" };
         public static readonly string[] AlignNames = { "가운데에 맞춤", "모서리에 맞춤", "원본 원점 유지" };
+        public static readonly string[] LevelRuleNames = { "어디든", "맨 위층에만", "맨 아래층에만" };
+        public static readonly string[] SocketUseNames = { "제한 없음", "주 경로에 쓰지 않음", "고리에만 씀" };
+
+        /// <summary>소켓의 역할을 한 낱말로: 연결, 출입, 겸용.</summary>
+        public static string Role(SocketType t) => t == null ? "" : (t.IsDual ? "겸용" : (t.kind == SocketKind.Entrance ? "출입" : "연결"));
+
+        /// <summary>소켓 이름에 역할을 붙인다. 연결 소켓은 이름만, 나머지는 "이름 (출입)", "이름 (겸용)".</summary>
+        public static string WithRole(SocketType t) => t == null ? "" : (t.IsConnect && !t.IsDual ? t.Label : $"{t.Label} ({Role(t)})");
+
+        /// <summary>고른 역할이 무엇이 되는지 한 줄로.</summary>
+        public static string RoleNote(bool connect, bool entrance) =>
+            connect && entrance ? "겸용 소켓 · 같은 구역끼리 잇고, 다른 구역의 출입구로도 쓰입니다"
+            : entrance ? "출입 소켓 · 다른 구역과 잇습니다"
+            : "연결 소켓 · 같은 구역끼리 잇습니다";
 
         static GUIStyle wrapMini;
         /// <summary>줄이 넘어가는 작은 글씨. 긴 경로를 잘리지 않게 보여 줄 때 쓴다.</summary>
@@ -35,7 +48,8 @@ namespace DungeonProto.DungeonGen.EditorTools
     public class SocketSlotEditor
     {
         public readonly List<SocketSlot> slots = new List<SocketSlot>();
-        const int MaxLevel = 3;
+        /// <summary>소켓을 놓을 수 있는 가장 높은 층 (0이 바닥). 조각의 층 수에서 1을 뺀 값이다.</summary>
+        public int maxLevel = 3;
         static readonly TileEdge[] Edges = { TileEdge.South, TileEdge.East, TileEdge.North, TileEdge.West };
         static GUIStyle centered;
 
@@ -48,6 +62,18 @@ namespace DungeonProto.DungeonGen.EditorTools
         public void Clear() => slots.Clear();
 
         /// <summary>겉 크기가 바뀌어 없어진 자리를 뺀다.</summary>
+        /// <summary>층 수를 줄였을 때 그보다 높은 층의 소켓을 가장 높은 층으로 내린다.</summary>
+        public void ClampLevels()
+        {
+            for (int i = 0; i < slots.Count; i++)
+            {
+                if (slots[i].level <= maxLevel) continue;
+                SocketSlot s = slots[i];
+                s.level = Mathf.Max(0, maxLevel);
+                slots[i] = s;
+            }
+        }
+
         public void Trim(Vector2Int footprint)
         {
             slots.RemoveAll(s => s.index >= TileFactory.EdgeCells(s.edge, footprint));
@@ -143,7 +169,7 @@ namespace DungeonProto.DungeonGen.EditorTools
         void CycleLevel(int at)
         {
             SocketSlot s = slots[at];
-            s.level = (s.level + 1) % (MaxLevel + 1);
+            s.level = (s.level + 1) % (Mathf.Max(0, maxLevel) + 1);
             slots[at] = s;
         }
 
@@ -156,7 +182,7 @@ namespace DungeonProto.DungeonGen.EditorTools
                 Color c = t.color; c.a = 1f;
                 EditorGUI.DrawRect(new Rect(r.x, r.y + 2f, 12f, 12f), c);
                 GUI.Label(new Rect(r.x + 18f, r.y, r.width - 18f, r.height),
-                    $"{t.Label}  ({t.width:0.##} x {t.height:0.##} m, {(t.kind == SocketKind.Entrance ? "출입" : "연결")})", EditorStyles.miniLabel);
+                    $"{t.Label}  ({t.width:0.##} x {t.height:0.##} m, {DungeonGenLabels.Role(t)})", EditorStyles.miniLabel);
             }
             Rect w = EditorGUILayout.GetControlRect(false, 16f);
             EditorGUI.DrawRect(new Rect(w.x, w.y + 2f, 12f, 12f), new Color(0.16f, 0.16f, 0.17f, 1f));
@@ -178,6 +204,9 @@ namespace DungeonProto.DungeonGen.EditorTools
         int zoneIndex, sizeIndex, connectIndex;
         TileKind kind = TileKind.Room;
         Vector2Int custom = new Vector2Int(3, 5);
+        /// <summary>겉 크기를 프리셋에서 고르지 않고 칸 수를 직접 넣는지.</summary>
+        bool customSize;
+        int levels = 1;
         bool ceiling;
         bool openAfter = true;
         string displayName = "";
@@ -209,11 +238,17 @@ namespace DungeonProto.DungeonGen.EditorTools
                 sizes.Add(f);
                 if (f.x != f.y) sizes.Add(new Vector2Int(f.y, f.x));
             }
-            sizeNames = new string[sizes.Count];
+            // 마지막 줄은 "직접 입력": 프리셋에 없는 크기도 칸 단위로는 자유롭게 만든다
+            sizeNames = new string[sizes.Count + 1];
             for (int i = 0; i < sizes.Count; i++)
                 sizeNames[i] = $"{sizes[i].x} x {sizes[i].y} 칸  ({sizes[i].x * s.cellSize:0.#} x {sizes[i].y * s.cellSize:0.#} m)";
+            sizeNames[sizes.Count] = "직접 입력…";
 
-            if (zone != null && zone.zoneType == ZoneType.Special) kind = TileKind.Special;
+            if (zone != null && zone.zoneType == ZoneType.Special)
+            {
+                kind = TileKind.Special;
+                customSize = true;
+            }
             ResetSlots();
         }
 
@@ -227,7 +262,7 @@ namespace DungeonProto.DungeonGen.EditorTools
             connectIndex = Mathf.Clamp(connectIndex, 0, Mathf.Max(0, connectTypes.Count - 1));
         }
 
-        Vector2Int Footprint => kind == TileKind.Special ? custom : sizes[Mathf.Clamp(sizeIndex, 0, sizes.Count - 1)];
+        Vector2Int Footprint => customSize ? custom : sizes[Mathf.Clamp(sizeIndex, 0, sizes.Count - 1)];
         SocketType Connect => connectTypes.Count > 0 ? connectTypes[Mathf.Clamp(connectIndex, 0, connectTypes.Count - 1)] : null;
         SocketType Entrance => sockets.Find(t => t.kind == SocketKind.Entrance);
 
@@ -257,15 +292,23 @@ namespace DungeonProto.DungeonGen.EditorTools
 
             EditorGUI.BeginChangeCheck();
             kind = (TileKind)EditorGUILayout.Popup("종류", (int)kind, DungeonGenLabels.KindNames);
-            if (kind == TileKind.Special)
+            int picked = EditorGUILayout.Popup(new GUIContent("겉 크기", "자주 쓰는 크기에서 고르거나 \"직접 입력…\"으로 가로와 세로 칸 수를 넣습니다. 한 칸은 규격의 칸 한 변입니다."),
+                customSize ? sizes.Count : Mathf.Clamp(sizeIndex, 0, sizes.Count - 1), sizeNames);
+            if (picked >= sizes.Count)
             {
-                custom = EditorGUILayout.Vector2IntField("겉 크기 (칸)", custom);
-                custom = new Vector2Int(Mathf.Clamp(custom.x, 1, 16), Mathf.Clamp(custom.y, 1, 16));
-                EditorGUILayout.LabelField(" ", $"{custom.x * s.cellSize:0.#} x {custom.y * s.cellSize:0.#} m", EditorStyles.miniLabel);
+                if (!customSize) custom = sizes[Mathf.Clamp(sizeIndex, 0, sizes.Count - 1)]; // 고르던 크기에서 이어서 고친다
+                customSize = true;
             }
             else
             {
-                sizeIndex = EditorGUILayout.Popup("겉 크기", sizeIndex, sizeNames);
+                customSize = false;
+                sizeIndex = picked;
+            }
+            if (customSize)
+            {
+                custom = EditorGUILayout.Vector2IntField("가로 x 세로 (칸)", custom);
+                custom = new Vector2Int(Mathf.Clamp(custom.x, 1, TileFactory.MaxFootprint), Mathf.Clamp(custom.y, 1, TileFactory.MaxFootprint));
+                EditorGUILayout.LabelField(" ", $"{custom.x * s.cellSize:0.#} x {custom.y * s.cellSize:0.#} m", EditorStyles.miniLabel);
             }
             if (connectTypes.Count > 0)
             {
@@ -273,7 +316,18 @@ namespace DungeonProto.DungeonGen.EditorTools
                 for (int i = 0; i < names.Length; i++) names[i] = connectTypes[i].Label;
                 connectIndex = EditorGUILayout.Popup("기본 소켓", Mathf.Clamp(connectIndex, 0, names.Length - 1), names);
             }
-            if (EditorGUI.EndChangeCheck()) ResetSlots();
+            if (EditorGUI.EndChangeCheck())
+            {
+                ResetSlots();
+                // 층 이동 조각의 기본 배치는 한 층 위에 소켓을 둔다
+                foreach (SocketSlot slot in slotEditor.slots) levels = Mathf.Max(levels, slot.level + 1);
+            }
+
+            levels = Mathf.Clamp(EditorGUILayout.IntField(new GUIContent("층 수",
+                $"조각이 차지하는 층 수입니다. 한 층은 {s.levelHeight:0.#} m이고, 벽과 천장이 이 높이로 만들어집니다. 소켓은 이 층 안에만 놓을 수 있습니다."), levels), 1, TileFactory.MaxLevels);
+            EditorGUILayout.LabelField(" ", $"높이 {levels * s.levelHeight:0.#} m", EditorStyles.miniLabel);
+            slotEditor.maxLevel = levels - 1;
+            slotEditor.ClampLevels();
 
             EditorGUILayout.Space();
             EditorGUILayout.LabelField("소켓 배치", EditorStyles.boldLabel);
@@ -307,6 +361,7 @@ namespace DungeonProto.DungeonGen.EditorTools
                         var o = new TileCreateOptions
                         {
                             zone = zone, kind = kind, footprint = Footprint, displayName = displayName, description = description, ceiling = ceiling,
+                            levels = levels,
                             sockets = new List<SocketSlot>(slotEditor.slots),
                         };
                         DungeonTile tile = TileFactory.Create(o);
@@ -408,7 +463,7 @@ namespace DungeonProto.DungeonGen.EditorTools
                 kind = (TileKind)EditorGUILayout.Popup("종류", (int)kind, DungeonGenLabels.KindNames);
                 EditorGUI.BeginChangeCheck();
                 footprint = EditorGUILayout.Vector2IntField("겉 크기 (칸)", footprint);
-                footprint = new Vector2Int(Mathf.Clamp(footprint.x, 1, 16), Mathf.Clamp(footprint.y, 1, 16));
+                footprint = new Vector2Int(Mathf.Clamp(footprint.x, 1, TileFactory.MaxFootprint), Mathf.Clamp(footprint.y, 1, TileFactory.MaxFootprint));
                 if (EditorGUI.EndChangeCheck()) slotEditor.Trim(footprint);
                 using (new EditorGUILayout.HorizontalScope())
                 {
@@ -420,8 +475,7 @@ namespace DungeonProto.DungeonGen.EditorTools
                             slotEditor.Trim(footprint);
                         }
                 }
-                if (kind != TileKind.Special && !s.IsStandardFootprint(footprint))
-                    EditorGUILayout.HelpBox("규격에 없는 크기입니다. 규격 밖 크기는 \"특수\" 조각만 쓸 수 있습니다.", MessageType.Warning);
+                EditorGUILayout.LabelField(" ", "층 수는 원본의 높이와 소켓이 놓인 층에서 재서 넣습니다. 등록한 뒤 고칠 수 있습니다.", DungeonGenLabels.WrapMini);
                 align = (RegisterAlign)EditorGUILayout.Popup("맞춤", (int)align, DungeonGenLabels.AlignNames);
 
                 EditorGUILayout.Space();

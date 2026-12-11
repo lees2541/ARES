@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
+using System.Text;
 using UnityEditor;
 #if !UNITY_2021_2_OR_NEWER
 using UnityEditor.Experimental.SceneManagement;
@@ -33,7 +34,11 @@ namespace DungeonProto.DungeonGen.EditorTools
         static ZoneDefinition themeZone;
         /// <summary>화면 확인용 던전의 마트 (예시) 구역 그룹에 만드는 소켓.</summary>
         static SocketType groupSocket;
+        static SocketType dualSocket;
         const string GroupSocketName = "셔터 (예시)";
+        /// <summary>겸용 소켓의 예시 (연결 + 출입구). 공통 소켓이라 공통 폴더에 만들고, 끝날 때 파일을 지운다.</summary>
+        const string DualSocketName = "하역 문 (예시)";
+        const string DualSocketCode = "CaptureDual";
         static int step;
         static double next;
         static bool exitWhenDone;
@@ -187,6 +192,12 @@ namespace DungeonProto.DungeonGen.EditorTools
                     case 13: if (mallShown) Shot(window, "window_4_mall.png", 0); ShowTempTile(3); break;
                     case 14: ClickCheck(); break;
                     case 15: Shot(window, "window_12_socket_edit.png", 0); DoubleClickCheck(); break;
+                    case 16: ShowProperties(false); break;
+                    case 17: Shot(window, "window_14_tile_properties.png", 0); ShowLowerProperties(); break;
+                    case 18: Shot(window, "window_16_tile_properties_lower.png", 0); ShowProperties(true); break;
+                    case 19: Shot(window, "window_15_socket_properties.png", 0); ShowRestOfProperties(); break;
+                    case 20: Shot(window, "window_17_appear_and_toggles.png", 0); window.ScrollRightPane(0f); ShowSocketRole(); break;
+                    case 21: Shot(window, "window_18_socket_role.png", 1); break;
                     default:
                         EditorApplication.update -= Tick;
                         File.WriteAllText("Logs/DungeonGen/capturecheck.txt",
@@ -343,6 +354,124 @@ namespace DungeonProto.DungeonGen.EditorTools
             window.Repaint();
         }
 
+        /// <summary>
+        /// 속성 묶음 화면을 찍을 모습으로 만든다. 하역장(예시) 조각에 값을 채워 "선택한 조각"의 묶음을 보여 주고(socketView 가 false),
+        /// 그 조각의 첫 소켓을 겸용으로 만들어 "선택한 소켓"의 묶음을 보여 준다(true). 결과는 Logs/DungeonGen/propertycheck.txt
+        /// </summary>
+        /// <summary>
+        /// 조각의 속성 묶음 가운데 아래쪽 넷("배치 조건", "소켓", "이름표", "고급")을 펴고 오른쪽 칸을 끝까지 내린다.
+        /// 창 높이가 낮아 위의 두 묶음과 한 그림에 들어가지 않아서 따로 찍는다.
+        /// </summary>
+        static void ShowLowerProperties()
+        {
+            var lines = new StringBuilder();
+            try
+            {
+                DungeonTile tile = baseZone.tiles[2].tile;
+                bool set = TileFactory.SetValues(tile, "화면 확인", t =>
+                {
+                    t.levelRule = TileLevelRule.TopOnly; t.needEmptyAbove = true; t.minDistanceFromStart = 2; t.maxOpenSockets = 3;
+                });
+                lines.AppendLine((set ? "OK    " : "FAIL  ") + "placement values were stored on the tile (top level only, empty above, distance 2~, open sockets ~3)");
+                window.SetGroupOpen("tile.basic", false);
+                window.SetGroupOpen("tile.appear", false);
+                window.SetGroupOpen("tile.place", true);
+                window.SetGroupOpen("tile.sockets", true);
+                window.SetGroupOpen("tile.tags", true);
+                window.SetGroupOpen("tile.advanced", true);
+                window.SelectSocket(tile, -1);
+                window.ScrollRightPane(100000f);
+            }
+            catch (System.Exception e)
+            {
+                lines.AppendLine("FAIL  the lower property groups could not be shown: " + e.GetType().Name + ": " + e.Message);
+            }
+            File.AppendAllText("Logs/DungeonGen/propertycheck.txt", lines.ToString());
+            window.Focus();
+            window.Repaint();
+        }
+
+        /// <summary>
+        /// 앞의 그림들에 들어가지 않은 두 묶음을 보여 준다: 조각의 "등장"(개수 줄)과 소켓의 "상태에 따라 켤 것".
+        /// 나머지 묶음은 접고 오른쪽 칸을 끝까지 내린다.
+        /// </summary>
+        static void ShowRestOfProperties()
+        {
+            try
+            {
+                DungeonTile tile = baseZone.tiles[2].tile;
+                foreach (string key in new[] { "tile.basic", "tile.place", "tile.sockets", "tile.tags", "tile.advanced", "tile.addsocket", "socket.place", "socket.role", "socket.appear" })
+                    window.SetGroupOpen(key, false);
+                window.SetGroupOpen("tile.appear", true);
+                window.SetGroupOpen("socket.toggles", true);
+                window.SelectSocket(tile, 0);
+                window.ScrollRightPane(100000f);
+            }
+            catch (System.Exception e)
+            {
+                File.AppendAllText("Logs/DungeonGen/propertycheck.txt", "FAIL  the remaining property groups could not be shown: " + e.GetType().Name + ": " + e.Message + "\n");
+            }
+            window.Focus();
+            window.Repaint();
+        }
+
+        static void ShowProperties(bool socketView)
+        {
+            var lines = new StringBuilder();
+            try
+            {
+                ShowTempTile(2);
+                DungeonTile tile = baseZone.tiles[2].tile;
+                if (!socketView)
+                {
+                    bool set = TileFactory.SetValues(tile, "화면 확인", t =>
+                    {
+                        t.chance = 2f; t.maxCount = 3; t.tags = TileFactory.ParseTags("넓음, 예시");
+                    });
+                    bool raised = TileFactory.SetLevels(tile, 2, out string error);
+                    lines.AppendLine((set && raised ? "OK    " : "FAIL  ") + "sample values were stored on the tile (chance 2, max count 3, tags, 2 levels)" + (error != null ? "  " + error : ""));
+                    lines.AppendLine((!window.IsGroupOpen("tile.place", false) && window.IsGroupOpen("tile.basic", true) ? "OK    " : "FAIL  ")
+                        + "property groups start as designed (basic open, placement closed)");
+                    window.SetGroupOpen("tile.basic", true);
+                    window.SetGroupOpen("tile.appear", true);
+                    window.SetGroupOpen("tile.addsocket", false);
+                    window.SelectSocket(tile, -1);
+                }
+                else
+                {
+                    // 역할은 소켓을 만들 때 정한다: 연결과 출입구를 모두 켠 소켓을 만들어 첫 소켓에 놓는다
+                    dualSocket = DungeonGenProject.CreateSocket(DualSocketName, DualSocketCode, SocketKind.Connect, 4f, 3.2f, new Color(0.95f, 0.45f, 0.75f, 0.4f), null, true);
+                    bool dual = dualSocket != null && TileFactory.ChangeSocketType(tile, 0, dualSocket)
+                        && TileFactory.SetSocketValues(tile, 0, "화면 확인", (t, so) => { so.overrideChance = true; so.chance = 0.5f; });
+                    window.OnTileAdded(baseZone, tile);
+                    lines.AppendLine((dual && tile.Sockets[0].IsDual && tile.Sockets[0].ActsAsConnect && tile.Sockets[0].ActsAsEntrance ? "OK    " : "FAIL  ")
+                        + "a socket made with both roles (connect + entrance) was placed as the first socket");
+                    window.SetGroupOpen("tile.basic", false);
+                    window.SetGroupOpen("tile.appear", false);
+                    window.SetGroupOpen("tile.place", false);
+                    window.SetGroupOpen("tile.sockets", false);
+                    window.SetGroupOpen("tile.tags", false);
+                    window.SetGroupOpen("tile.advanced", false);
+                    // "자리" 는 접어서 "등장", "상태에 따라 켤 것" 이 한 그림에 들어오게 한다
+                    window.SetGroupOpen("socket.place", false);
+                    window.ScrollRightPane(0f);
+                    window.SetGroupOpen("socket.appear", true);
+                    window.SetGroupOpen("socket.toggles", true);
+                    lines.AppendLine((window.IsGroupOpen("socket.toggles", false) && !window.IsGroupOpen("tile.basic", true) ? "OK    " : "FAIL  ")
+                        + "opening and closing a property group is remembered");
+                    window.SelectSocket(tile, 0);
+                }
+            }
+            catch (System.Exception e)
+            {
+                lines.AppendLine("FAIL  the property check stopped: " + e.GetType().Name + ": " + e.Message);
+            }
+            if (socketView) File.AppendAllText("Logs/DungeonGen/propertycheck.txt", lines.ToString());
+            else File.WriteAllText("Logs/DungeonGen/propertycheck.txt", lines.ToString());
+            window.Focus();
+            window.Repaint();
+        }
+
         static void Click(Vector2 at, int button)
         {
             Send(EventType.MouseDown, at, button);
@@ -484,6 +613,27 @@ namespace DungeonProto.DungeonGen.EditorTools
         }
 
         /// <summary>소켓 탭에서 구역 그룹의 소켓이 있는 구역(마트 예시)을 고르고 그 소켓을 선택한 모습을 보여 준다.</summary>
+        /// <summary>소켓 탭에서 겸용 소켓(연결 + 출입구)을 골라 "역할" 줄을 보이고, 고른 값이 무엇으로 읽히는지 확인한다.</summary>
+        static void ShowSocketRole()
+        {
+            var lines = new StringBuilder();
+            SocketType door = AssetDatabase.LoadAssetAtPath<SocketType>(DungeonGenProject.SocketsFolder + "/Door.asset");
+            SocketType entrance = AssetDatabase.LoadAssetAtPath<SocketType>(DungeonGenProject.SocketsFolder + "/ZoneEntrance.asset");
+            lines.AppendLine((DungeonGenLabels.Role(door) == "연결" && DungeonGenLabels.Role(entrance) == "출입" && DungeonGenLabels.Role(dualSocket) == "겸용" ? "OK    " : "FAIL  ")
+                + "socket roles read as connect, entrance and both");
+            lines.AppendLine((dualSocket != null && DungeonGenLabels.WithRole(dualSocket) == DualSocketName + " (겸용)" && DungeonGenLabels.WithRole(door) == door.Label ? "OK    " : "FAIL  ")
+                + "socket lists show the role beside the name, except for plain connect sockets");
+            File.AppendAllText("Logs/DungeonGen/propertycheck.txt", lines.ToString());
+            var so = new SerializedObject(window);
+            so.FindProperty("zone").objectReferenceValue = baseZone;
+            so.FindProperty("socket").objectReferenceValue = dualSocket;
+            so.FindProperty("tab").intValue = 1;
+            so.ApplyModifiedPropertiesWithoutUndo();
+            window.SetGroupOpen("sockettype.basic", true);
+            window.Focus();
+            window.Repaint();
+        }
+
         static void ShowSocketGroup()
         {
             var so = new SerializedObject(window);
@@ -667,6 +817,13 @@ namespace DungeonProto.DungeonGen.EditorTools
         {
             string folder = DungeonGenProject.DungeonsFolder + "/" + TempCode;
             if (AssetDatabase.IsValidFolder(folder)) AssetDatabase.DeleteAsset(folder);
+            // 겸용 소켓의 예시는 공통 폴더에 만들었다. 쓰던 조각(위의 던전)이 지워진 뒤에 파일을 지운다
+            foreach (string file in new[] { "Socket_" + DualSocketCode + ".prefab", "Socket_" + DualSocketCode + "_Mat.mat", "Blocker_" + DualSocketCode + ".prefab", DualSocketCode + ".asset" })
+            {
+                string path = DungeonGenProject.SocketsFolder + "/" + file;
+                if (File.Exists(path)) AssetDatabase.DeleteAsset(path);
+            }
+            dualSocket = null;
             if (sampleCreated)
             {
                 // 찍으려고 만든 예시 던전은 지운다. 전부터 있던 예시 던전은 건드리지 않는다

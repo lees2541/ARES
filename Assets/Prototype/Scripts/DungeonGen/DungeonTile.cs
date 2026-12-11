@@ -22,6 +22,17 @@ namespace DungeonProto.DungeonGen
         LevelChange,
     }
 
+    /// <summary>조각이 놓일 수 있는 층의 조건.</summary>
+    public enum TileLevelRule
+    {
+        /// <summary>어디든.</summary>
+        Any,
+        /// <summary>맨 위층에만: 이 조각 위에는 아무 조각도 놓이지 않는다.</summary>
+        TopOnly,
+        /// <summary>맨 아래층에만: 이 조각 아래에는 아무 조각도 놓이지 않는다.</summary>
+        BottomOnly,
+    }
+
     /// <summary>
     /// 맵 조각 하나. 조각 프리팹의 가장 위 오브젝트에 붙는다.
     /// 원점은 겉 크기의 한쪽 모서리이고, 겉 크기는 +X(가로)와 +Z(세로)로 뻗는다.
@@ -29,6 +40,15 @@ namespace DungeonProto.DungeonGen
     /// </summary>
     public class DungeonTile : MonoBehaviour
     {
+        /// <summary>
+        /// 지금의 조각 형식 번호. 조각에 저장하는 값의 뜻이 바뀌면 올리고, 관리 창의 "조각 형식 갱신"이 옛 조각을 옮긴다.
+        /// 1 까지는 층 수가 없고 "한 번만"을 따로 적던 형식이다. 2 부터 층 수, 등장과 배치 조건, 소켓의 역할을 적는다.
+        /// </summary>
+        public const int CurrentFormat = 2;
+
+        [Tooltip("조각 형식 번호. 툴이 적는다. 손으로 고치지 않는다.")]
+        public int formatVersion;
+
         [Tooltip("규격. 툴이 넣는다.")]
         public DungeonGenSettings settings;
 
@@ -47,16 +67,84 @@ namespace DungeonProto.DungeonGen
         [Tooltip("겉 크기(칸). x는 가로(+X), y는 세로(+Z).")]
         public Vector2Int footprint = new Vector2Int(1, 1);
 
+        [Tooltip("조각이 차지하는 층 수. 한 층은 규격의 층 높이(4 m)다. 조각의 내용은 바닥 판의 아랫면부터 이 높이까지 안에 있어야 한다.")]
+        public int levels = 1;
+
+        [Header("등장")]
+        [Tooltip("뽑힐 확률의 무게. 1이 기본이다. 구역의 조각 목록에 있는 주 경로 배수, 가지 배수와 곱해진다. 0이면 놓이지 않는다.")]
+        public float chance = 1f;
+
+        [Tooltip("던전 하나에 놓여야 하는 최소 개수. 0이면 없어도 된다.")]
+        public int minCount;
+
+        [Tooltip("던전 하나에 놓일 수 있는 최대 개수. 0이면 제한이 없다. 1이면 한 번만 놓인다.")]
+        public int maxCount;
+
+        [Header("배치 조건")]
         [Tooltip("90도 단위로 돌려서 놓아도 되는지")]
         public bool allowRotation = true;
-
-        [Tooltip("던전에 한 번만 놓는다")]
-        public bool oncePerDungeon;
 
         [Tooltip("맵의 바깥 가장자리에만 놓는다")]
         public bool edgeOnly;
 
+        [Tooltip("놓일 수 있는 층의 조건")]
+        public TileLevelRule levelRule = TileLevelRule.Any;
+
+        [Tooltip("이 조각의 바로 위에는 다른 구역의 조각도 놓이지 않는다 (천장이 뚫린 곳 등)")]
+        public bool needEmptyAbove;
+
+        [Tooltip("이 조각의 바로 아래에는 다른 구역의 조각도 놓이지 않는다")]
+        public bool needEmptyBelow;
+
+        [Tooltip("시작 조각에서 이 조각 수보다 가까이에는 놓이지 않는다. 0이면 제한이 없다.")]
+        public int minDistanceFromStart;
+
+        [Tooltip("시작 조각에서 이 조각 수보다 멀리에는 놓이지 않는다. 0이면 제한이 없다.")]
+        public int maxDistanceFromStart;
+
+        [Tooltip("같은 조각이 연달아 놓이지 않는다")]
+        public bool noRepeatSelf;
+
+        [Tooltip("같은 이름표를 가진 조각이 연달아 놓이지 않는다")]
+        public bool noRepeatTag;
+
+        [Header("소켓")]
+        [Tooltip("이 조각에서 이웃과 이어지는 소켓 수의 최소. 0이면 제한이 없다.")]
+        public int minOpenSockets;
+
+        [Tooltip("이 조각에서 이웃과 이어지는 소켓 수의 최대. 0이면 제한이 없다.")]
+        public int maxOpenSockets;
+
+        [Tooltip("이 조각에서 출입구(다른 구역과 이어지는 곳)로 열리는 소켓 수의 최소. 0이면 제한이 없다.")]
+        public int minEntranceLinks;
+
+        [Tooltip("이 조각에서 출입구로 열리는 소켓 수의 최대. 0이면 제한이 없다.")]
+        public int maxEntranceLinks;
+
+        [Header("이름표")]
+        [Tooltip("자유롭게 붙이는 낱말. 이웃 조건과 배치 조건, 게임 쪽 조회에 쓴다.")]
+        public List<string> tags = new List<string>();
+
+        [HideInInspector]
+        [Tooltip("옛 형식(1 이하)에서 쓰던 값: 던전에 한 번만 놓는다. 새 형식에서는 최대 개수 1 로 적는다.")]
+        public bool oncePerDungeon;
+
         public string Label => string.IsNullOrEmpty(displayName) ? name : displayName;
+
+        /// <summary>옛 형식의 조각인지. 관리 창의 "조각 형식 갱신"으로 옮긴다.</summary>
+        public bool IsOldFormat => formatVersion < CurrentFormat;
+
+        /// <summary>던전에 한 번만 놓이는지. 새 형식은 최대 개수 1, 옛 형식은 따로 적던 값을 본다.</summary>
+        public bool OncePerDungeon => maxCount == 1 || (IsOldFormat && oncePerDungeon);
+
+        /// <summary>이름표를 가졌는지 (대소문자를 가리지 않는다).</summary>
+        public bool HasTag(string tag)
+        {
+            if (string.IsNullOrEmpty(tag) || tags == null) return false;
+            for (int i = 0; i < tags.Count; i++)
+                if (string.Equals(tags[i], tag, System.StringComparison.OrdinalIgnoreCase)) return true;
+            return false;
+        }
 
         public float CellSize => settings != null ? settings.cellSize : 8f;
 

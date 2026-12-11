@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 #if UNITY_EDITOR
 using UnityEditor;
@@ -5,6 +6,17 @@ using UnityEditor;
 
 namespace DungeonProto.DungeonGen
 {
+    /// <summary>소켓이 쓰일 수 있는 곳의 제한.</summary>
+    public enum SocketUse
+    {
+        /// <summary>제한 없음.</summary>
+        Any,
+        /// <summary>주 경로를 잇는 데는 쓰지 않는다 (가지와 고리에만).</summary>
+        NotOnMainPath,
+        /// <summary>고리를 잇는 데만 쓴다.</summary>
+        LoopOnly,
+    }
+
     /// <summary>
     /// 조각에 놓인 소켓 하나. 조각이 다른 조각과 붙는 자리다.
     /// 이 오브젝트의 위치가 소켓 아래쪽 가운데이고, 앞쪽(파란 화살표, +Z)이 조각의 바깥이다.
@@ -20,6 +32,41 @@ namespace DungeonProto.DungeonGen
 
         [Tooltip("이 소켓이 어디와도 이어지지 않았을 때 놓을 프리팹. 비워 두면 소켓 유형에 정한 것을 쓴다.")]
         public GameObject blockerOverride;
+
+        [Header("등장")]
+        [Tooltip("켜면 소켓 유형의 확률 대신 아래 값을 쓴다.")]
+        public bool overrideChance;
+
+        [Tooltip("이 소켓에서 가지나 고리가 뻗을 가능성의 무게. 1이 기본이다. 0이면 뻗지 않는다.")]
+        public float chance = 1f;
+
+        [Tooltip("반드시 이어져야 하는 소켓. 막히면 그 배치를 쓰지 않는다.")]
+        public bool required;
+
+        [Tooltip("이 소켓이 쓰일 수 있는 곳")]
+        public SocketUse use = SocketUse.Any;
+
+        [Header("상태에 따라 켤 것")]
+        [Tooltip("이웃과 이어졌을 때 켜고, 막혔을 때 끄는 물체 (조각 안의 물체).")]
+        public List<GameObject> showWhenLinked = new List<GameObject>();
+
+        [Tooltip("막혔을 때 켜고, 이웃과 이어졌을 때 끄는 물체 (조각 안의 물체).")]
+        public List<GameObject> showWhenBlocked = new List<GameObject>();
+
+        /// <summary>같은 구역의 조각과 잇는 연결 소켓으로 쓰이는지.</summary>
+        public bool ActsAsConnect => type != null && type.IsConnect;
+
+        /// <summary>다른 구역을 붙이는 출입구로 쓰이는지 (출입 소켓이거나 겸용 소켓).</summary>
+        public bool ActsAsEntrance => type != null && type.IsEntrance;
+
+        /// <summary>겸용 소켓인지: 연결 소켓이면서 출입구로도 쓰인다. 소켓 유형에서 정한다 (소켓 탭의 "역할").</summary>
+        public bool IsDual => type != null && type.IsDual;
+
+        /// <summary>출입구로 쓰일 때의 유형. 붙는 구역의 입구에 있는 같은 소켓과 만난다. 출입구로 쓰이지 않으면 null.</summary>
+        public SocketType EntranceType => ActsAsEntrance ? type : null;
+
+        /// <summary>이 소켓에서 가지나 고리가 뻗을 가능성의 무게: 따로 정했으면 그 값, 아니면 소켓 유형의 값.</summary>
+        public float Chance => overrideChance ? Mathf.Max(0f, chance) : (type != null ? Mathf.Max(0f, type.defaultChance) : 1f);
 
         /// <summary>이어지지 않았을 때 놓을 프리팹.</summary>
         public GameObject Blocker => blockerOverride != null ? blockerOverride : (type != null ? type.blockerPrefab : null);

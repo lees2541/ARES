@@ -54,6 +54,8 @@ namespace DungeonProto.DungeonGen.EditorTools
         const string TempSocketCode = "VerifySock";
         /// <summary>소켓 그룹 점검이 만드는 소켓. 점검 도중에 공통 폴더로 옮겨졌다가 돌아온다.</summary>
         const string GroupSocketCode = "VerifyGroup";
+        /// <summary>겸용 소켓 점검이 만드는 공통 소켓.</summary>
+        const string DualSocketCode = "VerifyDual";
 
         static StringBuilder report;
         static int failures;
@@ -141,6 +143,7 @@ namespace DungeonProto.DungeonGen.EditorTools
                 GeneratorTests(s, dungeon, baseZone, theme, special, door, wide, entrance, tempAssets);
                 SurveyTests(s, dungeon);
                 DescriptionTests(s, baseZone, door, entrance);
+                FormatTests(s, baseZone, door, entrance);
 
                 if (deadEnd != null) NegativeTests(deadEnd);
                 RegisterTests(s, tempAssets, theme, baseZone, door);
@@ -417,6 +420,201 @@ namespace DungeonProto.DungeonGen.EditorTools
             Check(DungeonGenProject.DeleteTile(saved), "조각 설명: 점검용 조각을 지운다");
         }
 
+        /// <summary>
+        /// 조각 형식(2): 층 수, 겉 크기 바꾸기, 새 속성 값, 겸용 소켓, 옛 형식 갱신, 이름 바꾸기.
+        /// 관리 창의 "선택한 조각", "선택한 소켓"이 부르는 것과 같은 함수를 쓴다. 만든 조각은 끝에서 지운다 (뒤의 점검이 조각 수를 센다).
+        /// </summary>
+        static void FormatTests(DungeonGenSettings s, ZoneDefinition zone, SocketType door, SocketType entrance)
+        {
+            // 만들기: 자주 쓰는 크기가 아닌 겉 크기와 층 수
+            var f = new Vector2Int(3, 4);
+            DungeonTile tile = TileFactory.Create(new TileCreateOptions
+            {
+                zone = zone, kind = TileKind.Room, footprint = f, levels = 2, ceiling = true,
+                sockets = TileFactory.DefaultSlots(TileKind.Room, f, door, entrance),
+            });
+            if (tile == null) { Fail("조각 형식: 조각을 만들지 못했다"); return; }
+            held.Add(tile);
+            string path = AssetDatabase.GetAssetPath(tile);
+            Check(tile.formatVersion == DungeonTile.CurrentFormat && !tile.IsOldFormat, $"조각 형식: 새로 만든 조각은 지금 형식이다 ({tile.formatVersion})");
+            Check(tile.levels == 2 && tile.footprint == f, "조각 형식: 직접 적은 겉 크기(3x4)와 층 수 2로 만든다");
+            ExpectClean(tile, "조각 형식: 방 3x4, 2층");
+            bool measured = TileValidator.TryContentBounds(tile.transform, out Bounds b);
+            Check(measured && Mathf.Abs(b.max.y - TileFactory.WallTop(s, 2)) < 0.01f && b.max.y <= 2 * s.levelHeight + 0.001f,
+                $"층 수: 2층 조각의 벽은 두 층 높이다 ({b.max.y:0.##} m)");
+
+            // 층 수 바꾸기
+            bool raised = TileFactory.SetLevels(tile, 3, out string error);
+            tile = Reload(tile, path);
+            measured = TileValidator.TryContentBounds(tile.transform, out b);
+            Check(raised && tile.levels == 3 && measured && Mathf.Abs(b.max.y - TileFactory.WallTop(s, 3)) < 0.01f, $"층 수: 3층으로 늘리면 벽이 새 높이에 맞춰진다 ({b.max.y:0.##} m)");
+            Transform ceiling = tile.transform.Find(TileFactory.GeometryName + "/" + TileFactory.CeilingName);
+            float wallTop = TileFactory.WallTop(s, 3);
+            Check(ceiling != null && ceiling.localPosition.y < wallTop && ceiling.localPosition.y > wallTop - 1f, "층 수: 천장이 새 높이 바로 아래로 옮겨진다");
+            ExpectNoErrors(TileValidator.Validate(tile), "층 수: 3층으로 바꾼 뒤 조각 검사");
+            int top = TileFactory.AddSocket(tile, door, TileEdge.South, 2);
+            tile = Reload(tile, path);
+            Check(top >= 0 && TileFactory.TopSocketLevel(tile, s) == 2, "층 수: 3층 조각의 층 2에 소켓을 놓는다");
+            Check(!TileFactory.SetLevels(tile, 2, out error) && error != null && error.Contains("소켓"), "층 수: 소켓이 놓인 층보다 작게는 줄이지 못하고 까닭을 알린다");
+            tile = Reload(tile, path);
+            Check(tile.levels == 3, "층 수: 줄이지 못하면 그대로 둔다");
+
+            // 높이 검사: 층 수보다 높은 내용
+            GameObject contents = PrefabUtility.LoadPrefabContents(path);
+            try
+            {
+                var inner = contents.GetComponent<DungeonTile>();
+                inner.levels = 1;
+                ExpectError(inner, "높습니다", "높이 검사: 내용이 층 수보다 높으면 오류");
+                ExpectError(inner, "조각의 층 수는", "높이 검사: 소켓이 층 수 밖의 층에 있으면 오류");
+                inner.levels = 3;
+                Transform floor = contents.transform.Find(TileFactory.GeometryName + "/Floor");
+                Vector3 at = floor.localPosition;
+                floor.localPosition = at + Vector3.down * 1f;
+                ExpectError(inner, "바닥 판 아래", "높이 검사: 내용이 바닥 판 아래로 내려가면 오류");
+                floor.localPosition = at;
+            }
+            finally { PrefabUtility.UnloadPrefabContents(contents); }
+
+            // 속성 값
+            bool set = TileFactory.SetValues(tile, "점검", t =>
+            {
+                t.chance = 2.5f; t.minCount = 1; t.maxCount = 3; t.levelRule = TileLevelRule.TopOnly; t.needEmptyAbove = true;
+                t.minDistanceFromStart = 2; t.noRepeatSelf = true; t.minOpenSockets = 2; t.maxOpenSockets = 5;
+                t.tags = TileFactory.ParseTags(" 넓음, 어두움 ,넓음,, ");
+            });
+            tile = Reload(tile, path);
+            Check(set && Mathf.Approximately(tile.chance, 2.5f) && tile.minCount == 1 && tile.maxCount == 3 && tile.levelRule == TileLevelRule.TopOnly
+                && tile.needEmptyAbove && tile.minDistanceFromStart == 2 && tile.noRepeatSelf && tile.minOpenSockets == 2 && tile.maxOpenSockets == 5,
+                "속성: 확률, 개수, 층 조건, 거리, 열리는 소켓 수가 프리팹 파일에 저장된다");
+            Check(tile.tags.Count == 2 && tile.HasTag("넓음") && tile.HasTag("어두움"), $"속성: 이름표는 빈 것과 겹치는 것을 빼고 저장된다 ({string.Join(", ", tile.tags)})");
+            Check(File.ReadAllText(path).Contains("chance: 2.5") && File.ReadAllText(path).Contains("formatVersion: " + DungeonTile.CurrentFormat), "속성: 프리팹 파일에 확률과 형식 번호가 적힌다");
+            Check(!tile.OncePerDungeon, "속성: 최대 개수 3은 \"한 번만\"이 아니다");
+            ExpectNoErrors(TileValidator.Validate(tile), "속성: 값을 채운 뒤 조각 검사");
+            TileFactory.SetValues(tile, "점검", t => { t.minCount = 5; t.maxCount = 3; });
+            tile = Reload(tile, path);
+            ExpectError(tile, "최소 개수", "속성: 최소 개수가 최대 개수보다 크면 오류");
+            TileFactory.SetValues(tile, "점검", t => { t.minCount = 0; t.maxCount = 1; t.minOpenSockets = 99; });
+            tile = Reload(tile, path);
+            Check(tile.OncePerDungeon, "속성: 최대 개수 1은 \"한 번만\"이다 (지금 생성기가 따르는 값)");
+            ExpectError(tile, "열리는 소켓 수의 최소", "속성: 열리는 소켓 수의 최소가 소켓 수보다 크면 오류");
+            TileFactory.SetValues(tile, "점검", t => { t.minOpenSockets = 0; t.maxOpenSockets = 0; t.maxCount = 0; });
+            tile = Reload(tile, path);
+
+            // 겸용 소켓과 소켓의 값. 역할(연결, 출입구, 겸용)은 소켓을 만들 때 소켓 유형에 정한다
+            SocketType dualType = DungeonGenProject.CreateSocket("검사 겸용 소켓", DualSocketCode, SocketKind.Connect, 2f, 2.6f, new Color(1f, 0.4f, 1f, 0.4f), null, true);
+            Check(dualType != null && dualType.kind == SocketKind.Connect && dualType.IsDual && dualType.IsConnect && dualType.IsEntrance,
+                "겸용 소켓: 연결과 출입구를 모두 켠 소켓이 만들어진다");
+            Check(dualType != null && File.ReadAllText(AssetDatabase.GetAssetPath(dualType)).Contains("alsoEntrance: 1"), "겸용 소켓: 소켓 파일에 겸용이 적힌다");
+            Check(door.IsConnect && !door.IsEntrance && !door.IsDual && entrance.IsEntrance && !entrance.IsConnect && !entrance.IsDual,
+                "겸용 소켓: 연결 소켓과 출입 소켓은 한 가지 역할만 한다");
+            Check(DungeonGenProject.CreateSocket("검사 겸용 구역", DualSocketCode + "Zone", SocketKind.Connect, 2f, 2.6f, Color.magenta, zone, true) == null,
+                "겸용 소켓: 구역 그룹으로는 만들지 않는다");
+            Check(!DungeonGenProject.CanMoveSocket(dualType, zone, out string dualWhy) && dualWhy.Contains("공통"), "겸용 소켓: 구역 그룹으로 옮길 수 없다");
+
+            bool swapped = TileFactory.ChangeSocketType(tile, 0, dualType);
+            bool valued = TileFactory.SetSocketValues(tile, 0, "점검", (t, so) =>
+            {
+                so.overrideChance = true; so.chance = 0.25f; so.required = true; so.use = SocketUse.NotOnMainPath;
+                Transform target = t.transform.Find(TileFactory.GeometryName + "/Floor");
+                if (target != null) so.showWhenLinked.Add(target.gameObject);
+            });
+            tile = Reload(tile, path);
+            TileSocket first = tile.Sockets[0];
+            Check(swapped && valued && first.type == dualType && first.IsDual && first.ActsAsConnect && first.ActsAsEntrance && first.EntranceType == dualType,
+                "겸용 소켓: 조각에 놓으면 연결 소켓이면서 출입구로도 쓰인다");
+            Check(Mathf.Approximately(first.Chance, 0.25f) && first.required && first.use == SocketUse.NotOnMainPath, "소켓 속성: 확률, 필수 연결, 쓰임 제한이 저장된다");
+            Check(first.showWhenLinked.Count == 1 && TileFactory.PathInTile(tile, first.showWhenLinked[0].transform) == TileFactory.GeometryName + "/Floor",
+                "소켓 속성: 이어졌을 때 켤 물체가 조각 안의 물체로 저장된다");
+            Check(TileFactory.ToggleCandidates(tile).Contains(TileFactory.GeometryName + "/Floor"), "소켓 속성: 켤 물체의 후보에 조각 안의 물체가 나온다");
+            ExpectNoErrors(TileValidator.Validate(tile), "겸용 소켓: 방 조각에 두어도 오류가 아니다");
+            Check(!tile.Sockets[1].IsDual && !tile.Sockets[1].ActsAsEntrance && tile.Sockets[1].EntranceType == null
+                && !tile.Sockets[1].overrideChance && Mathf.Approximately(tile.Sockets[1].Chance, door.defaultChance), "소켓 속성: 다른 소켓은 그대로다 (연결 소켓, 소켓의 기본 확률)");
+            bool back = TileFactory.ChangeSocketType(tile, 0, door);
+            tile = Reload(tile, path);
+            Check(back && !tile.Sockets[0].IsDual && tile.Sockets[0].required && Mathf.Approximately(tile.Sockets[0].Chance, 0.25f),
+                "겸용 소켓: 연결 소켓으로 바꾸면 겸용이 아니고, 소켓마다 정한 값은 남는다");
+            Check(dualType != null && DungeonGenProject.DeleteSocket(dualType), "겸용 소켓: 쓰는 조각이 없으면 지워진다");
+
+            // 소켓(유형)의 값 검사. 함께 쓰는 소켓 파일은 저장하지 않고 값만 잠깐 바꿔 본다
+            int minLinks = door.minLinks, maxLinks = door.maxLinks;
+            try
+            {
+                door.minLinks = 3; door.maxLinks = 1;
+                Check(TileValidator.ValidateSocket(door).Exists(i => i.level == IssueLevel.Error && i.message.Contains("이어지는 수")), "소켓 속성: 던전에서 이어지는 수의 최소가 최대보다 크면 오류");
+            }
+            finally { door.minLinks = minLinks; door.maxLinks = maxLinks; }
+
+            // 겉 크기 바꾸기
+            var small = new Vector2Int(2, 2);
+            DungeonTile sized = TileFactory.Create(new TileCreateOptions
+            {
+                zone = zone, kind = TileKind.Room, footprint = small, ceiling = true,
+                sockets = TileFactory.DefaultSlots(TileKind.Room, small, door, entrance),
+            });
+            if (sized != null)
+            {
+                held.Add(sized);
+                string sizedPath = AssetDatabase.GetAssetPath(sized);
+                int socketCount = sized.Sockets.Length;
+                ResizeResult grown = TileFactory.SetFootprint(sized, new Vector2Int(3, 2));
+                sized = Reload(sized, sizedPath);
+                Check(grown.changed && grown.rebuilt && grown.strandedSockets == 0 && grown.movedSockets >= 2 && sized.footprint == new Vector2Int(3, 2) && sized.Sockets.Length == socketCount,
+                    $"겉 크기 바꾸기: 2x2를 3x2로 늘리면 동쪽 벽의 소켓이 새 벽으로 따라간다 (옮긴 소켓 {grown.movedSockets}개)");
+                ExpectNoErrors(TileValidator.Validate(sized), "겉 크기 바꾸기: 늘린 뒤 조각 검사");
+                measured = TileValidator.TryContentBounds(sized.transform, out b);
+                Check(measured && Mathf.Abs(b.max.x - 3 * s.cellSize) < 0.01f && Mathf.Abs(b.min.x) < 0.01f, $"겉 크기 바꾸기: 툴이 만든 바닥과 벽이 새 크기에 맞춰진다 ({b.min.x:0.##} ~ {b.max.x:0.##} m)");
+                ResizeResult shrunk = TileFactory.SetFootprint(sized, new Vector2Int(1, 2));
+                sized = Reload(sized, sizedPath);
+                Check(shrunk.changed && shrunk.strandedSockets == 2 && sized.Sockets.Length == socketCount,
+                    $"겉 크기 바꾸기: 줄여서 들어가지 않는 소켓은 지우지 않고 수를 알린다 (남은 소켓 {shrunk.strandedSockets}개)");
+                Check(TileValidator.Validate(sized).Exists(i => i.level == IssueLevel.Error), "겉 크기 바꾸기: 들어가지 않는 소켓은 조각 검사가 오류로 알린다");
+                Check(!TileFactory.SetFootprint(sized, new Vector2Int(1, 2)).changed, "겉 크기 바꾸기: 같은 크기면 아무것도 하지 않는다");
+
+                // 옛 형식으로 되돌려 놓고 갱신한다 (형식 번호가 없던 때의 조각: 형식 0, "한 번만")
+                contents = PrefabUtility.LoadPrefabContents(sizedPath);
+                try
+                {
+                    var inner = contents.GetComponent<DungeonTile>();
+                    inner.formatVersion = 0;
+                    inner.levels = 1;
+                    inner.maxCount = 0;
+                    inner.oncePerDungeon = true;
+                    PrefabUtility.SaveAsPrefabAsset(contents, sizedPath);
+                }
+                finally { PrefabUtility.UnloadPrefabContents(contents); }
+                sized = Reload(sized, sizedPath);
+                Check(sized.IsOldFormat && sized.OncePerDungeon && TileFactory.CountOldFormat(zone) == 1, "옛 형식: 형식 번호가 없는 조각을 옛 형식으로 알아본다 (\"한 번만\"은 그대로 따른다)");
+                ExpectIssue(sized, IssueLevel.Warning, "옛 형식", "옛 형식: 조각 검사가 경고로 알린다");
+                Check(!TileFactory.SetValues(sized, "점검", t => t.chance = 3f) && !TileFactory.SetLevels(sized, 2, out error) && !TileFactory.SetFootprint(sized, new Vector2Int(2, 2)).changed,
+                    "옛 형식: 갱신하기 전에는 새 속성, 층 수, 겉 크기를 고치지 않는다");
+                List<string> notes = TileFactory.UpgradeZone(zone);
+                sized = Reload(sized, sizedPath);
+                Check(notes.Count == 1 && notes[0].StartsWith(sized.name) && !sized.IsOldFormat && sized.formatVersion == DungeonTile.CurrentFormat && TileFactory.CountOldFormat(zone) == 0,
+                    "조각 형식 갱신: 구역의 옛 형식 조각을 지금 형식으로 옮긴다" + (notes.Count > 0 ? " (" + notes[0] + ")" : ""));
+                Check(sized.maxCount == 1 && !sized.oncePerDungeon && sized.OncePerDungeon && sized.levels == 1, $"조각 형식 갱신: \"한 번만\"은 최대 개수 1로 옮기고 층 수를 재서 채운다 (층 수 {sized.levels})");
+                Check(!TileFactory.UpgradeFormat(sized, out string again), "조각 형식 갱신: 이미 지금 형식이면 아무것도 하지 않는다");
+
+                // 이름 바꾸기
+                string guid = AssetDatabase.AssetPathToGUID(sizedPath);
+                Check(!DungeonGenProject.CanRenameTile(sized, "한글 이름", out string why) && why.Contains("영문"), "이름 바꾸기: 파일 이름에는 영문, 숫자, 밑줄, 붙임표만 쓴다");
+                Check(!DungeonGenProject.CanRenameTile(sized, sized.name, out why) && !DungeonGenProject.CanRenameTile(sized, "", out why), "이름 바꾸기: 같은 이름과 빈 이름은 받지 않는다");
+                Check(!DungeonGenProject.CanRenameTile(sized, tile.name, out why) && why.Contains("이미"), "이름 바꾸기: 같은 폴더에 있는 이름은 받지 않는다");
+                bool renamed = DungeonGenProject.RenameTile(sized, "VBase_Renamed_Room-01", out error);
+                string renamedPath = AssetDatabase.GUIDToAssetPath(guid);
+                sized = Reload(sized, renamedPath);
+                Check(renamed && renamedPath.EndsWith("/VBase_Renamed_Room-01.prefab") && sized != null && sized.name == "VBase_Renamed_Room-01" && !File.Exists(sizedPath),
+                    "이름 바꾸기: 프리팹 파일의 이름을 바꾼다" + (error != null ? " (" + error + ")" : ""));
+                Check(sized != null && zone.FindEntry(sized) != null, "이름 바꾸기: 구역의 조각 목록은 그대로 그 조각을 가리킨다 (GUID 유지)");
+                if (sized != null) Check(DungeonGenProject.DeleteTile(sized), "조각 형식: 점검용 조각을 지운다 (이름을 바꾼 것)");
+            }
+
+            Check(DungeonGenWindow.CountText(0, 0) == "–" && DungeonGenWindow.CountText(0, 3) == "0~3" && DungeonGenWindow.CountText(2, 0) == "2~" && DungeonGenWindow.CountText(1, 1) == "1",
+                "조각 표: 개수 칸은 제한 없음, 최대만, 최소만, 같은 값을 짧게 적는다");
+            tile = Reload(tile, path);
+            Check(DungeonGenProject.DeleteTile(tile), "조각 형식: 점검용 조각을 지운다");
+        }
+
         static string Fingerprint(LayoutResult r)
         {
             var sb = new StringBuilder();
@@ -583,8 +781,11 @@ namespace DungeonProto.DungeonGen.EditorTools
                 tile.kind = TileKind.Start;
                 ExpectError(tile, "플레이어 시작", "시작 조각에 플레이어 시작 표식이 없으면 오류");
                 tile.kind = TileKind.DeadEnd;
+                // 겉 크기는 칸 단위로 자유다 (PM 2026-12-11). 한 변의 상한만 본다
                 tile.footprint = new Vector2Int(1, 3);
-                ExpectError(tile, "규격에 없", "규격에 없는 겉 크기면 오류");
+                Check(!TileValidator.Validate(tile).Exists(i => i.message.Contains("겉 크기는")), "자주 쓰는 크기가 아닌 겉 크기(1x3)도 오류가 아니다");
+                tile.footprint = new Vector2Int(1, TileFactory.MaxFootprint + 1);
+                ExpectError(tile, "칸을 넘을 수 없", $"겉 크기의 한 변이 {TileFactory.MaxFootprint}칸을 넘으면 오류");
             }
             finally
             {
@@ -688,8 +889,14 @@ namespace DungeonProto.DungeonGen.EditorTools
             TileFactory.MoveSocket(room, south, TileEdge.South, 2.5f, 0);
             room = Reload(room, path);
 
-            // 다른 벽, 다른 층으로
+            // 다른 벽, 다른 층으로. 한 층짜리 조각에서는 위층에 놓지 못하고, 층 수를 늘린 뒤에 놓는다
             int west = IndexOf(room, "Socket_W1");
+            Check(room.levels == 1 && !TileFactory.MoveSocket(room, west, TileEdge.West, 10.5f, 1) && TileFactory.AddSocket(room, door, TileEdge.South, 1) < 0,
+                "층 수: 한 층짜리 조각에서는 소켓을 위층에 놓지 못한다");
+            room = Reload(room, path);
+            bool raised = TileFactory.SetLevels(room, 2, out string levelError);
+            room = Reload(room, path);
+            Check(raised && room.levels == 2, "층 수: 2층으로 늘린다" + (levelError != null ? " (" + levelError + ")" : ""));
             TileFactory.MoveSocket(room, west, TileEdge.West, 10.5f, 1);
             room = Reload(room, path);
             Check(At(s, room, west, TileEdge.West, 10.5f, 1) && room.Sockets[west].name == "Socket_W1_L1", "소켓 옮기기: 층을 바꾸면 높이와 이름이 따라 바뀐다 (" + room.Sockets[west].name + ")");
@@ -992,6 +1199,9 @@ namespace DungeonProto.DungeonGen.EditorTools
             mine.kind = SocketKind.Entrance;
             Check(TileValidator.ValidateSocket(mine).Exists(i => i.level == IssueLevel.Error && i.message.Contains("공통")), "소켓 그룹: 구역 그룹에 출입 소켓이 있으면 오류가 난다");
             mine.kind = SocketKind.Connect;
+            mine.alsoEntrance = true;
+            Check(TileValidator.ValidateSocket(mine).Exists(i => i.level == IssueLevel.Error && i.message.Contains("겸용") && i.message.Contains("공통")), "소켓 그룹: 구역 그룹에 겸용 소켓이 있으면 오류가 난다");
+            mine.alsoEntrance = false;
 
             // 던전 전체 검사는 이 던전의 구역 그룹 소켓을 본다
             mine.blockerPrefab = null;
@@ -1083,7 +1293,7 @@ namespace DungeonProto.DungeonGen.EditorTools
                 if (AssetDatabase.IsValidFolder(dungeonFolder)) AssetDatabase.DeleteAsset(dungeonFolder);
             }
             if (AssetDatabase.IsValidFolder(tempAssets)) AssetDatabase.DeleteAsset(tempAssets);
-            foreach (string socketCode in new[] { TempSocketCode, GroupSocketCode })
+            foreach (string socketCode in new[] { TempSocketCode, GroupSocketCode, DualSocketCode })
             {
                 foreach (string file in new[] { "Socket_" + socketCode + ".prefab", "Socket_" + socketCode + "_Mat.mat", "Blocker_" + socketCode + ".prefab", socketCode + ".asset" })
                 {
