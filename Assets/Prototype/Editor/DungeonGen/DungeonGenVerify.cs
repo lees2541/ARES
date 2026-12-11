@@ -899,9 +899,11 @@ namespace DungeonProto.DungeonGen.EditorTools
             Check(dualType != null && File.ReadAllText(AssetDatabase.GetAssetPath(dualType)).Contains("alsoEntrance: 1"), "겸용 소켓: 소켓 파일에 겸용이 적힌다");
             Check(door.IsConnect && !door.IsEntrance && !door.IsDual && entrance.IsEntrance && !entrance.IsConnect && !entrance.IsDual,
                 "겸용 소켓: 연결 소켓과 출입 소켓은 한 가지 역할만 한다");
-            Check(DungeonGenProject.CreateSocket("검사 겸용 구역", DualSocketCode + "Zone", SocketKind.Connect, 2f, 2.6f, Color.magenta, zone, true) == null,
-                "겸용 소켓: 구역 그룹으로는 만들지 않는다");
-            Check(!DungeonGenProject.CanMoveSocket(dualType, zone, out string dualWhy) && dualWhy.Contains("공통"), "겸용 소켓: 구역 그룹으로 옮길 수 없다");
+            // 출입구로 쓰이는 소켓도 구역 그룹에 둘 수 있다 (중개 방과 그 구역의 입구 방 사이에 쓴다)
+            SocketType zoneDual = DungeonGenProject.CreateSocket("검사 겸용 구역", DualSocketCode + "Zone", SocketKind.Connect, 2f, 2.6f, Color.magenta, zone, true);
+            Check(zoneDual != null && zoneDual.IsDual && DungeonGenProject.SocketZone(zoneDual) == zone, "겸용 소켓: 구역 그룹으로도 만들 수 있다");
+            Check(zoneDual != null && DungeonGenProject.DeleteSocket(zoneDual), "겸용 소켓: 구역 그룹의 겸용 소켓을 지운다");
+            Check(DungeonGenProject.CanMoveSocket(dualType, zone, out _), "겸용 소켓: 쓰는 조각이 없으면 구역 그룹으로 옮길 수 있다");
 
             bool swapped = TileFactory.ChangeSocketType(tile, 0, dualType);
             bool valued = TileFactory.SetSocketValues(tile, 0, "점검", (t, so) =>
