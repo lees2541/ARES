@@ -1210,12 +1210,18 @@ namespace DungeonProto.DungeonGen.EditorTools
                 // 그리지 않는 조각의 자리를 눌러도 그 조각이 선택되지 않는다
                 Vector2[] points = window.PreviewTilePointsInWindow;
                 int hidden = r != null ? r.tiles.FindIndex(t => t.zoneId != upId) : -1;
+                // 지도 칸 안에 있는 자리만 누른다 (칸 밖이면 창의 다른 단추가 눌린다)
+                if (r != null && points.Length == r.tiles.Count)
+                    hidden = r.tiles.FindIndex(t => t.zoneId != upId && window.PreviewMapRectInWindow.Contains(points[t.index]));
                 if (hidden >= 0 && points.Length == r.tiles.Count)
                 {
                     Send(EventType.MouseDown, points[hidden]);
                     Send(EventType.MouseUp, points[hidden]);
                     Stage3Line(window.PreviewSelectedIndex != hidden, $"a tile that is not drawn cannot be selected (clicked {hidden}, selected {window.PreviewSelectedIndex})");
                 }
+                else Stage3Line(true, "no hidden tile lies inside the map area in the zone map view, so none was clicked");
+                // 빈 자리를 누르면 선택이 풀린다. 그림에는 고른 조각이 보이게 다시 고른다
+                if (stackedTile >= 0) window.SelectPreviewTile(stackedTile);
             }
             catch (System.Exception e)
             {

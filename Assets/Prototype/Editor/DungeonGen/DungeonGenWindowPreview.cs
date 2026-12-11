@@ -80,6 +80,9 @@ namespace DungeonProto.DungeonGen.EditorTools
         /// <summary>미리보기 지도에서 놓인 조각의 가운데 (창 기준 좌표). 화면을 찍는 스크립트가 조각을 고를 때 쓴다.</summary>
         [System.NonSerialized] public Vector2[] PreviewTilePointsInWindow = new Vector2[0];
 
+        /// <summary>미리보기 탭의 지도 칸 (창 기준 좌표). 화면을 찍는 스크립트가 누를 자리가 지도 안인지 볼 때 쓴다.</summary>
+        [System.NonSerialized] public Rect PreviewMapRectInWindow;
+
         /// <summary>지금 미리보기에 그려진 배치. 아직 계산하지 않았으면 null.</summary>
         public LayoutResult PreviewResult => previewResult;
 
@@ -1421,7 +1424,11 @@ namespace DungeonProto.DungeonGen.EditorTools
             Event e = Event.current;
             LayoutResult r = previewResult;
             DungeonLayoutSource source = previewSource;
-            if (e.type == EventType.Repaint) EditorGUI.DrawRect(area, Map3DBackground);
+            if (e.type == EventType.Repaint)
+            {
+                EditorGUI.DrawRect(area, Map3DBackground);
+                PreviewMapRectInWindow = new Rect(GUIUtility.GUIToScreenPoint(area.position) - position.position, area.size);
+            }
             if (r == null || source == null || r.tiles.Count == 0 || area.width < 20f || area.height < 20f)
             {
                 if (r != null && r.tiles.Count == 0) GUI.Label(area, "놓인 조각이 없습니다", mapLabel);
@@ -1609,7 +1616,7 @@ namespace DungeonProto.DungeonGen.EditorTools
                         float y = LevelY(level);
                         Vector2 a = Screen3D(minX, y, minZ), b = Screen3D(maxX, y, minZ), c = Screen3D(maxX, y, maxZ), d = Screen3D(minX, y, maxZ);
                         bool picked = previewLevel == level;
-                        Loop3D(a, b, c, d, new Color(1f, 1f, 1f, picked ? 0.45f : 0.2f), picked ? 1.5f : 1f);
+                        Loop3D(a, b, c, d, new Color(1f, 1f, 1f, picked ? 0.55f : 0.3f), picked ? 1.5f : 1f);
                         Vector2 left = a;
                         if (b.x < left.x) left = b;
                         if (c.x < left.x) left = c;
@@ -1722,15 +1729,16 @@ namespace DungeonProto.DungeonGen.EditorTools
                     {
                         if (state3D[i] == 2 || previewLinkLow[i] >= previewLinkHigh[i]) continue;
                         PlacedTile tile = r.tiles[i];
-                        // 조각의 북동쪽 모서리 안쪽에 세운다. 가운데에 두면 조각 이름과 겹친다
-                        float cx = tile.cellX + tile.Width - 0.28f, cz = tile.cellZ + tile.Depth - 0.28f;
+                        // 보는 쪽에 가까운 모서리 안쪽에 세운다. 그 자리의 세로선은 화면에서 옆면 위에 놓여, 윗면에 적는 조각 이름과 겹치지 않는다
+                        float cx = v3FaceX == 1 ? tile.cellX + tile.Width - 0.28f : tile.cellX + 0.28f;
+                        float cz = v3FaceZ == 1 ? tile.cellZ + tile.Depth - 0.28f : tile.cellZ + 0.28f;
                         Vector2 low = Screen3D(cx, LevelY(previewLinkLow[i]) + v3LevelH * 0.1f, cz);
                         Vector2 high = Screen3D(cx, LevelY(previewLinkHigh[i]) + v3LevelH * 0.1f, cz);
                         var linkColor = new Color(1f, 1f, 1f, state3D[i] == 0 ? 0.95f : 0.3f);
                         Handles.color = linkColor;
                         if ((high - low).sqrMagnitude > 16f)
                         {
-                            Dashed3D(low, high, linkColor, 2f, 5f, 4f);
+                            Dashed3D(low, high, linkColor, 2f, 3f, 3f);
                             Handles.color = linkColor;
                             Handles.DrawSolidDisc(low, Vector3.forward, 3f);
                             Handles.DrawSolidDisc(high, Vector3.forward, 3f);
@@ -1771,14 +1779,15 @@ namespace DungeonProto.DungeonGen.EditorTools
                     }
                     if (text.Length == 0) continue;
                     var labelRect = new Rect(center.x - roomX * 0.5f, center.y - roomY * 0.5f, roomX, roomY);
-                    // 글자가 더 가까운 조각에 닿으면 적지 않는다. 적으면 그 조각의 이름처럼 읽힌다 (아래층 조각의 이름이 위층 조각 위에 뜬다)
+                    // 글자가 더 높이 올라온 가까운 조각에 닿으면 적지 않는다. 적으면 그 조각의 이름처럼 읽힌다 (아래층 조각의 이름이 위층 조각 위에 뜬다).
+                    // 높이가 같은 이웃은 윗면을 가리지 못하므로 따지지 않는다 (따지면 가려지지 않은 이름까지 빠진다)
                     Rect textRect = MapTextRect(labelRect, text);
                     textRect = new Rect(textRect.x - 2f, textRect.y - 1f, textRect.width + 4f, textRect.height + 2f);
                     bool covered = false;
                     for (int kk = k + 1; kk < count && !covered; kk++)
                     {
                         int j = order3D[kk];
-                        covered = state3D[j] == 0 && BoxTouches3D(j, textRect);
+                        covered = state3D[j] == 0 && boxMax[j].y > boxMax[i].y + 0.01f && BoxTouches3D(j, textRect);
                     }
                     if (covered) continue;
                     Color before = GUI.contentColor;
