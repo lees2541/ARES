@@ -19,6 +19,7 @@ namespace DungeonProto.DungeonGen.EditorTools
     /// 그림은 화면이 아니라 창에서 바로 읽는다. 다른 프로그램의 창이 위를 덮고 있어도 관리 창만 찍힌다 (창 위쪽의 탭 줄은 찍히지 않는다).
     /// 마우스로 하는 일(소켓 끌기, 지도에서 조각 고르기, 조각 그림에서 클릭으로 소켓을 더하고 바꾸고 지우기, 조각 표에서 더블클릭으로 열기)은
     /// 창에 이벤트를 보내 흉내 낸다. 결과는 dragcheck.txt, previewcheck.txt, clickcheck.txt,
+    /// 층이 있는 던전의 화면은 stage2check.txt, 3D 지도의 돌리기·옮기기·확대·선택과 보기 설정은 stage3check.txt,
     /// 그림마다 제 탭에서 찍혔는지는 capturecheck.txt 에 남는다.
     /// <c>-executeMethod DungeonProto.DungeonGen.EditorTools.DungeonGenCapture.RunFromCommandLine</c>
     /// </summary>
@@ -207,7 +208,13 @@ namespace DungeonProto.DungeonGen.EditorTools
                     case 23: Shot(window, "window_19_preview_3d.png", 3); Show3DLevel(); break;
                     case 24: Shot(window, "window_20_preview_level.png", 3); Show3DZone(); break;
                     case 25: Shot(window, "window_21_zone_levels.png", 0); Show3DDungeon(); break;
-                    case 26: Shot(window, "window_22_dungeon_levels_pools.png", 2); break;
+                    case 26: Shot(window, "window_22_dungeon_levels_pools.png", 2); Begin3DView(); break;
+                    case 27: Mouse3DView(); break;
+                    case 28: Shot(window, "window_23_preview_3d_view.png", 3); Spread3DView(); break;
+                    case 29: Spread3DCheck(); Shot(window, "window_24_preview_3d_spread.png", 3); ZoneMap3DView(); break;
+                    case 30: ZoneMap3DCheck(); Shot(window, "window_25_preview_3d_zone_map.png", 3); Top3DView(); break;
+                    case 31: Top3DCheck(); Shot(window, "window_26_preview_3d_top.png", 3); Sample3DView(); break;
+                    case 32: Sample3DCheck(); Shot(window, "window_27_preview_3d_sample.png", 3); break;
                     default:
                         EditorApplication.update -= Tick;
                         File.WriteAllText("Logs/DungeonGen/capturecheck.txt",
@@ -266,6 +273,8 @@ namespace DungeonProto.DungeonGen.EditorTools
         /// </summary>
         static void ShowTempPreview()
         {
+            // 여기부터 2단계 화면까지는 평면 지도로 확인한다 (그림을 전과 견줄 수 있게). 3D 지도는 맨 끝의 3단계 확인에서 본다
+            window.Preview3D = false;
             window.SelectDungeon(dungeon);
             SetTab(3);
             window.Focus();
@@ -1037,6 +1046,288 @@ namespace DungeonProto.DungeonGen.EditorTools
             window.Focus();
             window.Repaint();
         }
+
+        // ── 3단계 화면: 돌려 가며 보는 3D 미리보기. 마우스 이벤트를 창에 보내 돌리기, 옮기기, 확대, 선택을 흉내 낸다.
+        //    결과는 Logs/DungeonGen/stage3check.txt
+
+        static void Stage3Line(bool ok, string what) => File.AppendAllText("Logs/DungeonGen/stage3check.txt", (ok ? "OK    " : "FAIL  ") + what + "\n");
+
+        static void SendDrag(Vector2 from, Vector2 delta, int button)
+        {
+            Send(EventType.MouseDown, from, button);
+            var e = new Event { type = EventType.MouseDrag, mousePosition = from + delta, delta = delta, button = button };
+            try { window.SendEvent(e); }
+            catch (ExitGUIException) { }
+            Send(EventType.MouseUp, from + delta, button);
+        }
+
+        static void Reset3DView(int level, int zone, bool zoneMap, float spread, float yaw, float pitch)
+        {
+            window.Preview3D = true;
+            window.SetPreviewFilter(spread, level, zone, zoneMap);
+            window.SetPreviewCamera(yaw, pitch);
+            window.FitPreview();
+            window.Focus();
+            window.Repaint();
+        }
+
+        /// <summary>층이 있는 던전을 3D 지도로 띄운다 (처음의 비스듬한 방향).</summary>
+        static void Begin3DView()
+        {
+            File.WriteAllText("Logs/DungeonGen/stage3check.txt", "");
+            try
+            {
+                window.SelectDungeon(dungeon3D);
+                var so = new SerializedObject(window);
+                so.FindProperty("previewSideScroll").vector2Value = Vector2.zero;
+                so.FindProperty("tab").intValue = 3;
+                so.ApplyModifiedPropertiesWithoutUndo();
+                Reset3DView(int.MinValue, -1, false, 0f, 35f, 36f);
+            }
+            catch (System.Exception e)
+            {
+                Stage3Line(false, "the 3D map could not be shown: " + e.GetType().Name + ": " + e.Message);
+            }
+        }
+
+        /// <summary>누르기, 왼쪽 끌기(돌리기), 오른쪽 끌기(옮기기), 휠(확대), 두 번 누르기(가운데로)를 흉내 낸다.</summary>
+        static void Mouse3DView()
+        {
+            try
+            {
+                Layout.LayoutResult r = window.PreviewResult;
+                Vector2[] points = window.PreviewTilePointsInWindow;
+                bool ready = window.Preview3D && r != null && r.tiles.Count > 0 && points.Length == r.tiles.Count;
+                Stage3Line(ready, $"the preview tab shows the 3D map ({(r != null ? r.tiles.Count : 0)} tiles, yaw {window.PreviewYaw:0.#}, pitch {window.PreviewPitch:0.#})");
+                if (!ready) return;
+                Rect size = window.position;
+                int inside = 0;
+                foreach (Vector2 p in points) if (p.x > 0f && p.y > 0f && p.x < size.width && p.y < size.height) inside++;
+                Stage3Line(inside == points.Length, $"every tile is drawn inside the window at fit zoom ({inside}/{points.Length})");
+                Stage3Line(window.Preview3DShown == r.tiles.Count && window.Preview3DDimmed == 0 && window.Preview3DHidden == 0,
+                    $"with no filter every tile is drawn fully ({window.Preview3DShown} shown, {window.Preview3DDimmed} dimmed, {window.Preview3DHidden} hidden)");
+
+                int upper = stackedTile >= 0 && stackedTile < r.tiles.Count ? stackedTile : 0;
+                Send(EventType.MouseDown, points[upper]);
+                Send(EventType.MouseUp, points[upper]);
+                Stage3Line(window.PreviewSelectedIndex == upper, $"clicking the top face of an upper tile selects it (clicked {upper}, selected {window.PreviewSelectedIndex})");
+
+                float yaw = window.PreviewYaw, pitch = window.PreviewPitch;
+                SendDrag(points[upper], new Vector2(40f, 10f), 0);
+                Stage3Line(Mathf.Abs(Mathf.DeltaAngle(yaw, window.PreviewYaw) - 16f) < 0.5f && Mathf.Abs(window.PreviewPitch - pitch - 4f) < 0.5f && window.PreviewSelectedIndex == upper,
+                    $"dragging with the left button turns the map and keeps the selection (yaw {yaw:0.#} to {window.PreviewYaw:0.#}, pitch {pitch:0.#} to {window.PreviewPitch:0.#}, selected {window.PreviewSelectedIndex})");
+
+                Vector2 pan = window.PreviewPan;
+                yaw = window.PreviewYaw;
+                SendDrag(points[upper], new Vector2(-30f, 20f), 1);
+                Vector2 moved = window.PreviewPan - pan;
+                Stage3Line(Mathf.Abs(moved.x + 30f) < 0.5f && Mathf.Abs(moved.y - 20f) < 0.5f && Mathf.Approximately(yaw, window.PreviewYaw),
+                    $"dragging with the right button moves the map without turning it (moved {moved.x:0.#}, {moved.y:0.#})");
+
+                float zoom = window.PreviewZoom;
+                var wheel = new Event { type = EventType.ScrollWheel, mousePosition = points[upper], delta = new Vector2(0f, -3f) };
+                try { window.SendEvent(wheel); } catch (ExitGUIException) { }
+                Stage3Line(window.PreviewZoom > zoom, $"the mouse wheel zooms the 3D map ({zoom:0.##} to {window.PreviewZoom:0.##})");
+
+                // 그림은 처음 방향에서 찍는다. 고른 조각은 그대로 둔다
+                Reset3DView(int.MinValue, -1, false, 0f, 35f, 36f);
+            }
+            catch (System.Exception e)
+            {
+                Stage3Line(false, "the mouse checks of the 3D map failed: " + e.GetType().Name + ": " + e.Message);
+            }
+        }
+
+        static float gapBefore;
+        static int lowerTile = -1;
+
+        /// <summary>위층 조각과 그 아래 조각의 화면 간격을 재 두고, 층을 벌리고 위층만 고른다.</summary>
+        static void Spread3DView()
+        {
+            try
+            {
+                Layout.LayoutResult r = window.PreviewResult;
+                Vector2[] points = window.PreviewTilePointsInWindow;
+                if (r == null || points.Length != r.tiles.Count || stackedTile < 0) { Stage3Line(false, "no stacked tile to measure the level spread with"); return; }
+                Layout.PlacedTile upper = r.tiles[stackedTile];
+                float cx = upper.cellX + upper.Width * 0.5f, cz = upper.cellZ + upper.Depth * 0.5f;
+                lowerTile = r.tiles.FindIndex(o => o.level < upper.level && cx > o.cellX && cx < o.cellX + o.Width && cz > o.cellZ && cz < o.cellZ + o.Depth);
+                gapBefore = lowerTile >= 0 ? points[lowerTile].y - points[stackedTile].y : 0f;
+                window.SetPreviewFilter(1f, 1, -1, false);
+                window.SelectPreviewTile(stackedTile);
+            }
+            catch (System.Exception e)
+            {
+                Stage3Line(false, "the level spread could not be set: " + e.GetType().Name + ": " + e.Message);
+            }
+            window.Focus();
+            window.Repaint();
+        }
+
+        static void Spread3DCheck()
+        {
+            try
+            {
+                Layout.LayoutResult r = window.PreviewResult;
+                Vector2[] points = window.PreviewTilePointsInWindow;
+                bool ready = r != null && points.Length == r.tiles.Count && stackedTile >= 0 && lowerTile >= 0;
+                float gap = ready ? points[lowerTile].y - points[stackedTile].y : 0f;
+                Stage3Line(ready && gap > gapBefore + 4f, $"spreading the levels moves an upper tile away from the tile under it on screen ({gapBefore:0.#} px to {gap:0.#} px)");
+                int upperCount = ready ? r.tiles.FindAll(t => t.level <= 1 && 1 <= t.TopLevel).Count : 0;
+                Stage3Line(ready && window.Preview3DShown == upperCount && window.Preview3DDimmed == r.tiles.Count - upperCount && window.Preview3DDimmed > 0,
+                    $"choosing one level dims the tiles of the other levels ({window.Preview3DShown} shown, {window.Preview3DDimmed} dimmed, {upperCount} tiles touch level 1)");
+            }
+            catch (System.Exception e)
+            {
+                Stage3Line(false, "the level spread could not be checked: " + e.GetType().Name + ": " + e.Message);
+            }
+        }
+
+        /// <summary>위층 구역만 "구역 지도처럼" 본다.</summary>
+        static void ZoneMap3DView()
+        {
+            try
+            {
+                Reset3DView(int.MinValue, dungeon3D.zones.IndexOf(upZone), true, 0f, 35f, 36f);
+            }
+            catch (System.Exception e)
+            {
+                Stage3Line(false, "the zone map view could not be set: " + e.GetType().Name + ": " + e.Message);
+            }
+        }
+
+        static void ZoneMap3DCheck()
+        {
+            try
+            {
+                Layout.LayoutResult r = window.PreviewResult;
+                int upId = dungeon3D.zones.IndexOf(upZone);
+                int inZone = r != null ? r.CountZone(upId) : 0;
+                Stage3Line(r != null && inZone > 0 && window.Preview3DShown == inZone && window.Preview3DHidden == r.tiles.Count - inZone,
+                    $"the zone map view draws only the chosen zone ({window.Preview3DShown} shown, {window.Preview3DHidden} hidden, {inZone} tiles in the zone)");
+                Stage3Line(Mathf.Approximately(window.PreviewPitch, 90f) && Mathf.Approximately(window.PreviewYaw, 0f),
+                    $"the zone map view looks straight down with north up (yaw {window.PreviewYaw:0.#}, pitch {window.PreviewPitch:0.#})");
+                // 그리지 않는 조각의 자리를 눌러도 그 조각이 선택되지 않는다
+                Vector2[] points = window.PreviewTilePointsInWindow;
+                int hidden = r != null ? r.tiles.FindIndex(t => t.zoneId != upId) : -1;
+                if (hidden >= 0 && points.Length == r.tiles.Count)
+                {
+                    Send(EventType.MouseDown, points[hidden]);
+                    Send(EventType.MouseUp, points[hidden]);
+                    Stage3Line(window.PreviewSelectedIndex != hidden, $"a tile that is not drawn cannot be selected (clicked {hidden}, selected {window.PreviewSelectedIndex})");
+                }
+            }
+            catch (System.Exception e)
+            {
+                Stage3Line(false, "the zone map view could not be checked: " + e.GetType().Name + ": " + e.Message);
+            }
+        }
+
+        /// <summary>모든 구역을 위에서 똑바로 본다 (평면 지도와 같은 방향).</summary>
+        static void Top3DView()
+        {
+            try
+            {
+                Reset3DView(int.MinValue, -1, false, 0f, 0f, 90f);
+            }
+            catch (System.Exception e)
+            {
+                Stage3Line(false, "the top view could not be set: " + e.GetType().Name + ": " + e.Message);
+            }
+        }
+
+        static void Top3DCheck()
+        {
+            try
+            {
+                Layout.LayoutResult r = window.PreviewResult;
+                Vector2[] points = window.PreviewTilePointsInWindow;
+                bool ready = r != null && r.tiles.Count > 1 && points.Length == r.tiles.Count;
+                // 위에서 보면 동쪽 조각이 오른쪽에, 북쪽 조각이 위쪽에 그려진다 (평면 지도와 같다)
+                int agree = 0, pairs = 0;
+                for (int i = 1; ready && i < r.tiles.Count; i++)
+                {
+                    Layout.PlacedTile a = r.tiles[0], b = r.tiles[i];
+                    float dx = (b.cellX + b.Width * 0.5f) - (a.cellX + a.Width * 0.5f), dz = (b.cellZ + b.Depth * 0.5f) - (a.cellZ + a.Depth * 0.5f);
+                    Vector2 d = points[i] - points[0];
+                    if (Mathf.Abs(dx) > 0.01f) { pairs++; if (Mathf.Sign(dx) == Mathf.Sign(d.x)) agree++; }
+                    if (Mathf.Abs(dz) > 0.01f) { pairs++; if (Mathf.Sign(dz) == -Mathf.Sign(d.y)) agree++; }
+                }
+                Stage3Line(ready && pairs > 0 && agree == pairs, $"the top view draws east to the right and north up, like the flat map ({agree}/{pairs} directions agree)");
+                if (ready && stackedTile >= 0)
+                {
+                    Send(EventType.MouseDown, points[stackedTile]);
+                    Send(EventType.MouseUp, points[stackedTile]);
+                    Stage3Line(window.PreviewSelectedIndex == stackedTile, $"clicking where two tiles overlap in the top view selects the upper one (clicked {stackedTile}, selected {window.PreviewSelectedIndex})");
+
+                    // 두 번 누르면 그 조각이 가운데로 오고, 그 조각을 중심으로 돈다
+                    Send(EventType.MouseDown, points[stackedTile], 0, 2);
+                    Send(EventType.MouseUp, points[stackedTile], 0, 2);
+                    doubleClicked = stackedTile;
+                }
+            }
+            catch (System.Exception e)
+            {
+                Stage3Line(false, "the top view could not be checked: " + e.GetType().Name + ": " + e.Message);
+            }
+        }
+
+        static int doubleClicked = -1;
+
+        /// <summary>조각이 많은 예시 던전을 3D 지도로 띄운다.</summary>
+        static void Sample3DView()
+        {
+            try
+            {
+                // 앞에서 두 번 누른 조각이 돌리는 중심이 됐는지 본다 (다시 그려진 뒤라 값이 들어 있다)
+                Layout.LayoutResult r = window.PreviewResult;
+                if (doubleClicked >= 0 && r != null && doubleClicked < r.tiles.Count)
+                {
+                    Layout.PlacedTile t = r.tiles[doubleClicked];
+                    Vector3 pivot = window.PreviewPivot;
+                    bool centred = Mathf.Abs(pivot.x - (t.cellX + t.Width * 0.5f)) < 0.01f && Mathf.Abs(pivot.z - (t.cellZ + t.Depth * 0.5f)) < 0.01f;
+                    Stage3Line(centred && window.PreviewSelectedIndex == doubleClicked && window.PreviewPan == Vector2.zero,
+                        $"double clicking a tile makes it the centre the map turns around (tile {doubleClicked}, pivot {pivot.x:0.##}, {pivot.z:0.##})");
+                }
+                Reset3DView(int.MinValue, -1, false, 0f, 35f, 36f);
+                ShowSample(3);
+                window.FitPreview();
+            }
+            catch (System.Exception e)
+            {
+                Stage3Line(false, "the sample dungeon could not be shown in 3D: " + e.GetType().Name + ": " + e.Message);
+            }
+            window.Focus();
+            window.Repaint();
+        }
+
+        static void Sample3DCheck()
+        {
+            try
+            {
+                Layout.LayoutResult r = window.PreviewResult;
+                Vector2[] points = window.PreviewTilePointsInWindow;
+                bool ready = window.Preview3D && r != null && r.tiles.Count > 0 && points.Length == r.tiles.Count;
+                Rect size = window.position;
+                int inside = 0;
+                if (ready) foreach (Vector2 p in points) if (p.x > 0f && p.y > 0f && p.x < size.width && p.y < size.height) inside++;
+                Stage3Line(ready && inside == points.Length, $"the sample dungeon fits the 3D map at fit zoom ({inside}/{points.Length} tiles inside the window)");
+                int start = ready ? r.tiles.FindIndex(t => t.role == Layout.TileRole.Start) : -1;
+                if (start >= 0)
+                {
+                    Send(EventType.MouseDown, points[start]);
+                    Send(EventType.MouseUp, points[start]);
+                    Stage3Line(window.PreviewSelectedIndex == start, $"clicking the start tile of the sample dungeon selects it (clicked {start}, selected {window.PreviewSelectedIndex})");
+                    Send(EventType.MouseMove, points[start]);
+                }
+            }
+            catch (System.Exception e)
+            {
+                Stage3Line(false, "the sample dungeon could not be checked in 3D: " + e.GetType().Name + ": " + e.Message);
+            }
+            window.Repaint();
+        }
+
 
         static void Cleanup()
         {
