@@ -107,7 +107,8 @@ namespace DungeonProto.DungeonGen.EditorTools
         GUIStyle foldTitle, foldSummary;
         static readonly Color ChangedDot = new Color(0.35f, 0.62f, 1f);
         // "선택한 조각"에서 적는 중인 값 (파일 이름, 겉 크기). 다른 조각을 고르면 그 조각의 값으로 다시 채운다
-        DungeonTile editOwner;
+        // 스크립트를 다시 읽으면 아래 목록(resizeSizes)이 비므로, 그때 다시 채우도록 이 값도 남기지 않는다
+        [System.NonSerialized] DungeonTile editOwner;
         string renameText = "";
         Vector2Int resizeTo;
         bool resizeCustom;
@@ -328,7 +329,8 @@ namespace DungeonProto.DungeonGen.EditorTools
             if (tile == null || !EditorUtility.IsPersistent(tile)) return tile;
             if (draftOwner == tile && draftRoot != null && DraftTile != null) return DraftTile;
             CommitDescription(); // 적던 설명이 있으면 먼저 파일에 적는다. 편집본은 그 뒤의 내용으로 연다
-            DropDraft();
+            // 다른 조각의 저장하지 않은 변경이 아직 남아 있으면(떠난 것을 묻기 전) 여기서 먼저 묻는다
+            if (HasUnsavedSocketEdits) LeaveDraft(); else DropDraft();
             DungeonTile draft = TileFactory.BeginDraft(tile);
             if (draft == null) return tile;
             draftOwner = tile;
@@ -451,23 +453,51 @@ namespace DungeonProto.DungeonGen.EditorTools
                 return;
             }
             if (tileAsset == draftOwner && !OpenInPrefabStage(draftOwner)) return;
-            LeaveDraft();
-            GUIUtility.ExitGUI();
+            // 묻는 것은 창을 다 그린 뒤에 한다. 그리는 도중(Layout)에 묻고 빠져나가면 이어지는 Repaint 가 자리를 찾지 못해 GUI 오류가 난다
+            if (leaveQueued) return;
+            leaveQueued = true;
+            EditorApplication.delayCall += LeaveDraftLater;
         }
 
-        /// <summary>저장하지 않은 소켓 변경을 두고 떠날 때: 저장할지 묻고 편집본을 닫는다. 지금 보이는 검사 결과와 알림은 그대로 둔다.</summary>
+        [System.NonSerialized] bool leaveQueued;
+
+        void LeaveDraftLater()
+        {
+            leaveQueued = false;
+            if (this == null) return; // 그 사이 창이 닫혔다 (닫을 때 편집본도 닫혔다)
+            if (!HasUnsavedSocketEdits) return;
+            if (draftOwner != null && tileAsset == draftOwner && !OpenInPrefabStage(draftOwner)) return; // 그 조각으로 돌아왔다
+            LeaveDraft();
+        }
+
+        /// <summary>
+        /// 저장하지 않은 소켓 변경을 두고 떠날 때: 저장할지 묻고 편집본을 닫는다.
+        /// 다른 조각으로 갔으면 지금 보이는 검사 결과와 알림(새 조각의 것)을 그대로 두고,
+        /// 같은 조각이 계속 보이면(Play 에 들어갈 때 등) 그 조각의 저장된 모습으로 검사 결과와 알림을 바꾼다.
+        /// </summary>
         void LeaveDraft()
         {
+            DungeonTile owner = draftOwner;
+            bool stillShown = owner != null && tileAsset == owner;
             List<TileIssue> keptIssues = issues;
             string keptTitle = issuesTitle, keptMessage = paneMessage;
             bool keptRan = issuesRan;
             bool save = !Unattended && EditorUtility.DisplayDialog("소켓 변경을 저장할까요?",
                 UnsavedText() + "\n저장하지 않으면 고친 소켓이 사라집니다.", "저장", "버리기");
-            if (!save || !SaveSocketEdits()) DropDraft();
-            issues = keptIssues;
-            issuesTitle = keptTitle;
-            issuesRan = keptRan;
-            paneMessage = keptMessage;
+            bool saved = save && SaveSocketEdits();
+            if (!saved) DropDraft();
+            if (!stillShown)
+            {
+                issues = keptIssues;
+                issuesTitle = keptTitle;
+                issuesRan = keptRan;
+                paneMessage = keptMessage;
+            }
+            else if (!saved)
+            {
+                paneMessage = "저장하지 않은 소켓 변경을 버렸습니다.";
+                ShowIssues(TileValidator.Validate(owner), owner.name);
+            }
             Repaint();
         }
 

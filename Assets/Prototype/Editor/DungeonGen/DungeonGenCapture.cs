@@ -490,7 +490,8 @@ namespace DungeonProto.DungeonGen.EditorTools
                     window.SetGroupOpen("tile.advanced", false);
                     // "자리" 는 접어서 "등장", "상태에 따라 켤 것" 이 한 그림에 들어오게 한다
                     window.SetGroupOpen("socket.place", false);
-                    window.ScrollRightPane(0f);
+                    // 그림 아래에 저장 줄과 소켓 정보 칸이 생겨 오른쪽 칸이 길어졌다. 조각 그림만큼 내려서 두 묶음이 그림에 들어오게 한다
+                    window.ScrollRightPane(230f);
                     window.SetGroupOpen("socket.appear", true);
                     window.SetGroupOpen("socket.toggles", true);
                     lines.AppendLine((window.IsGroupOpen("socket.toggles", false) && !window.IsGroupOpen("tile.basic", true) ? "OK    " : "FAIL  ")
