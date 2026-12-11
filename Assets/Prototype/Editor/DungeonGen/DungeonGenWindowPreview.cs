@@ -73,6 +73,8 @@ namespace DungeonProto.DungeonGen.EditorTools
 
         LayoutSurvey survey;
         DungeonLayoutSource surveySource;
+        /// <summary>여러 시드로 돌려 본 던전. 던전을 바꾸면 앞 던전의 통계를 지운다.</summary>
+        DungeonDefinition surveyDungeon;
         double surveyMs;
 
         GUIStyle mapLabel, mapTip;
@@ -620,6 +622,11 @@ namespace DungeonProto.DungeonGen.EditorTools
                     GUIUtility.ExitGUI();
                 }
             }
+            if (survey != null && surveyDungeon != dungeon)
+            {
+                survey = null;
+                surveySource = null;
+            }
             if (survey == null || surveySource == null) return;
 
             LayoutSurvey s = survey;
@@ -722,6 +729,7 @@ namespace DungeonProto.DungeonGen.EditorTools
         {
             AssetDatabase.SaveAssets();
             surveySource = DungeonLayoutSource.Build(dungeon, DungeonGenProject.Settings);
+            surveyDungeon = dungeon;
             var watch = System.Diagnostics.Stopwatch.StartNew();
             try
             {

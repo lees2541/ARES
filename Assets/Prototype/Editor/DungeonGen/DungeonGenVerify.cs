@@ -51,6 +51,8 @@ namespace DungeonProto.DungeonGen.EditorTools
         const string TempCode = "VerifyTemp";
         const string OffCenterCode = "VerifyTempOff";
         const string DeleteCode = "VerifyTempDel";
+        /// <summary>받아 온 조각 점검이 만드는 던전.</summary>
+        const string PullCode = "VerifyTempPull";
         const string TempSocketCode = "VerifySock";
         /// <summary>소켓 그룹 점검이 만드는 소켓. 점검 도중에 공통 폴더로 옮겨졌다가 돌아온다.</summary>
         const string GroupSocketCode = "VerifyGroup";
@@ -160,6 +162,7 @@ namespace DungeonProto.DungeonGen.EditorTools
                 OffCenterTests(s, door, entrance, tempAssets);
                 SocketGroupTests(dungeon, baseZone, theme, door, entrance);
                 DungeonDeleteTests(dungeon, theme, door, entrance, tempAssets);
+                PulledTileTests(door, entrance);
                 Stage2Tests(s, door, wide, entrance, tempAssets);
             }
             catch (System.Exception e)
@@ -1336,6 +1339,71 @@ namespace DungeonProto.DungeonGen.EditorTools
         /// 던전 삭제. 관리 창의 "던전 삭제"가 부르는 것과 같은 함수를 쓴다.
         /// 지울 던전을 따로 만들고, 남을 던전(keep)의 구역이 그 던전의 조각과 구역을 쓰게 해 둔 뒤 지운다.
         /// </summary>
+        /// <summary>
+        /// 에디터가 켜진 채로 조각을 받아 온(pull) 상황을 흉내 낸다: 새 GUID 의 조각 프리팹과 그것을 가리키도록 바뀐 구역 설정이
+        /// 에디터 밖에서 한꺼번에 들어온다. 그 뒤 조각 표에 빈 줄("(삭제된 조각)")이 남지 않는지 본다.
+        /// </summary>
+        static void PulledTileTests(SocketType door, SocketType entrance)
+        {
+            DungeonDefinition dungeon = DungeonGenProject.CreateDungeon("검사용 받은 던전", PullCode);
+            ZoneDefinition zone = DungeonGenProject.CreateZone(dungeon, "받은 구역", "VPull", ZoneType.Base, Color.gray);
+            DungeonTile tile = Make(zone, TileKind.Room, new Vector2Int(1, 1), door, entrance, false);
+            if (tile == null) return;
+            AssetDatabase.SaveAssets();
+
+            string zonePath = AssetDatabase.GetAssetPath(zone), tilePath = AssetDatabase.GetAssetPath(tile);
+            string oldGuid = AssetDatabase.AssetPathToGUID(tilePath), newGuid = System.Guid.NewGuid().ToString("N");
+            string zoneText = File.ReadAllText(zonePath), metaText = File.ReadAllText(tilePath + ".meta");
+            if (zone.tiles.Count != 1 || !zoneText.Contains(oldGuid) || !metaText.Contains(oldGuid))
+            {
+                Fail("받은 조각: 점검을 준비하지 못했다 (구역 설정이나 .meta 에 조각의 GUID 가 없다)");
+                return;
+            }
+            string pulledPath = Path.GetDirectoryName(tilePath).Replace('\\', '/') + "/VPull_Pulled_Room_1x1.prefab";
+            string pulledZoneText = zoneText.Replace(oldGuid, newGuid);
+
+            bool auto = ZoneTileLinkRepair.Auto;
+            ZoneTileLinkRepair.Auto = false;
+            try
+            {
+                // 에디터 밖에서 들어오는 것처럼 파일로 쓴다: 새 프리팹(.meta 포함)과 그것을 가리키는 구역 설정
+                File.WriteAllBytes(pulledPath, File.ReadAllBytes(tilePath));
+                File.WriteAllText(pulledPath + ".meta", metaText.Replace(oldGuid, newGuid));
+                File.WriteAllText(zonePath, pulledZoneText);
+                AssetDatabase.Refresh();
+
+                zone = AssetDatabase.LoadAssetAtPath<ZoneDefinition>(zonePath);
+                bool emptyRow = zone != null && zone.tiles.Count == 1 && zone.tiles[0].tile == null;
+                report.AppendLine("        받은 직후: " + (emptyRow
+                    ? "조각 표에 빈 줄이 남았다 (\"(삭제된 조각)\"으로 뜨는 증상이 재현됐다)"
+                    : "조각이 바로 읽혔다 (이 방법으로는 증상이 재현되지 않았다)"));
+
+                int repaired = ZoneTileLinkRepair.RepairAll();
+                zone = AssetDatabase.LoadAssetAtPath<ZoneDefinition>(zonePath);
+                DungeonTile pulled = zone != null && zone.tiles.Count == 1 ? zone.tiles[0].tile : null;
+                Check(pulled != null && AssetDatabase.GetAssetPath(pulled) == pulledPath,
+                    "받은 조각: 받아 온 조각이 조각 표에 빈 줄 없이 뜬다");
+                Check(emptyRow == (repaired > 0), "받은 조각: 빈 줄이 남았을 때만 구역 설정을 메모리에서 다시 읽힌다");
+                Check(File.ReadAllText(zonePath) == pulledZoneText && zone != null && !EditorUtility.IsDirty(zone),
+                    "받은 조각: 구역 설정 파일은 고치지 않고 저장할 것으로 표시하지도 않는다");
+
+                // 정말 지워진 조각의 줄은 건드리지 않는다
+                AssetDatabase.DeleteAsset(pulledPath);
+                zone = AssetDatabase.LoadAssetAtPath<ZoneDefinition>(zonePath);
+                int again = ZoneTileLinkRepair.RepairAll();
+                zone = AssetDatabase.LoadAssetAtPath<ZoneDefinition>(zonePath);
+                Check(again == 0 && zone != null && zone.tiles.Count == 1 && zone.tiles[0].tile == null && File.ReadAllText(zonePath) == pulledZoneText,
+                    "받은 조각: 정말 지워진 조각의 줄은 그대로 둔다");
+            }
+            finally
+            {
+                ZoneTileLinkRepair.Auto = auto;
+                // 빈 줄이 남은 던전이 뒤의 점검에 섞이지 않게 여기서 지운다
+                string folder = DungeonGenProject.DungeonsFolder + "/" + PullCode;
+                if (AssetDatabase.IsValidFolder(folder)) AssetDatabase.DeleteAsset(folder);
+            }
+        }
+
         static void DungeonDeleteTests(DungeonDefinition keep, ZoneDefinition keepZone, SocketType door, SocketType entrance, string tempAssets)
         {
             DungeonDefinition doomed = DungeonGenProject.CreateDungeon("검사용 지울 던전", DeleteCode);
@@ -1554,7 +1622,7 @@ namespace DungeonProto.DungeonGen.EditorTools
 
         static void Cleanup(string tempAssets)
         {
-            foreach (string code in new[] { TempCode, OffCenterCode, DeleteCode, Stage2Code })
+            foreach (string code in new[] { TempCode, OffCenterCode, DeleteCode, PullCode, Stage2Code })
             {
                 string dungeonFolder = DungeonGenProject.DungeonsFolder + "/" + code;
                 if (AssetDatabase.IsValidFolder(dungeonFolder)) AssetDatabase.DeleteAsset(dungeonFolder);
