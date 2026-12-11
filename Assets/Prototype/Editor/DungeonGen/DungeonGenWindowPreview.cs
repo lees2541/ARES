@@ -862,7 +862,8 @@ namespace DungeonProto.DungeonGen.EditorTools
                     Rect rect = DrawRectOf(i);
                     if (rect.width < 30f || rect.height < 14f) continue;
                     string text = tile.role == TileRole.Start ? "시작" : tile.role == TileRole.Goal ? "목표" : "";
-                    if (previewNames && rect.width >= 56f)
+                    // 이름을 적을지는 들여 그리기 전의 너비로 정한다. 들인 너비로 보면 같은 조각인데 겹친 것만 이름이 빠진다
+                    if (previewNames && RectOf(tile).width >= 56f)
                     {
                         DungeonTile prefab = PrefabOf(source, tile);
                         string name = FitMapName(prefab != null ? prefab.Label : tile.spec.name, rect.width - 6f);
