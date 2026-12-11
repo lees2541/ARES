@@ -111,8 +111,8 @@ namespace DungeonProto.DungeonGen.EditorTools
             // 생성기는 최소 개수를 채우려고 통로, 방, 막다른 방, 층 이동 조각만 더 놓는다
             if (tile.kind == TileKind.Start && tile.minCount > 1)
                 issues.Add(new TileIssue(IssueLevel.Error, "\"시작\" 조각은 던전에 하나만 놓입니다. 최소 개수를 1 이하로 두세요.", tile));
-            if ((tile.kind == TileKind.ZoneEntrance || tile.kind == TileKind.Special) && tile.minCount > 0)
-                issues.Add(new TileIssue(IssueLevel.Warning, "\"구역 입구\"와 \"특수\" 조각은 최소 개수를 채우려고 더 놓지 않습니다. 못 채운 던전은 문제로 적히고 다시 만들어집니다.", tile));
+            if ((tile.kind == TileKind.ZoneEntrance || tile.kind == TileKind.Special || tile.kind == TileKind.Antechamber) && tile.minCount > 0)
+                issues.Add(new TileIssue(IssueLevel.Warning, "\"구역 입구\", \"특수\", \"중개 방\" 조각은 최소 개수를 채우려고 더 놓지 않습니다. 못 채운 던전은 문제로 적히고 다시 만들어집니다.", tile));
 
             TileSocket[] sockets = tile.Sockets;
             int entranceCapable = 0;
@@ -333,7 +333,8 @@ namespace DungeonProto.DungeonGen.EditorTools
                 if (Mathf.Abs(m - cell * 0.5f) <= PosTolerance) continue; // 칸 변의 가운데는 어느 조각과도 만난다
                 if (tile.zone == null) continue;
 
-                bool isEntrance = own.socket.type.kind == SocketKind.Entrance;
+                // 중개 방은 출입 소켓(겸용 포함)이 구역 쪽이고 나머지가 기본 구역 쪽이다
+                bool isEntrance = tile.kind == TileKind.Antechamber ? own.socket.type.IsEntrance : own.socket.type.kind == SocketKind.Entrance;
                 List<KeyValuePair<SocketType, float>> pool;
                 if (isEntrance) pool = entrance ?? (entrance = CollectOffsets(tile, s, placed, size, true));
                 else pool = connect ?? (connect = CollectOffsets(tile, s, placed, size, false));
@@ -355,7 +356,34 @@ namespace DungeonProto.DungeonGen.EditorTools
             float cell = s.cellSize;
             string selfPath = DungeonGenProject.AssetPathOf(tile.gameObject);
             var zones = new List<ZoneDefinition>();
-            if (!entrance)
+            bool room = tile.kind == TileKind.Antechamber;
+            if (room || entrance)
+            {
+                // 중개 방과 그 구역의 입구 조각은 출입 소켓끼리 만난다. 중개 방의 나머지 소켓은 기본 구역 조각의 연결 소켓과 만난다
+                foreach (ZoneTileEntry e in tile.zone.tiles)
+                {
+                    if (!entrance || e == null || e.tile == null || (e.tile.kind == TileKind.Antechamber) == room) continue;
+                    if (!string.IsNullOrEmpty(selfPath) && AssetDatabase.GetAssetPath(e.tile) == selfPath) continue;
+                    Vector2 otherSize = new Vector2(e.tile.footprint.x * cell, e.tile.footprint.y * cell);
+                    foreach (TileSocket socket in e.tile.Sockets)
+                    {
+                        if (socket.type == null || !socket.type.IsEntrance) continue;
+                        if (!TileFactory.TryReadPlace(e.tile, socket, s.levelHeight, out TileEdge edge, out float along, out _)) continue;
+                        list.Add(new KeyValuePair<SocketType, float>(socket.type, TileFactory.ClockwiseOffset(edge, along, otherSize, cell)));
+                    }
+                }
+            }
+            if (room)
+            {
+                if (entrance) return list;
+                foreach (DungeonDefinition dungeon in DungeonGenProject.Dungeons())
+                {
+                    if (!dungeon.zones.Contains(tile.zone)) continue;
+                    foreach (ZoneDefinition z in dungeon.zones)
+                        if (z != null && z != tile.zone && z.zoneType == ZoneType.Base) zones.Add(z);
+                }
+            }
+            else if (!entrance)
             {
                 zones.Add(tile.zone);
                 // 이 조각을 두 번 놓으면 자기 자신과도 이어진다. 저장하지 않은 지금 상태로 본다
@@ -379,6 +407,8 @@ namespace DungeonProto.DungeonGen.EditorTools
                     if (e == null || e.tile == null) continue;
                     if (!string.IsNullOrEmpty(selfPath) && AssetDatabase.GetAssetPath(e.tile) == selfPath) continue;
                     Vector2 otherSize = new Vector2(e.tile.footprint.x * cell, e.tile.footprint.y * cell);
+                    // 다른 구역의 중개 방은 그 구역 안에서만 출입 소켓을 쓴다
+                    if (entrance && e.tile.kind == TileKind.Antechamber) continue;
                     foreach (TileSocket socket in e.tile.Sockets)
                     {
                         if (socket.type == null || (socket.type.kind == SocketKind.Entrance) != entrance) continue;
@@ -403,9 +433,21 @@ namespace DungeonProto.DungeonGen.EditorTools
                 levels.Add(Mathf.RoundToInt(tile.transform.InverseTransformPoint(socket.transform.position).y / levelHeight));
             }
 
-            bool mayHaveEntrance = tile.kind == TileKind.ZoneEntrance || tile.kind == TileKind.Special;
+            bool mayHaveEntrance = tile.kind == TileKind.ZoneEntrance || tile.kind == TileKind.Special || tile.kind == TileKind.Antechamber;
             if (entrance > 0 && !mayHaveEntrance)
-                issues.Add(new TileIssue(IssueLevel.Error, "출입 소켓은 \"구역 입구\"와 \"특수\" 조각에만 둘 수 있습니다. 다른 조각에서는 연결과 출입구를 모두 켠 소켓(겸용)을 쓰세요.", tile));
+                issues.Add(new TileIssue(IssueLevel.Error, "출입 소켓은 \"구역 입구\", \"특수\", \"중개 방\" 조각에만 둘 수 있습니다. 다른 조각에서는 연결과 출입구를 모두 켠 소켓(겸용)을 쓰세요.", tile));
+            if (tile.kind == TileKind.Antechamber)
+            {
+                // 중개 방: 연결 소켓은 기본 구역 쪽, 출입 소켓(겸용 포함)은 구역 쪽이다
+                if (tile.footprint.x != 1 || tile.footprint.y != 1)
+                    issues.Add(new TileIssue(IssueLevel.Error, $"\"중개 방\"은 1 x 1칸이어야 합니다 (지금 {tile.footprint.x} x {tile.footprint.y}칸).", tile));
+                if (tile.zone != null && tile.zone.zoneType == ZoneType.Base)
+                    issues.Add(new TileIssue(IssueLevel.Error, "\"중개 방\"은 기본 구역에 둘 수 없습니다. 기본 구역과 이어 줄 구역에 만드세요.", tile));
+                if (entrance + dual == 0)
+                    issues.Add(new TileIssue(IssueLevel.Error, "\"중개 방\"에 구역 쪽 소켓이 없습니다. 이 구역의 입구 조각과 이어질 출입 소켓을 추가하세요.", tile));
+                if (sockets.Length - entrance - dual == 0)
+                    issues.Add(new TileIssue(IssueLevel.Error, "\"중개 방\"에 기본 구역 쪽 소켓이 없습니다. 기본 구역의 조각이 쓰는 연결 소켓을 추가하세요.", tile));
+            }
             if (entrance + dual == 0 && tile.kind == TileKind.ZoneEntrance)
                 issues.Add(new TileIssue(IssueLevel.Error, "\"구역 입구\" 조각에는 출입 소켓이 필요합니다.", tile));
             if (entrance + dual == 0 && tile.kind == TileKind.Special && sockets.Length > 0)
@@ -415,7 +457,7 @@ namespace DungeonProto.DungeonGen.EditorTools
             if (tile.kind == TileKind.LevelChange && levels.Count < 2)
                 issues.Add(new TileIssue(IssueLevel.Warning, "\"층 이동\" 조각인데 소켓이 모두 같은 층에 있습니다.", tile));
             // 구역 입구는 출입 소켓과 안쪽 소켓이 다른 층에 있어도 된다 (층을 바꾸는 구역 입구)
-            if (tile.kind != TileKind.LevelChange && tile.kind != TileKind.Special && tile.kind != TileKind.ZoneEntrance && levels.Count > 1)
+            if (tile.kind != TileKind.LevelChange && tile.kind != TileKind.Special && tile.kind != TileKind.ZoneEntrance && tile.kind != TileKind.Antechamber && levels.Count > 1)
                 issues.Add(new TileIssue(IssueLevel.Info, "소켓이 여러 층에 있습니다. 층을 오가는 조각이면 종류를 \"층 이동\"으로 바꾸세요.", tile));
 
             if (tile.kind == TileKind.Start)
@@ -557,7 +599,7 @@ namespace DungeonProto.DungeonGen.EditorTools
                         issues.Add(new TileIssue(IssueLevel.Warning, $"{z}: 기본 구역과는 떨어뜨릴 수 없습니다. 시작에서의 거리로 정하세요.", zone));
                 }
 
-            int start = 0, entrance = 0, special = 0, count = 0, dualCapable = 0, levelChanging = 0;
+            int start = 0, entrance = 0, special = 0, count = 0, dualCapable = 0, levelChanging = 0, rooms = 0;
             var listed = new HashSet<string>();
             for (int i = 0; i < zone.tiles.Count; i++)
             {
@@ -576,8 +618,9 @@ namespace DungeonProto.DungeonGen.EditorTools
                 if (e.tile.kind == TileKind.Start) start++;
                 if (e.tile.kind == TileKind.ZoneEntrance) entrance++;
                 if (e.tile.kind == TileKind.Special) special++;
-                if (e.tile.kind != TileKind.ZoneEntrance && e.tile.kind != TileKind.Special && e.tile.kind != TileKind.Start && HasDualSocket(e.tile)) dualCapable++;
-                if ((e.tile.kind == TileKind.ZoneEntrance || e.tile.kind == TileKind.Special) && SocketsOnSeveralLevels(e.tile)) levelChanging++;
+                if (e.tile.kind == TileKind.Antechamber) rooms++;
+                if (e.tile.kind != TileKind.ZoneEntrance && e.tile.kind != TileKind.Special && e.tile.kind != TileKind.Start && e.tile.kind != TileKind.Antechamber && HasDualSocket(e.tile)) dualCapable++;
+                if ((e.tile.kind == TileKind.ZoneEntrance || e.tile.kind == TileKind.Special || e.tile.kind == TileKind.Antechamber) && SocketsOnSeveralLevels(e.tile)) levelChanging++;
             }
 
             // 기본 구역보다 위나 아래에 놓으려면 층을 바꾸는 구역 입구가 이 구역이나 기본 구역에 있어야 한다
@@ -619,8 +662,9 @@ namespace DungeonProto.DungeonGen.EditorTools
                 case ZoneType.Base:
                     if (start == 0)
                         issues.Add(new TileIssue(IssueLevel.Warning, $"{z}: \"시작\" 조각이 없습니다. 입장 지점이 될 조각을 만드세요.", zone));
-                    if (entrance == 0 && dungeon != null && HasOtherZones(dungeon, zone))
-                        issues.Add(new TileIssue(IssueLevel.Warning, $"{z}: \"구역 입구\" 조각이 없습니다. 다른 구역을 붙이려면 필요합니다.", zone));
+                    // 중개 방이 있는 구역은 기본 구역의 "구역 입구" 조각 없이 붙는다
+                    if (entrance == 0 && dungeon != null && HasZonesWithoutAntechamber(dungeon, zone))
+                        issues.Add(new TileIssue(IssueLevel.Warning, $"{z}: \"구역 입구\" 조각이 없습니다. 중개 방이 없는 구역을 붙이려면 필요합니다.", zone));
                     break;
                 case ZoneType.Theme:
                     if (entrance == 0 && dualCapable == 0)
@@ -629,11 +673,72 @@ namespace DungeonProto.DungeonGen.EditorTools
                 case ZoneType.Special:
                     if (special == 0)
                         issues.Add(new TileIssue(IssueLevel.Warning, $"{z}: \"특수\" 조각이 없습니다. 특수 구역은 조각 하나가 구역 전체입니다.", zone));
-                    if (special != count)
-                        issues.Add(new TileIssue(IssueLevel.Warning, $"{z}: 특수 구역에 \"특수\"가 아닌 조각이 있습니다.", zone));
+                    if (special + rooms != count)
+                        issues.Add(new TileIssue(IssueLevel.Warning, $"{z}: 특수 구역에 \"특수\"와 \"중개 방\"이 아닌 조각이 있습니다.", zone));
                     break;
             }
+            if (rooms > 0 && zone.zoneType != ZoneType.Base) CheckAntechambers(zone, z, dungeon, issues);
             return issues;
+        }
+
+        /// <summary>
+        /// 중개 방이 실제로 이어질 수 있는지 본다: 구역 쪽 소켓과 같은 출입 소켓을 가진 입구 조각이 이 구역에 있는지,
+        /// 기본 구역 쪽 소켓과 같은 연결 소켓을 가진 조각이 기본 구역에 있는지.
+        /// </summary>
+        static void CheckAntechambers(ZoneDefinition zone, string z, DungeonDefinition dungeon, List<TileIssue> issues)
+        {
+            var entryTypes = new HashSet<SocketType>();
+            foreach (ZoneTileEntry e in zone.tiles)
+            {
+                if (e == null || e.tile == null || e.tile.kind == TileKind.Antechamber || e.tile.kind == TileKind.Start) continue;
+                foreach (TileSocket socket in e.tile.Sockets)
+                    if (socket.type != null && socket.type.IsEntrance) entryTypes.Add(socket.type);
+            }
+            HashSet<SocketType> baseTypes = null;
+            if (dungeon != null)
+            {
+                baseTypes = new HashSet<SocketType>();
+                foreach (ZoneDefinition other in DungeonGenProject.Zones(dungeon))
+                {
+                    if (other.zoneType != ZoneType.Base) continue;
+                    foreach (ZoneTileEntry e in other.tiles)
+                    {
+                        if (e == null || e.tile == null) continue;
+                        foreach (TileSocket socket in e.tile.Sockets)
+                            if (socket.type != null && socket.type.kind == SocketKind.Connect) baseTypes.Add(socket.type);
+                    }
+                }
+            }
+            foreach (ZoneTileEntry e in zone.tiles)
+            {
+                if (e == null || e.tile == null || e.tile.kind != TileKind.Antechamber) continue;
+                bool zoneSide = false, baseSide = baseTypes == null;
+                foreach (TileSocket socket in e.tile.Sockets)
+                {
+                    if (socket.type == null) continue;
+                    if (socket.type.IsEntrance) zoneSide |= entryTypes.Contains(socket.type);
+                    else if (baseTypes != null) baseSide |= baseTypes.Contains(socket.type);
+                }
+                if (!zoneSide)
+                    issues.Add(new TileIssue(IssueLevel.Warning, $"{z}: 중개 방 \"{e.tile.name}\"의 구역 쪽 소켓과 같은 출입 소켓을 가진 입구 조각이 없습니다. 이 구역의 \"구역 입구\"나 \"특수\" 조각에 같은 출입 소켓을 두세요.", e.tile));
+                if (!baseSide)
+                    issues.Add(new TileIssue(IssueLevel.Warning, $"{z}: 중개 방 \"{e.tile.name}\"의 기본 구역 쪽 소켓과 같은 연결 소켓을 가진 조각이 기본 구역에 없습니다.", e.tile));
+            }
+        }
+
+        static bool HasAntechamber(ZoneDefinition zone)
+        {
+            foreach (ZoneTileEntry e in zone.tiles)
+                if (e != null && e.tile != null && e.tile.kind == TileKind.Antechamber) return true;
+            return false;
+        }
+
+        /// <summary>던전에 중개 방이 없는 다른 구역이 있는지. 그런 구역은 기본 구역의 "구역 입구" 조각이 있어야 붙는다.</summary>
+        static bool HasZonesWithoutAntechamber(DungeonDefinition dungeon, ZoneDefinition self)
+        {
+            foreach (ZoneDefinition z in dungeon.zones)
+                if (z != null && z != self && z.zoneType != ZoneType.Base && !HasAntechamber(z)) return true;
+            return false;
         }
 
         static bool HasDualSocket(DungeonTile tile)
@@ -728,13 +833,6 @@ namespace DungeonProto.DungeonGen.EditorTools
                 issues.Add(new TileIssue(IssueLevel.Error, $"{n}: 던전에서 이어지는 수의 최소({socket.minLinks})가 최대({socket.maxLinks})보다 큽니다.", socket));
             if (socket.alsoEntrance && socket.kind != SocketKind.Connect)
                 issues.Add(new TileIssue(IssueLevel.Info, $"{n}: 출입 소켓에는 겸용 표시가 필요 없습니다. 소켓 탭의 \"역할\"을 다시 고르면 정리됩니다.", socket));
-            if (socket.IsEntrance)
-            {
-                ZoneDefinition group = DungeonGenProject.SocketZone(socket);
-                if (group != null)
-                    issues.Add(new TileIssue(IssueLevel.Error,
-                        $"{n}: {(socket.IsDual ? "겸용 소켓" : "출입 소켓")}이 구역 \"{group.Label}\" 그룹에 있습니다. 출입구로 쓰이는 소켓은 두 구역이 함께 쓰므로 공통에 두어야 합니다. 소켓 탭에서 그룹을 \"공통\"으로 바꾸세요.", socket));
-            }
             return issues;
         }
 

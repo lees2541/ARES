@@ -61,6 +61,8 @@ namespace DungeonProto.DungeonGen.EditorTools
         /// <summary>2단계(3D, 등장 풀, 속성) 점검이 만드는 던전과 겸용 소켓.</summary>
         const string Stage2Code = "VerifyTempS2";
         const string Stage2DualCode = "VerifyDual2";
+        /// <summary>중개 방 점검이 만드는 던전.</summary>
+        const string AnteCode = "VerifyTempAnte";
 
         static StringBuilder report;
         static int failures;
@@ -164,6 +166,7 @@ namespace DungeonProto.DungeonGen.EditorTools
                 DungeonDeleteTests(dungeon, theme, door, entrance, tempAssets);
                 PulledTileTests(door, entrance);
                 Stage2Tests(s, door, wide, entrance, tempAssets);
+                AntechamberTests(s, door, wide, entrance, tempAssets);
             }
             catch (System.Exception e)
             {
@@ -371,6 +374,126 @@ namespace DungeonProto.DungeonGen.EditorTools
         /// 규칙 자체는 <see cref="LayoutScenarios"/> 가 보고, 여기서는 관리 툴로 만든 조각과 설정 파일로 같은 결과가 나오는지 본다.
         /// 던전: 기본 구역(평면), 기본 구역보다 위에 놓이는 테마 구역, 등장 풀에 든 테마 구역 둘.
         /// </summary>
+        // ───────── 중개 방 ─────────
+
+        /// <summary>
+        /// 중개 방: 기본 구역에 "구역 입구" 조각이 없는 던전을 만들어, 구역이 자기 중개 방으로 기본 구역에 붙는지 본다.
+        /// 테마 구역의 중개 방은 구역 그룹의 출입 소켓으로 그 구역의 입구 조각과 이어진다.
+        /// </summary>
+        static void AntechamberTests(DungeonGenSettings s, SocketType door, SocketType wide, SocketType entrance, string tempAssets)
+        {
+            const string L = "중개 방: ";
+            DungeonDefinition dungeon = DungeonGenProject.CreateDungeon("검사용 던전 (중개 방)", AnteCode);
+            ZoneDefinition baseZone = DungeonGenProject.CreateZone(dungeon, "검사 중개 기본", "AnBase", ZoneType.Base, Color.gray);
+            ZoneDefinition theme = DungeonGenProject.CreateZone(dungeon, "검사 중개 테마", "AnTheme", ZoneType.Theme, Color.cyan);
+            ZoneDefinition special = DungeonGenProject.CreateZone(dungeon, "검사 중개 특수", "AnSpecial", ZoneType.Special, Color.yellow);
+            if (dungeon == null || baseZone == null || theme == null || special == null)
+            {
+                Fail(L + "점검용 던전과 구역을 만들지 못했다");
+                return;
+            }
+            SocketType threshold = DungeonGenProject.CreateSocket("검사 중개 출입", "AnThreshold", SocketKind.Entrance, 4f, 3.2f, new Color(1f, 0.6f, 0.2f, 0.4f), theme);
+            Check(threshold != null && DungeonGenProject.SocketZone(threshold) == theme, L + "구역 그룹의 출입 소켓을 만든다");
+            if (threshold == null) return;
+            held.AddRange(new Object[] { dungeon, baseZone, theme, special, threshold });
+
+            // 기본 구역: "구역 입구" 조각이 없다
+            Make(baseZone, TileKind.Start, new Vector2Int(2, 2), door, entrance, false);
+            Make(baseZone, TileKind.Room, new Vector2Int(1, 1), door, entrance, false);
+            Make(baseZone, TileKind.Room, new Vector2Int(2, 2), door, entrance, false);
+            Make(baseZone, TileKind.Corridor, new Vector2Int(1, 2), door, entrance, false);
+            Make(baseZone, TileKind.Corridor, new Vector2Int(1, 1), door, entrance, false);
+            Make(baseZone, TileKind.DeadEnd, new Vector2Int(1, 1), door, entrance, false);
+
+            // 테마 구역: 중개 방(기본 구역 쪽은 공통 문 소켓, 구역 쪽은 구역 그룹의 출입 소켓)과 같은 출입 소켓을 가진 구역 입구
+            DungeonTile room = Make(theme, TileKind.Antechamber, new Vector2Int(1, 1), door, threshold, false);
+            ExpectClean(room, L + "중개 방 1x1 (테마 구역)");
+            if (room == null) return;
+            string roomName = room.name;
+            Check(roomName == "AnTheme_Antechamber_1x1_01", L + "파일 이름이 자동으로 정해진다 (" + roomName + ")");
+            DungeonTile entry = Make(theme, TileKind.ZoneEntrance, new Vector2Int(2, 3), wide, threshold, false);
+            ExpectClean(entry, L + "구역 그룹의 출입 소켓을 쓴 구역 입구");
+            Make(theme, TileKind.Room, new Vector2Int(2, 2), wide, entrance, false);
+            Make(theme, TileKind.Corridor, new Vector2Int(1, 1), wide, entrance, false);
+            Make(theme, TileKind.DeadEnd, new Vector2Int(1, 1), wide, entrance, false);
+            theme.tileCountMin = 4;
+            theme.tileCountMax = 6;
+            // 특수 구역: 중개 방과 특수 조각이 공통 출입 소켓으로 이어진다
+            ExpectClean(Make(special, TileKind.Antechamber, new Vector2Int(1, 1), door, entrance, false), L + "중개 방 1x1 (특수 구역)");
+            Make(special, TileKind.Special, new Vector2Int(3, 5), door, entrance, true);
+            special.edgeOnly = true;
+            EditorUtility.SetDirty(theme);
+            EditorUtility.SetDirty(special);
+            AssetDatabase.SaveAssets();
+
+            // 검사: 구역마다. 기본 구역은 "구역 입구" 조각이 없어도 경고하지 않는다 (다른 구역이 모두 중개 방을 가졌다)
+            List<TileIssue> baseIssues = TileValidator.ValidateZone(dungeon, baseZone);
+            Check(!baseIssues.Exists(i => i.message.Contains("구역 입구")), L + "다른 구역이 모두 중개 방을 가졌으면 기본 구역에 \"구역 입구\" 조각이 없어도 경고하지 않는다");
+            ExpectNoProblems(TileValidator.ValidateZone(dungeon, theme), L + "테마 구역 검사");
+            ExpectNoProblems(TileValidator.ValidateZone(dungeon, special), L + "특수 구역 검사 (특수 조각과 중개 방)");
+
+            // 검사가 잡는 것: 한 칸이 아닌 중개 방, 기본 구역의 중개 방, 맞는 입구 조각이 없는 중개 방
+            DungeonTile big = TileFactory.Create(new TileCreateOptions
+            {
+                zone = theme, kind = TileKind.Antechamber, footprint = new Vector2Int(2, 2), ceiling = false,
+                sockets = TileFactory.DefaultSlots(TileKind.Antechamber, new Vector2Int(2, 2), door, threshold),
+            });
+            Check(big != null && TileValidator.Validate(big).Exists(i => i.level == IssueLevel.Error && i.message.Contains("1 x 1칸")), L + "한 칸이 아닌 중개 방은 오류다");
+            if (big != null) DungeonGenProject.DeleteTile(big);
+            DungeonTile inBase = Make(baseZone, TileKind.Antechamber, new Vector2Int(1, 1), door, entrance, false);
+            Check(inBase != null && TileValidator.Validate(inBase).Exists(i => i.level == IssueLevel.Error && i.message.Contains("기본 구역")), L + "기본 구역에 둔 중개 방은 오류다");
+            if (inBase != null) DungeonGenProject.DeleteTile(inBase);
+            DungeonTile stray = Make(theme, TileKind.Antechamber, new Vector2Int(1, 1), wide, entrance, false);
+            Check(stray != null && TileValidator.ValidateZone(dungeon, theme).FindAll(i => i.level == IssueLevel.Warning && i.message.Contains(stray.name)).Count == 2,
+                L + "맞는 입구 조각도, 기본 구역의 같은 소켓도 없는 중개 방은 구역 검사가 둘 다 알린다");
+            if (stray != null) DungeonGenProject.DeleteTile(stray);
+
+            // 에셋의 값이 배치 계산으로 넘어가는지
+            DungeonLayoutSource source = DungeonLayoutSource.Build(dungeon, s);
+            Check(source.notes.Count == 0, L + "조각을 전부 읽는다" + (source.notes.Count > 0 ? " (" + source.notes[0] + ")" : ""));
+            TileSpec roomSpec = SpecOf(source, roomName);
+            Check(roomSpec != null && roomSpec.kind == LayoutTileKind.Antechamber && roomSpec.width == 1 && roomSpec.depth == 1
+                  && roomSpec.sockets.FindAll(k => k.baseSide && !k.entrance).Count == 3 && roomSpec.sockets.FindAll(k => k.entrance && !k.baseSide).Count == 1,
+                L + "중개 방의 연결 소켓 셋은 기본 구역 쪽으로, 출입 소켓 하나는 구역 쪽으로 계산에 넘어간다");
+
+            int themeId = source.zones.IndexOf(theme), specialId = source.zones.IndexOf(special), baseId = source.zones.IndexOf(baseZone);
+            int ok = 0, viaRoom = 0, goals = 0, oldWay = 0, sceneSeed = 0;
+            string firstProblem = "";
+            for (int seed = 1; seed <= 20; seed++)
+            {
+                LayoutResult r = LayoutGenerator.Generate(source.spec, seed);
+                if (r.Ok) { ok++; if (sceneSeed == 0) sceneSeed = seed; }
+                else if (firstProblem.Length == 0) firstProblem = $" (시드 {seed}: {(r.problems.Count > 0 ? r.problems[0] : "조각 없음")})";
+                bool themed = false, goal = false;
+                foreach (PlacedTile t in r.tiles)
+                {
+                    if (t.role == TileRole.BaseEntrance) oldWay++;
+                    if (t.spec.kind != LayoutTileKind.Antechamber) continue;
+                    bool toBase = false, toZone = false;
+                    for (int k = 0; k < t.linkTile.Length; k++)
+                    {
+                        if (t.linkTile[k] < 0) continue;
+                        PlacedTile other = r.tiles[t.linkTile[k]];
+                        if (other.zoneId == baseId && t.spec.sockets[k].baseSide) toBase = true;
+                        if (other.zoneId == t.zoneId && t.spec.sockets[k].entrance) toZone = true;
+                        if (other.role == TileRole.Goal) goal = true;
+                    }
+                    if (t.zoneId == themeId && toBase && toZone) themed = true;
+                }
+                if (themed) viaRoom++;
+                if (goal) goals++;
+            }
+            Check(ok == 20, L + $"시드 20개가 모두 규칙을 지킨 배치가 된다 ({ok}개)" + firstProblem);
+            Check(viaRoom == 20, L + $"테마 구역이 자기 중개 방으로 기본 구역에 붙는다 ({viaRoom}/20)");
+            Check(goals == 20, L + $"목표인 특수 구역도 자기 중개 방을 거쳐 붙는다 ({goals}/20)");
+            Check(oldWay == 0, L + "기본 구역 쪽 \"구역 입구\" 조각은 하나도 놓이지 않는다");
+
+            // 씬에 놓기: 중개 방의 소켓도 다른 소켓처럼 이어지거나 막힌다
+            if (sceneSeed > 0)
+                SceneTests(dungeon, tempAssets, "중개 방 씬: ", new[] { "AnBase_", "AnTheme_", "AnSpecial_" }, sceneSeed);
+            DungeonGenProject.DeleteDungeon(dungeon);
+        }
+
         static void Stage2Tests(DungeonGenSettings s, SocketType door, SocketType wide, SocketType entrance, string tempAssets)
         {
             const string L = "3D와 속성: ";
@@ -1530,9 +1653,16 @@ namespace DungeonProto.DungeonGen.EditorTools
                 "소켓 그룹: 구역 그룹의 소켓은 공통 목록에 없고 전체 목록에는 있다");
             ExpectNoProblems(TileValidator.ValidateSocket(mine), "소켓 그룹: 구역 그룹의 소켓이 검사를 통과한다");
 
-            SocketType refused = DungeonGenProject.CreateSocket("검사 구역 출입", GroupSocketCode + "Ent", SocketKind.Entrance, 4f, 3.2f, Color.magenta, theme);
-            Check(refused == null && !File.Exists(themeSockets + "/" + GroupSocketCode + "Ent.asset"), "소켓 그룹: 출입 소켓은 구역 그룹으로 만들지 않는다");
-            Check(!DungeonGenProject.CanMoveSocket(entrance, theme, out string why) && why.Contains("출입"), "소켓 그룹: 출입 소켓은 구역 그룹으로 옮길 수 없다");
+            // 출입 소켓도 구역 그룹으로 만들 수 있다 (그 구역의 중개 방과 입구 조각을 잇는다)
+            SocketType zoneEntrance = DungeonGenProject.CreateSocket("검사 구역 출입", GroupSocketCode + "Ent", SocketKind.Entrance, 4f, 3.2f, Color.magenta, theme);
+            Check(zoneEntrance != null && File.Exists(themeSockets + "/" + GroupSocketCode + "Ent.asset") && DungeonGenProject.SocketZone(zoneEntrance) == theme,
+                "소켓 그룹: 출입 소켓도 구역 그룹으로 만들 수 있다");
+            if (zoneEntrance != null)
+            {
+                ExpectNoProblems(TileValidator.ValidateSocket(zoneEntrance), "소켓 그룹: 구역 그룹의 출입 소켓이 검사를 통과한다");
+                Check(DungeonGenProject.DeleteSocket(zoneEntrance) && !File.Exists(themeSockets + "/" + GroupSocketCode + "Ent.asset"), "소켓 그룹: 구역 그룹의 출입 소켓을 지운다");
+            }
+            Check(!DungeonGenProject.CanMoveSocket(entrance, theme, out string why) && why.Contains("다른 구역"), "소켓 그룹: 다른 구역의 조각이 쓰는 출입 소켓은 구역 그룹으로 옮길 수 없다");
             Check(!DungeonGenProject.CanMoveSocket(door, theme, out why) && why.Contains("다른 구역"), "소켓 그룹: 다른 구역의 조각이 쓰는 공통 소켓은 구역 그룹으로 옮길 수 없다");
             Check(!DungeonGenProject.CanMoveSocket(mine, theme, out why), "소켓 그룹: 이미 있는 그룹으로는 옮기지 않는다");
 
@@ -1572,12 +1702,12 @@ namespace DungeonProto.DungeonGen.EditorTools
                 "소켓 그룹: 그 구역의 조각만 쓰면 구역 그룹으로 옮겨지고 공통 폴더에 남는 파일이 없다");
             ExpectClean(Reload(themeRoom, themePath), "소켓 그룹: 옮긴 뒤의 조각");
 
-            // 구역 그룹에 있는 소켓을 출입으로 바꾸면 검사가 잡는다 (저장하지 않는다)
+            // 구역 그룹에 있는 소켓을 출입이나 겸용으로 바꿔도 검사가 오류로 잡지 않는다 (저장하지 않는다)
             mine.kind = SocketKind.Entrance;
-            Check(TileValidator.ValidateSocket(mine).Exists(i => i.level == IssueLevel.Error && i.message.Contains("공통")), "소켓 그룹: 구역 그룹에 출입 소켓이 있으면 오류가 난다");
+            Check(!TileValidator.ValidateSocket(mine).Exists(i => i.level == IssueLevel.Error), "소켓 그룹: 구역 그룹에 출입 소켓이 있어도 오류가 아니다");
             mine.kind = SocketKind.Connect;
             mine.alsoEntrance = true;
-            Check(TileValidator.ValidateSocket(mine).Exists(i => i.level == IssueLevel.Error && i.message.Contains("겸용") && i.message.Contains("공통")), "소켓 그룹: 구역 그룹에 겸용 소켓이 있으면 오류가 난다");
+            Check(!TileValidator.ValidateSocket(mine).Exists(i => i.level == IssueLevel.Error), "소켓 그룹: 구역 그룹에 겸용 소켓이 있어도 오류가 아니다");
             mine.alsoEntrance = false;
 
             // 던전 전체 검사는 이 던전의 구역 그룹 소켓을 본다
@@ -1664,7 +1794,7 @@ namespace DungeonProto.DungeonGen.EditorTools
 
         static void Cleanup(string tempAssets)
         {
-            foreach (string code in new[] { TempCode, OffCenterCode, DeleteCode, PullCode, Stage2Code })
+            foreach (string code in new[] { TempCode, OffCenterCode, DeleteCode, PullCode, Stage2Code, AnteCode })
             {
                 string dungeonFolder = DungeonGenProject.DungeonsFolder + "/" + code;
                 if (AssetDatabase.IsValidFolder(dungeonFolder)) AssetDatabase.DeleteAsset(dungeonFolder);
@@ -1828,6 +1958,21 @@ namespace DungeonProto.DungeonGen.EditorTools
                 return t;
             }
 
+            // 중개 방: 1x1칸. 남쪽에 기본 구역 쪽 소켓(연결 소켓), 북쪽에 구역 쪽 소켓(출입 소켓). sides 가 참이면 동·서쪽에도 기본 구역 쪽 소켓
+            public static TileSpec Ante(ZoneSpec z, string name, int baseType, bool sides = false, int zoneLevel = 0)
+            {
+                var t = new TileSpec { id = nextTile++, name = name, zoneId = z.id, kind = LayoutTileKind.Antechamber, width = 1, depth = 1, levels = zoneLevel + 1 };
+                z.tiles.Add(t);
+                Add(t, 1, 0, 0, -1, 0, baseType, false).baseSide = true;
+                Add(t, 1, 2, 0, 1, zoneLevel, Ent, true);
+                if (sides)
+                {
+                    Add(t, 0, 1, -1, 0, 0, baseType, false).baseSide = true;
+                    Add(t, 2, 1, 1, 0, 0, baseType, false).baseSide = true;
+                }
+                return t;
+            }
+
             public static DungeonSpec Basic(out ZoneSpec baseZone, out ZoneSpec theme, out ZoneSpec special)
             {
                 Reset();
@@ -1921,6 +2066,7 @@ namespace DungeonProto.DungeonGen.EditorTools
             EdgePerLevel();
             TallTiles();
             Everything();
+            AntechamberZones();
         }
 
         // ---- 2-1
@@ -2433,6 +2579,149 @@ namespace DungeonProto.DungeonGen.EditorTools
             Note($"   층 범위가 2층 이상인 시드 {st.results.Count(r => r.maxLevel - r.minLevel >= 1)}, 겹친 칸이 있는 시드 {st.results.Count(r => r.stackedCells > 0)}");
             var again = LayoutGenerator.Generate(d, 5);
             Check(Fingerprint(again) == Fingerprint(st.results[4]), "섞어서: 같은 시드는 같은 배치");
+        }
+
+        // ---- 중개 방: 기본 구역과 구역의 입구 조각 사이에 놓이는 그 구역의 작은 방
+        static int BaseLinks(LayoutResult r, PlacedTile room)
+        {
+            int n = 0;
+            for (int s = 0; s < room.linkTile.Length; s++)
+                if (room.linkTile[s] >= 0 && r.tiles[room.linkTile[s]].zoneId != room.zoneId) n++;
+            return n;
+        }
+
+        /// <summary>기본 구역의 "구역 입구" 조각을 모두 빼고, 테마 구역과 특수 구역에 중개 방을 준 던전.</summary>
+        static DungeonSpec AnteSpec(out ZoneSpec bz, out ZoneSpec theme, out ZoneSpec special, bool sides)
+        {
+            var d = B.Basic(out bz, out theme, out special);
+            foreach (var t in bz.tiles.Where(t => t.kind == LayoutTileKind.ZoneEntrance).ToList()) bz.tiles.Remove(t);
+            B.Ante(theme, "T_Ante", B.Door, sides);
+            B.Ante(special, "S_Ante", B.Door);
+            return d;
+        }
+
+        static void AntechamberZones()
+        {
+            // 1. 기본 구역에 "구역 입구" 조각이 없어도 중개 방으로 붙는다
+            var d = AnteSpec(out var bz, out var theme, out var special, true);
+            var st = Report("중개 방(구역 입구 조각 없음)", d, 300);
+            Check(st.ok >= st.n * 99 / 100, "중개 방: 시드의 99% 이상이 규칙을 지킨다");
+            bool shape = true, depthOk = true, noBaseEntrance = true, goalOk = true;
+            int oneSide = 0, moreSides = 0, branched = 0;
+            foreach (var r in st.results.Where(r => r.Ok))
+            {
+                if (r.tiles.Any(t => t.role == TileRole.BaseEntrance)) noBaseEntrance = false;
+                if (!r.tiles.Any(t => t.zoneId == theme.id && t.spec.kind != LayoutTileKind.Antechamber)) shape = false;
+                foreach (var room in r.tiles.Where(t => t.spec.kind == LayoutTileKind.Antechamber))
+                {
+                    int toBase = 0, toZone = 0;
+                    for (int s = 0; s < room.linkTile.Length; s++)
+                    {
+                        if (room.linkTile[s] < 0) continue;
+                        var linked = r.tiles[room.linkTile[s]];
+                        var socket = room.spec.sockets[s];
+                        if (linked.zoneId == bz.id) { toBase++; if (!socket.baseSide) shape = false; }
+                        else if (linked.zoneId == room.zoneId) { toZone++; if (!socket.entrance || linked.spec.kind == LayoutTileKind.Antechamber) shape = false; }
+                        else shape = false;
+                    }
+                    if (toBase < 1 || toZone != 1) shape = false;
+                    if (room.zoneDepth != 0) depthOk = false;
+                    if (room.zoneId == theme.id)
+                    {
+                        if (toBase == 1) oneSide++; else moreSides++;
+                        // 기본 구역의 가지가 중개 방에서 뻗었는지: 중개 방에 붙은 기본 구역 조각 가운데 시작에서 더 먼 것
+                        for (int s = 0; s < room.linkTile.Length; s++)
+                            if (room.linkTile[s] >= 0 && r.tiles[room.linkTile[s]].zoneId == bz.id && r.tiles[room.linkTile[s]].startDistance > room.startDistance) { branched++; break; }
+                    }
+                }
+                foreach (var entry in r.tiles.Where(t => t.zoneId == theme.id && t.spec.kind == LayoutTileKind.ZoneEntrance))
+                    if (entry.zoneDepth != 1) depthOk = false;
+                var goal = r.tiles.FirstOrDefault(t => t.role == TileRole.Goal);
+                if (goal == null || goal.zoneId != special.id || !goal.linkTile.Any(l => l >= 0 && r.tiles[l].role == TileRole.Antechamber)) goalOk = false;
+            }
+            Note($"   중개 방의 기본 구역 쪽이 한 곳 열린 시드 {oneSide}, 여러 곳 열린 시드 {moreSides}, 중개 방에서 기본 구역의 가지가 뻗은 시드 {branched}");
+            Check(noBaseEntrance, "중개 방: 기본 구역 쪽 \"구역 입구\" 조각이 하나도 놓이지 않았다");
+            Check(shape, "중개 방: 기본 구역 쪽 소켓은 기본 구역과, 구역 쪽 소켓은 그 구역의 입구 조각 하나와 이어졌다");
+            Check(depthOk, "중개 방: 구역 안에서의 깊이가 중개 방 0, 그 뒤 입구 조각 1이다");
+            Check(goalOk, "중개 방: 목표(특수 구역)도 자기 중개 방을 거쳐 붙었다");
+            Check(oneSide > 0 && moreSides > 0, "중개 방: 기본 구역 쪽 소켓이 한 곳만 열릴 때도, 여러 곳 열릴 때도 있다");
+            var again = LayoutGenerator.Generate(AnteSpec(out _, out _, out _, true), 9);
+            Check(Fingerprint(again) == Fingerprint(st.results[8]), "중개 방: 같은 시드는 같은 배치");
+
+            // 2. 중개 방의 "출입구로 열리는 수"의 최대와 최소
+            d = AnteSpec(out bz, out theme, out special, true);
+            Find(d, "T_Ante").maxEntranceLinks = 1;
+            st = Report("중개 방(기본 구역 쪽 최대 1곳)", d);
+            Check(st.ok >= st.n * 99 / 100 && st.results.Where(r => r.Ok).All(r => r.tiles.Where(t => t.spec.name == "T_Ante").All(t => BaseLinks(r, t) == 1)),
+                "중개 방: 출입구로 열리는 수의 최대가 1이면 기본 구역 쪽이 한 곳만 열린다");
+            d = AnteSpec(out bz, out theme, out special, true);
+            Find(d, "T_Ante").minEntranceLinks = 2;
+            st = Report("중개 방(기본 구역 쪽 최소 2곳)", d);
+            Check(st.ok >= st.n * 95 / 100 && st.results.Where(r => r.Ok).All(r => r.tiles.Where(t => t.spec.name == "T_Ante").All(t => BaseLinks(r, t) >= 2)),
+                "중개 방: 출입구로 열리는 수의 최소가 2이면 기본 구역 쪽이 두 곳 이상 열린다");
+
+            // 3. 소켓의 확률이 0이면 그 소켓에서는 뻗지도 열리지도 않는다
+            d = AnteSpec(out bz, out theme, out special, true);
+            foreach (var socket in Find(d, "T_Ante").sockets.Where(k => k.baseSide && k.dx != 0)) socket.chance = 0.0;
+            d.loopChance = 1.0;
+            st = Report("중개 방(옆 소켓 확률 0)", d);
+            bool sideOpen = false;
+            foreach (var r in st.results.Where(r => r.Ok))
+                foreach (var room in r.tiles.Where(t => t.spec.name == "T_Ante"))
+                    for (int s = 0; s < room.linkTile.Length; s++)
+                        if (room.linkTile[s] >= 0 && room.spec.sockets[s].chance <= 0.0) sideOpen = true;
+            // 구역을 붙일 때도 확률 0인 소켓으로는 붙지 않는다 (남쪽 소켓으로만 붙는다)
+            Check(st.ok >= st.n * 99 / 100 && !sideOpen, "중개 방: 확률이 0인 기본 구역 쪽 소켓은 열리지 않는다");
+
+            // 4. 중개 방이 있는 구역과 없는 구역이 한 던전에 함께 있다
+            d = B.Basic(out bz, out theme, out special);
+            var other = SmallTheme(d, "가");
+            B.Ante(other, "가_Ante", B.Door, true);
+            st = Report("중개 방이 있는 구역과 없는 구역", d);
+            bool mixed = true;
+            foreach (var r in st.results.Where(r => r.Ok))
+            {
+                // 중개 방이 있는 구역은 중개 방으로만, 없는 구역은 기본 구역의 "구역 입구" 조각으로만 기본 구역과 이어진다
+                foreach (var c in r.connections.Where(c => c.entrance))
+                {
+                    var a = r.tiles[c.tileA]; var b = r.tiles[c.tileB];
+                    var zoneTile = a.zoneId == bz.id ? b : a;
+                    var baseTile = a.zoneId == bz.id ? a : b;
+                    if (zoneTile.zoneId == other.id ? zoneTile.spec.kind != LayoutTileKind.Antechamber : baseTile.spec.kind != LayoutTileKind.ZoneEntrance) mixed = false;
+                }
+                if (!r.tiles.Any(t => t.zoneId == other.id) || !r.tiles.Any(t => t.zoneId == theme.id)) mixed = false;
+            }
+            Check(st.ok >= st.n * 99 / 100 && mixed, "중개 방: 중개 방이 있는 구역은 중개 방으로, 없는 구역은 기본 구역의 \"구역 입구\" 조각으로 붙는다");
+
+            // 5. 기본 구역에 "구역 입구" 조각이 없으면 중개 방이 없는 구역만 못 붙는다
+            d = AnteSpec(out bz, out theme, out special, false);
+            var plain = SmallTheme(d, "나");
+            var one = LayoutGenerator.Generate(d, 3);
+            Check(one.problems.Any(t => t.Contains("중개 방이 없는 구역") && t.Contains(plain.name)) && one.tiles.Any(t => t.zoneId == theme.id) && !one.tiles.Any(t => t.zoneId == plain.id),
+                "중개 방: 기본 구역에 \"구역 입구\" 조각이 없으면 중개 방이 없는 구역만 붙지 못하고, 그렇다고 알린다");
+
+            // 6. 출입구가 둘인 구역: 중개 방이 둘 놓인다
+            d = AnteSpec(out bz, out theme, out special, false);
+            theme.minEntrances = 2; theme.maxEntrances = 2;
+            theme.tileCountMin = 6; theme.tileCountMax = 9;
+            d.useBridges = true; d.maxBridgeCells = 3;
+            st = Report("중개 방(출입구 둘)", d);
+            int two = st.results.Count(r => r.Ok && r.tiles.Count(t => t.spec.name == "T_Ante") == 2);
+            Note($"   중개 방이 둘 놓인 시드 {two}/{st.n}");
+            Check(two > 0 && st.results.Where(r => r.Ok).All(r => r.tiles.Count(t => t.spec.name == "T_Ante") == 2), "중개 방: 출입구가 둘인 구역에는 중개 방이 둘 놓인다");
+
+            // 7. 층을 바꾸는 중개 방: 구역 쪽 소켓이 1층에 있으면 구역이 기본 구역보다 위에 놓인다
+            d = AnteSpec(out bz, out theme, out special, false);
+            d.levelMax = 1;
+            theme.tiles.Remove(Find(d, "T_Ante"));
+            B.Ante(theme, "T_AnteUp", B.Door, false, 1);
+            theme.levelPlacement = LayoutZoneLevels.AboveBase;
+            st = Report("층을 바꾸는 중개 방", d);
+            Check(st.ok >= st.n * 99 / 100 && AllTiles(st).Where(t => t.zoneId == theme.id && t.spec.kind != LayoutTileKind.Antechamber).All(t => t.level == 1),
+                "중개 방: 구역 쪽 소켓이 위층에 있는 중개 방으로 구역이 기본 구역보다 위에 놓인다");
+            d.useLevelChangingEntrances = false;
+            one = LayoutGenerator.Generate(d, 4);
+            Check(!one.tiles.Any(t => t.zoneId == theme.id), "중개 방: 층을 바꾸는 구역 입구를 끄면 층을 바꾸는 중개 방도 쓰지 않는다");
         }
     }
 }

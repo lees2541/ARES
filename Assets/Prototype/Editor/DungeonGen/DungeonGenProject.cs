@@ -448,17 +448,13 @@ namespace DungeonProto.DungeonGen.EditorTools
         /// <summary>
         /// 소켓 유형과 그 소켓 프리팹, 기본 막음을 만든다.
         /// zone 을 주면 그 구역 그룹의 소켓이 되어 구역 폴더의 Sockets/ 에 들어가고, null 이면 공통 소켓이다.
-        /// 출입구로 쓰이는 소켓(출입 소켓, 겸용 소켓)은 두 구역이 함께 써야 하므로 공통으로만 만든다 (zone 을 주면 만들지 않고 null).
+        /// 출입구로 쓰이는 소켓(출입 소켓, 겸용 소켓)도 구역 그룹으로 만들 수 있다: 그 구역의 중개 방과 입구 조각을 잇는 데 쓴다.
+        /// 기본 구역의 "구역 입구" 조각과 함께 쓸 출입 소켓은 공통으로 만든다 (구역 그룹의 소켓은 다른 구역의 조각에서 고를 수 없다).
         /// alsoEntrance 를 켜면 연결 소켓이면서 출입구로도 쓰이는 겸용 소켓이 된다 (kind 가 연결일 때만).
         /// </summary>
         public static SocketType CreateSocket(string displayName, string codeName, SocketKind kind, float width, float height, Color color, ZoneDefinition zone = null, bool alsoEntrance = false)
         {
             alsoEntrance = alsoEntrance && kind == SocketKind.Connect;
-            if (zone != null && (kind == SocketKind.Entrance || alsoEntrance))
-            {
-                Debug.LogWarning("[DungeonGen] 출입구로 쓰이는 소켓은 공통 소켓으로만 만들 수 있습니다. 서로 다른 구역의 조각이 함께 써야 하기 때문입니다.");
-                return null;
-            }
             codeName = CodeName(codeName, "Socket");
             string socketsFolder = zone != null ? ZoneSocketsFolder(zone) : SocketsFolder;
             EnsureFolder(socketsFolder);
@@ -572,18 +568,13 @@ namespace DungeonProto.DungeonGen.EditorTools
 
         /// <summary>
         /// 소켓을 다른 그룹으로 옮길 수 있는지 본다. zone 이 null 이면 공통으로 옮기는 것이다.
-        /// 출입 소켓은 공통에만 둔다. 구역 그룹으로 옮길 때는 다른 구역의 조각이 그 소켓을 쓰고 있으면 안 된다.
+        /// 구역 그룹으로 옮길 때는 다른 구역의 조각이 그 소켓을 쓰고 있으면 안 된다 (출입 소켓도 같다).
         /// </summary>
         public static bool CanMoveSocket(SocketType socket, ZoneDefinition zone, out string reason)
         {
             reason = "";
             if (socket == null || !EditorUtility.IsPersistent(socket)) { reason = "소켓 파일을 찾지 못했습니다."; return false; }
             if (SocketZone(socket) == zone) { reason = "이미 그 그룹에 있습니다."; return false; }
-            if (zone != null && socket.IsEntrance)
-            {
-                reason = "출입구로 쓰이는 소켓(출입, 겸용)은 공통에만 둘 수 있습니다. 서로 다른 구역의 조각이 함께 써야 하기 때문입니다.";
-                return false;
-            }
             string code = Path.GetFileNameWithoutExtension(AssetDatabase.GetAssetPath(socket));
             string target = zone != null ? ZoneSocketsFolder(zone) : SocketsFolder;
             foreach (string file in SocketFiles(code))

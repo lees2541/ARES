@@ -25,7 +25,7 @@ namespace DungeonProto.DungeonGen.EditorTools
         static readonly Color BlockedColor = new Color(0.75f, 0.25f, 0.22f, 1f);
         static readonly string[] RoleNames =
         {
-            "시작", "주 경로", "구역 입구 (기본 구역 쪽)", "목표", "구역 입구", "구역 안쪽", "특수 구역", "가지", "막다른 방", "이음 통로",
+            "시작", "주 경로", "구역 입구 (기본 구역 쪽)", "목표", "구역 입구", "구역 안쪽", "특수 구역", "가지", "막다른 방", "이음 통로", "중개 방",
         };
 
         /// <summary>지도에 그리는 소켓 하나 (이어진 문이나 막힌 자리).</summary>

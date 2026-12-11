@@ -229,6 +229,7 @@ namespace DungeonProto.DungeonGen.EditorTools
         /// <summary>
         /// 종류에 맞는 처음 소켓 배치. 일반 조각은 모든 칸 변에 두고, 막다른 방은 하나만,
         /// 구역 입구는 남쪽 가운데에 출입 소켓을, 특수는 출입 소켓 하나만, 층 이동은 북쪽을 한 층 위에 둔다.
+        /// 중개 방은 북쪽에 출입 소켓(구역 쪽)을, 나머지 세 변에 연결 소켓(기본 구역 쪽)을 둔다.
         /// </summary>
         public static List<SocketSlot> DefaultSlots(TileKind kind, Vector2Int footprint, SocketType connect, SocketType entrance)
         {
@@ -242,6 +243,13 @@ namespace DungeonProto.DungeonGen.EditorTools
             if (kind == TileKind.Special)
             {
                 if (entrance != null) list.Add(new SocketSlot(TileEdge.South, southMid, 0, entrance));
+                return list;
+            }
+            if (kind == TileKind.Antechamber)
+            {
+                foreach (TileEdge edge in new[] { TileEdge.South, TileEdge.East, TileEdge.West })
+                    for (int i = 0; connect != null && i < EdgeCells(edge, footprint); i++) list.Add(new SocketSlot(edge, i, 0, connect));
+                if (entrance != null) list.Add(new SocketSlot(TileEdge.North, (footprint.x - 1) / 2, 0, entrance));
                 return list;
             }
             foreach (TileEdge edge in new[] { TileEdge.South, TileEdge.East, TileEdge.North, TileEdge.West })

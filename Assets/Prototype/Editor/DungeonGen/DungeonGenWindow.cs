@@ -1346,18 +1346,13 @@ namespace DungeonProto.DungeonGen.EditorTools
             newSocketName = EditorGUILayout.TextField("이름", newSocketName);
             newSocketCode = EditorGUILayout.TextField("영문 이름", newSocketCode);
             DrawSocketRole(ref newSocketConnect, ref newSocketEntrance);
-            // 그룹: 처음에는 고른 구역. 출입구로 쓰이는 소켓(출입, 겸용)은 두 구역이 함께 쓰므로 공통으로만 만든다
+            // 그룹: 처음에는 고른 구역. 출입구로 쓰이는 소켓(출입, 겸용)도 구역 그룹에 둘 수 있다 (그 구역의 중개 방과 입구 조각을 잇는다)
             if (newSocketGroup < 0 || newSocketGroup > zones.Count) newSocketGroup = zone != null ? zones.IndexOf(zone) + 1 : 0;
             bool entrance = newSocketEntrance;
-            using (new EditorGUI.DisabledScope(entrance))
-            {
-                int shownGroup = entrance ? 0 : newSocketGroup;
-                int pickedGroup = EditorGUILayout.Popup(new GUIContent("그룹",
-                    entrance ? "출입구로 쓰이는 소켓은 서로 다른 구역이 함께 쓰므로 공통에만 둡니다."
-                             : "공통: 모든 구역에서 고릅니다. 구역: 그 구역의 조각에서만 고릅니다."), shownGroup, SocketGroupNames());
-                if (!entrance) newSocketGroup = pickedGroup;
-            }
-            ZoneDefinition group = entrance || newSocketGroup <= 0 ? null : zones[newSocketGroup - 1];
+            newSocketGroup = EditorGUILayout.Popup(new GUIContent("그룹",
+                entrance ? "공통: 기본 구역의 \"구역 입구\" 조각과 함께 쓰는 출입 소켓입니다. 구역: 그 구역의 중개 방과 입구 조각을 잇는 출입 소켓입니다."
+                         : "공통: 모든 구역에서 고릅니다. 구역: 그 구역의 조각에서만 고릅니다."), newSocketGroup, SocketGroupNames());
+            ZoneDefinition group = newSocketGroup <= 0 ? null : zones[newSocketGroup - 1];
             newSocketWidth = Mathf.Max(0.1f, EditorGUILayout.FloatField("너비 (m)", newSocketWidth));
             newSocketHeight = Mathf.Max(0.1f, EditorGUILayout.FloatField("높이 (m)", newSocketHeight));
             newSocketColor = EditorGUILayout.ColorField("색", newSocketColor);
@@ -1404,14 +1399,9 @@ namespace DungeonProto.DungeonGen.EditorTools
                 DrawSocketRole(ref isConnect, ref isEntrance);
                 if (isConnect != wasConnect || isEntrance != wasEntrance)
                 {
-                    if (group != null && isEntrance)
-                        socketMessage = "출입구로 쓰이는 소켓은 공통에만 둘 수 있습니다. 먼저 그룹을 \"공통\"으로 바꾸세요.";
-                    else
-                    {
-                        kind.enumValueIndex = (int)(isConnect ? SocketKind.Connect : SocketKind.Entrance);
-                        also.boolValue = isConnect && isEntrance;
-                        socketMessage = "";
-                    }
+                    kind.enumValueIndex = (int)(isConnect ? SocketKind.Connect : SocketKind.Entrance);
+                    also.boolValue = isConnect && isEntrance;
+                    socketMessage = "";
                 }
                 DrawSocketGroupField(group);
                 SerializedProperty width = socketSO.FindProperty("width"), height = socketSO.FindProperty("height");
@@ -1496,10 +1486,9 @@ namespace DungeonProto.DungeonGen.EditorTools
                 EditorGUILayout.LabelField("그룹", group != null ? group.Label : "공통");
                 return;
             }
-            using (new EditorGUI.DisabledScope(entrance))
             {
                 int picked = EditorGUILayout.Popup(new GUIContent("그룹",
-                    entrance ? "출입구로 쓰이는 소켓은 서로 다른 구역이 함께 쓰므로 공통에만 둡니다."
+                    entrance ? "공통: 기본 구역의 \"구역 입구\" 조각과 함께 쓰는 출입 소켓입니다. 구역: 그 구역의 중개 방과 입구 조각을 잇는 출입 소켓입니다. 바꾸면 소켓 파일이 그 그룹의 폴더로 옮겨집니다."
                              : "공통: 모든 구역에서 고릅니다. 구역: 그 구역의 조각에서만 고릅니다. 바꾸면 소켓 파일이 그 그룹의 폴더로 옮겨집니다."), at, SocketGroupNames());
                 if (picked != at)
                 {
