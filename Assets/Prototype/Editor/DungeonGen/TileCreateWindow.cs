@@ -13,6 +13,15 @@ namespace DungeonProto.DungeonGen.EditorTools
         public static readonly string[] AlignNames = { "가운데에 맞춤", "모서리에 맞춤", "원본 원점 유지" };
         public static readonly string[] LevelRuleNames = { "어디든", "맨 위층에만", "맨 아래층에만" };
         public static readonly string[] SocketUseNames = { "제한 없음", "주 경로에 쓰지 않음", "고리에만 씀" };
+        /// <summary>구역의 층 배치. 순서는 <see cref="ZoneLevelPlacement"/> 와 같다.</summary>
+        public static readonly string[] ZoneLevelNames = { "어디든", "맨 위", "맨 아래", "기본 구역과 같은 층", "기본 구역보다 위", "기본 구역보다 아래" };
+        /// <summary>기본 구역이 고를 수 있는 층 배치 (앞의 셋).</summary>
+        public static readonly string[] BaseZoneLevelNames = { "어디든", "맨 위", "맨 아래" };
+        public static string ZoneLevelName(ZoneLevelPlacement p) => ZoneLevelNames[Mathf.Clamp((int)p, 0, ZoneLevelNames.Length - 1)];
+        /// <summary>층을 적는 말: 0은 "시작 층", 그 밖은 "+1층", "-1층".</summary>
+        public static string LevelText(int level) => level == 0 ? "시작 층" : level.ToString("+0;-0") + "층";
+        /// <summary>층의 범위를 적는 말. 한 층이면 그 층만.</summary>
+        public static string LevelRange(int low, int high) => low == high ? LevelText(low) : $"{low.ToString("+0;-0;0")}~{high.ToString("+0;-0;0")}층";
 
         /// <summary>소켓의 역할을 한 낱말로: 연결, 출입, 겸용.</summary>
         public static string Role(SocketType t) => t == null ? "" : (t.IsDual ? "겸용" : (t.kind == SocketKind.Entrance ? "출입" : "연결"));

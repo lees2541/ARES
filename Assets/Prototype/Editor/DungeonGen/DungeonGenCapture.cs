@@ -25,6 +25,11 @@ namespace DungeonProto.DungeonGen.EditorTools
     public static class DungeonGenCapture
     {
         const string TempCode = "CaptureTemp";
+        /// <summary>층이 있는 화면 확인용 던전 (위층 구역, 등장 풀). 미리보기와 구역·던전 설정의 2단계 화면을 찍는 데 쓴다.</summary>
+        const string TempCode3D = "CaptureTemp3D";
+        static DungeonDefinition dungeon3D;
+        static ZoneDefinition upZone;
+        static int stackedTile = -1;
         static Rect WindowRect = new Rect(60f, 60f, 1280f, 720f);
         static readonly System.Text.StringBuilder notes = new System.Text.StringBuilder();
         static DungeonGenWindow window;
@@ -197,7 +202,12 @@ namespace DungeonProto.DungeonGen.EditorTools
                     case 18: Shot(window, "window_16_tile_properties_lower.png", 0); ShowProperties(true); break;
                     case 19: Shot(window, "window_15_socket_properties.png", 0); ShowRestOfProperties(); break;
                     case 20: Shot(window, "window_17_appear_and_toggles.png", 0); window.ScrollRightPane(0f); ShowSocketRole(); break;
-                    case 21: Shot(window, "window_18_socket_role.png", 1); break;
+                    case 21: Shot(window, "window_18_socket_role.png", 1); Show3D(); break;
+                    case 22: Select3D(); break;
+                    case 23: Shot(window, "window_19_preview_3d.png", 3); Show3DLevel(); break;
+                    case 24: Shot(window, "window_20_preview_level.png", 3); Show3DZone(); break;
+                    case 25: Shot(window, "window_21_zone_levels.png", 0); Show3DDungeon(); break;
+                    case 26: Shot(window, "window_22_dungeon_levels_pools.png", 2); break;
                     default:
                         EditorApplication.update -= Tick;
                         File.WriteAllText("Logs/DungeonGen/capturecheck.txt",
@@ -813,10 +823,228 @@ namespace DungeonProto.DungeonGen.EditorTools
             }
         }
 
+        // ── 2단계 화면: 층이 있는 던전의 미리보기, 구역의 "배치"와 "등장", 던전의 "층"과 "등장 풀". 결과는 Logs/DungeonGen/stage2check.txt
+
+        static void Stage2Line(bool ok, string what) => File.AppendAllText("Logs/DungeonGen/stage2check.txt", (ok ? "OK    " : "FAIL  ") + what + "\n");
+
+        /// <summary>층이 있는 화면 확인용 던전을 만든다: 기본 구역, 기본 구역보다 위에 놓이는 구역, 등장 풀에 든 구역 둘.</summary>
+        static DungeonDefinition Create3D(SocketType door, SocketType wide, SocketType entrance)
+        {
+            DungeonDefinition d = DungeonGenProject.CreateDungeon("화면 확인용 던전 (3D)", TempCode3D);
+            ZoneDefinition hall = DungeonGenProject.CreateZone(d, "통로 (예시)", "Demo3Base", ZoneType.Base, new Color(0.55f, 0.6f, 0.66f));
+            Make(hall, TileKind.Start, 2, 2, door, entrance, "입장 로비");
+            Make(hall, TileKind.Corridor, 1, 2, door, entrance, "");
+            Make(hall, TileKind.Corridor, 1, 1, door, entrance, "");
+            Make(hall, TileKind.Room, 1, 1, door, entrance, "");
+            Make(hall, TileKind.Room, 2, 2, door, entrance, "");
+            Make(hall, TileKind.Room, 2, 3, door, entrance, "");
+            Make(hall, TileKind.DeadEnd, 1, 1, door, entrance, "");
+            Make(hall, TileKind.ZoneEntrance, 2, 2, door, entrance, "");
+            Make(hall, TileKind.ZoneEntrance, 1, 1, door, entrance, "");
+
+            upZone = DungeonGenProject.CreateZone(d, "옥상 정원 (예시)", "Demo3Up", ZoneType.Theme, new Color(0.35f, 0.75f, 0.45f));
+            // 층을 바꾸는 구역 입구: 출입 소켓은 바닥 층, 구역 안쪽으로 가는 소켓은 한 층 위
+            var f = new Vector2Int(2, 3);
+            List<SocketSlot> slots = TileFactory.DefaultSlots(TileKind.ZoneEntrance, f, wide, entrance);
+            for (int i = 0; i < slots.Count; i++)
+            {
+                if (slots[i].type == entrance) continue;
+                SocketSlot slot = slots[i];
+                slot.level = 1;
+                slots[i] = slot;
+            }
+            TileFactory.Create(new TileCreateOptions { zone = upZone, kind = TileKind.ZoneEntrance, footprint = f, displayName = "옥상 계단", sockets = slots, levels = 2 });
+            Make(upZone, TileKind.Room, 2, 2, wide, entrance, "정원");
+            Make(upZone, TileKind.Corridor, 1, 1, wide, entrance, "");
+            Make(upZone, TileKind.DeadEnd, 1, 1, wide, entrance, "");
+            upZone.tileCountMin = 5;
+            upZone.tileCountMax = 8;
+            upZone.levelPlacement = ZoneLevelPlacement.AboveBase;
+            upZone.minDistanceFromStart = 2;
+            EditorUtility.SetDirty(upZone);
+
+            var pool = new ZonePool { name = "상점", min = 1, max = 1 };
+            var colors = new[] { new Color(0.95f, 0.6f, 0.25f), new Color(0.62f, 0.45f, 0.85f) };
+            for (int i = 0; i < 2; i++)
+            {
+                ZoneDefinition shop = DungeonGenProject.CreateZone(d, i == 0 ? "잡화점 (예시)" : "약국 (예시)", i == 0 ? "Demo3ShopA" : "Demo3ShopB", ZoneType.Theme, colors[i]);
+                Make(shop, TileKind.ZoneEntrance, 2, 2, wide, entrance, "");
+                Make(shop, TileKind.Room, 2, 2, wide, entrance, "");
+                Make(shop, TileKind.DeadEnd, 1, 1, wide, entrance, "");
+                shop.tileCountMin = 2;
+                shop.tileCountMax = 4;
+                shop.appearChance = i == 0 ? 2f : 1f;
+                EditorUtility.SetDirty(shop);
+                pool.zones.Add(shop);
+            }
+            d.pools.Add(pool);
+            d.levelMin = 0;
+            d.levelMax = 1;
+            DungeonGenProject.SyncZones(d);
+            EditorUtility.SetDirty(d);
+            AssetDatabase.SaveAssets();
+            return d;
+        }
+
+        /// <summary>층이 있는 던전을 미리보기 탭에 띄운다. 위아래로 겹친 칸이 가장 많은 시드를 고른다.</summary>
+        static void Show3D()
+        {
+            File.WriteAllText("Logs/DungeonGen/stage2check.txt", "");
+            try
+            {
+                SocketType door = AssetDatabase.LoadAssetAtPath<SocketType>(DungeonGenProject.SocketsFolder + "/Door.asset");
+                SocketType wide = AssetDatabase.LoadAssetAtPath<SocketType>(DungeonGenProject.SocketsFolder + "/WidePassage.asset");
+                SocketType entrance = AssetDatabase.LoadAssetAtPath<SocketType>(DungeonGenProject.SocketsFolder + "/ZoneEntrance.asset");
+                dungeon3D = Create3D(door, wide, entrance);
+                List<TileIssue> issues = TileValidator.ValidateAll(dungeon3D);
+                int errors = issues.FindAll(i => i.level == IssueLevel.Error).Count;
+                Stage2Line(errors == 0, $"the 3D capture dungeon passes the checks without errors ({errors} errors, {issues.Count} lines)" + (errors > 0 ? ": " + issues.Find(i => i.level == IssueLevel.Error).message : ""));
+
+                DungeonLayoutSource source = DungeonLayoutSource.Build(dungeon3D, DungeonGenProject.Settings);
+                int best = 1, bestCells = -1, ok = 0;
+                for (int seed = 1; seed <= 40; seed++)
+                {
+                    Layout.LayoutResult r = Layout.LayoutGenerator.Generate(source.spec, seed);
+                    if (!r.Ok) continue;
+                    ok++;
+                    if (r.stackedCells > bestCells) { best = seed; bestCells = r.stackedCells; }
+                }
+                Stage2Line(ok == 40, $"40 seeds of the 3D capture dungeon follow every rule ({ok}/40)");
+                Stage2Line(bestCells > 0, $"a seed where zones sit above each other was found (seed {best}, {bestCells} stacked cells)");
+
+                window.SelectDungeon(dungeon3D);
+                var so = new SerializedObject(window);
+                so.FindProperty("importSeed").intValue = best;
+                so.FindProperty("previewLevel").intValue = int.MinValue;
+                so.FindProperty("previewSideScroll").vector2Value = Vector2.zero;
+                so.FindProperty("tab").intValue = 3;
+                so.ApplyModifiedPropertiesWithoutUndo();
+            }
+            catch (System.Exception e)
+            {
+                Stage2Line(false, "the 3D capture dungeon could not be shown: " + e.GetType().Name + ": " + e.Message);
+            }
+            window.Focus();
+            window.Repaint();
+        }
+
+        /// <summary>겹쳐 놓인 위층 조각을 지도에서 눌러 고른다 (위에 그려진 조각이 눌리는지 본다).</summary>
+        static void Select3D()
+        {
+            try
+            {
+                Layout.LayoutResult r = window.PreviewResult;
+                Vector2[] points = window.PreviewTilePointsInWindow;
+                bool ready = r != null && r.tiles.Count > 0 && points.Length == r.tiles.Count;
+                Stage2Line(ready, $"the preview tab computed the 3D layout ({(r != null ? r.tiles.Count : 0)} tiles, problems {(r != null ? r.problems.Count : -1)})");
+                if (!ready) return;
+                Stage2Line(r.minLevel == 0 && r.maxLevel == 1 && r.stackedCells > 0, $"the layout spans levels {r.minLevel}~{r.maxLevel} with {r.stackedCells} stacked cells");
+                Stage2Line(r.absentZones.Count == 1, $"one pooled zone is left out this seed ({r.absentZones.Count})");
+                int depthTiles = 0, deepest = 0;
+                stackedTile = -1;
+                for (int i = 0; i < r.tiles.Count; i++)
+                {
+                    Layout.PlacedTile t = r.tiles[i];
+                    if (t.zoneDepth >= 0) { depthTiles++; deepest = Mathf.Max(deepest, t.zoneDepth); }
+                    if (stackedTile >= 0 || t.level < 1) continue;
+                    // 가운데가 아래층의 다른 조각 위에 있는 위층 조각
+                    float cx = t.cellX + t.Width * 0.5f, cz = t.cellZ + t.Depth * 0.5f;
+                    foreach (Layout.PlacedTile o in r.tiles)
+                        if (o.level < t.level && cx > o.cellX && cx < o.cellX + o.Width && cz > o.cellZ && cz < o.cellZ + o.Depth) { stackedTile = i; break; }
+                }
+                Stage2Line(depthTiles > 0 && deepest > 0, $"theme zone tiles carry a depth ({depthTiles} tiles, deepest {deepest})");
+                Stage2Line(stackedTile >= 0, $"an upper tile whose centre is over a lower tile exists (tile {stackedTile})");
+                if (stackedTile < 0) return;
+                Send(EventType.MouseDown, points[stackedTile]);
+                Send(EventType.MouseUp, points[stackedTile]);
+                Stage2Line(window.PreviewSelectedIndex == stackedTile, $"clicking where two tiles overlap selects the upper one (clicked {stackedTile}, selected {window.PreviewSelectedIndex})");
+            }
+            catch (System.Exception e)
+            {
+                Stage2Line(false, "the stacked tile could not be selected: " + e.GetType().Name + ": " + e.Message);
+            }
+            window.Repaint();
+        }
+
+        /// <summary>한 층만 보기(위층)로 바꾸고, 여러 시드 통계를 돌려 오른쪽 칸을 끝까지 내린다.</summary>
+        static void Show3DLevel()
+        {
+            try
+            {
+                var so = new SerializedObject(window);
+                so.FindProperty("previewLevel").intValue = 1;
+                so.FindProperty("surveyCount").intValue = 40;
+                so.FindProperty("previewSideScroll").vector2Value = new Vector2(0f, 100000f);
+                so.ApplyModifiedPropertiesWithoutUndo();
+                Layout.LayoutSurvey survey = window.RunPreviewSurvey();
+                int upId = dungeon3D.zones.IndexOf(upZone);
+                Stage2Line(survey != null && survey.okCount == survey.seedCount && survey.stackedSeeds > 0 && upId >= 0 && survey.zoneSeeds[upId] == survey.seedCount,
+                    survey == null ? "the survey did not run" : $"the survey of 40 seeds ran (ok {survey.okCount}/{survey.seedCount}, stacked seeds {survey.stackedSeeds}, levels {survey.levelMin}~{survey.levelMax})");
+            }
+            catch (System.Exception e)
+            {
+                Stage2Line(false, "the level filter and survey could not be shown: " + e.GetType().Name + ": " + e.Message);
+            }
+            window.Focus();
+            window.Repaint();
+        }
+
+        /// <summary>"구역과 조각" 탭에서 위층 구역을 골라 "배치"와 "등장" 묶음을 편다.</summary>
+        static void Show3DZone()
+        {
+            try
+            {
+                window.SelectDungeon(dungeon3D);
+                var so = new SerializedObject(window);
+                so.FindProperty("zone").objectReferenceValue = upZone;
+                so.FindProperty("tileAsset").objectReferenceValue = null;
+                so.FindProperty("centerScroll").vector2Value = Vector2.zero;
+                so.FindProperty("tab").intValue = 0;
+                so.ApplyModifiedPropertiesWithoutUndo();
+                window.SetGroupOpen("zone.basic", false);
+                window.SetGroupOpen("zone.place", true);
+                window.SetGroupOpen("zone.appear", true);
+                window.SetGroupOpen("zone.related", true);
+                window.SetGroupOpen("zone.inside", false);
+            }
+            catch (System.Exception e)
+            {
+                Stage2Line(false, "the zone settings could not be shown: " + e.GetType().Name + ": " + e.Message);
+            }
+            window.Focus();
+            window.Repaint();
+        }
+
+        /// <summary>"던전 설정" 탭에서 "층"과 "등장 풀" 묶음을 편다.</summary>
+        static void Show3DDungeon()
+        {
+            try
+            {
+                foreach (string key in new[] { "dungeon.main", "dungeon.branches", "dungeon.shape", "dungeon.limits" }) window.SetGroupOpen(key, false);
+                window.SetGroupOpen("dungeon.levels", true);
+                window.SetGroupOpen("dungeon.pools", true);
+                var so = new SerializedObject(window);
+                so.FindProperty("previewLevel").intValue = int.MinValue;
+                so.FindProperty("centerScroll").vector2Value = Vector2.zero;
+                so.FindProperty("tab").intValue = 2;
+                so.ApplyModifiedPropertiesWithoutUndo();
+            }
+            catch (System.Exception e)
+            {
+                Stage2Line(false, "the dungeon settings could not be shown: " + e.GetType().Name + ": " + e.Message);
+            }
+            window.Focus();
+            window.Repaint();
+        }
+
         static void Cleanup()
         {
             string folder = DungeonGenProject.DungeonsFolder + "/" + TempCode;
             if (AssetDatabase.IsValidFolder(folder)) AssetDatabase.DeleteAsset(folder);
+            string folder3D = DungeonGenProject.DungeonsFolder + "/" + TempCode3D;
+            if (AssetDatabase.IsValidFolder(folder3D)) AssetDatabase.DeleteAsset(folder3D);
+            dungeon3D = null;
+            upZone = null;
             // 겸용 소켓의 예시는 공통 폴더에 만들었다. 쓰던 조각(위의 던전)이 지워진 뒤에 파일을 지운다
             foreach (string file in new[] { "Socket_" + DualSocketCode + ".prefab", "Socket_" + DualSocketCode + "_Mat.mat", "Blocker_" + DualSocketCode + ".prefab", DualSocketCode + ".asset" })
             {

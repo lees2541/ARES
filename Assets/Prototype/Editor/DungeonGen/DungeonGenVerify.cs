@@ -56,6 +56,9 @@ namespace DungeonProto.DungeonGen.EditorTools
         const string GroupSocketCode = "VerifyGroup";
         /// <summary>겸용 소켓 점검이 만드는 공통 소켓.</summary>
         const string DualSocketCode = "VerifyDual";
+        /// <summary>2단계(3D, 등장 풀, 속성) 점검이 만드는 던전과 겸용 소켓.</summary>
+        const string Stage2Code = "VerifyTempS2";
+        const string Stage2DualCode = "VerifyDual2";
 
         static StringBuilder report;
         static int failures;
@@ -140,6 +143,11 @@ namespace DungeonProto.DungeonGen.EditorTools
                     finally { UnityEditor.SceneManagement.EditorSceneManager.ClosePreviewScene(scene); }
                 }
 
+                // 배치 계산만 따로: 코드로 만든 시험 던전을 여러 시드로 돌린다 (에셋을 쓰지 않는다)
+                var layoutWatch = System.Diagnostics.Stopwatch.StartNew();
+                LayoutScenarios.Run((ok, what) => Check(ok, "배치 계산: " + what), text => report.AppendLine("        " + text.Trim()));
+                report.AppendLine($"        배치 계산 점검에 걸린 시간 {layoutWatch.Elapsed.TotalSeconds:0.0}초");
+
                 GeneratorTests(s, dungeon, baseZone, theme, special, door, wide, entrance, tempAssets);
                 SurveyTests(s, dungeon);
                 DescriptionTests(s, baseZone, door, entrance);
@@ -152,6 +160,7 @@ namespace DungeonProto.DungeonGen.EditorTools
                 OffCenterTests(s, door, entrance, tempAssets);
                 SocketGroupTests(dungeon, baseZone, theme, door, entrance);
                 DungeonDeleteTests(dungeon, theme, door, entrance, tempAssets);
+                Stage2Tests(s, door, wide, entrance, tempAssets);
             }
             catch (System.Exception e)
             {
@@ -336,6 +345,262 @@ namespace DungeonProto.DungeonGen.EditorTools
             }
         }
 
+        // ───────── 2단계: 3D, 등장 풀, 속성 ─────────
+
+        static TileSpec SpecOf(DungeonLayoutSource source, string tileName)
+        {
+            foreach (ZoneSpec zone in source.spec.zones)
+                foreach (TileSpec tile in zone.tiles)
+                    if (tile.name == tileName) return tile;
+            return null;
+        }
+
+        static int CountTile(LayoutResult r, string tileName)
+        {
+            int n = 0;
+            foreach (PlacedTile t in r.tiles)
+                if (t.spec.name == tileName) n++;
+            return n;
+        }
+
+        /// <summary>
+        /// 2단계에서 더한 값이 에셋에서 배치 계산까지 가는지, 층이 다른 맵이 씬에서도 맞물리는지 본다.
+        /// 규칙 자체는 <see cref="LayoutScenarios"/> 가 보고, 여기서는 관리 툴로 만든 조각과 설정 파일로 같은 결과가 나오는지 본다.
+        /// 던전: 기본 구역(평면), 기본 구역보다 위에 놓이는 테마 구역, 등장 풀에 든 테마 구역 둘.
+        /// </summary>
+        static void Stage2Tests(DungeonGenSettings s, SocketType door, SocketType wide, SocketType entrance, string tempAssets)
+        {
+            const string L = "3D와 속성: ";
+            DungeonDefinition dungeon = DungeonGenProject.CreateDungeon("검사용 던전 (3D)", Stage2Code);
+            ZoneDefinition baseZone = DungeonGenProject.CreateZone(dungeon, "검사 3D 기본", "S2Base", ZoneType.Base, Color.gray);
+            ZoneDefinition up = DungeonGenProject.CreateZone(dungeon, "검사 3D 위층", "S2Up", ZoneType.Theme, Color.cyan);
+            ZoneDefinition shopA = DungeonGenProject.CreateZone(dungeon, "검사 3D 풀 가", "S2ShopA", ZoneType.Theme, Color.green);
+            ZoneDefinition shopB = DungeonGenProject.CreateZone(dungeon, "검사 3D 풀 나", "S2ShopB", ZoneType.Theme, Color.magenta);
+            SocketType dualType = DungeonGenProject.CreateSocket("검사 겸용 소켓 2", Stage2DualCode, SocketKind.Connect, 2f, 2.6f, new Color(1f, 0.4f, 1f, 0.4f), null, true);
+            if (dungeon == null || baseZone == null || up == null || shopA == null || shopB == null || dualType == null)
+            {
+                Fail(L + "점검용 던전, 구역, 겸용 소켓을 만들지 못했다");
+                return;
+            }
+            held.AddRange(new Object[] { dungeon, baseZone, up, shopA, shopB, dualType });
+
+            // 기본 구역: 한 층짜리 조각들
+            DungeonTile start = Make(baseZone, TileKind.Start, new Vector2Int(2, 2), door, entrance, false);
+            Make(baseZone, TileKind.Room, new Vector2Int(1, 1), door, entrance, false);
+            DungeonTile room = Make(baseZone, TileKind.Room, new Vector2Int(2, 2), door, entrance, false);
+            DungeonTile bigRoom = Make(baseZone, TileKind.Room, new Vector2Int(2, 3), door, entrance, false);
+            DungeonTile corridor = Make(baseZone, TileKind.Corridor, new Vector2Int(1, 2), door, entrance, false);
+            Make(baseZone, TileKind.Corridor, new Vector2Int(1, 1), door, entrance, false);
+            Make(baseZone, TileKind.DeadEnd, new Vector2Int(1, 1), door, entrance, false);
+            Make(baseZone, TileKind.ZoneEntrance, new Vector2Int(2, 2), door, entrance, false);
+            Make(baseZone, TileKind.ZoneEntrance, new Vector2Int(1, 1), door, entrance, false);
+            if (start == null || room == null || bigRoom == null || corridor == null) return;
+            string startName = start.name, roomName = room.name, bigName = bigRoom.name, corridorName = corridor.name;
+            string startPath = AssetDatabase.GetAssetPath(start), roomPath = AssetDatabase.GetAssetPath(room);
+            string bigPath = AssetDatabase.GetAssetPath(bigRoom), corridorPath = AssetDatabase.GetAssetPath(corridor);
+
+            // 위층 구역의 입구: 출입 소켓은 바닥 층에, 구역 안쪽으로 가는 소켓은 한 층 위에 둔다 (층을 바꾸는 구역 입구)
+            List<SocketSlot> slots = TileFactory.DefaultSlots(TileKind.ZoneEntrance, new Vector2Int(2, 3), wide, entrance);
+            for (int i = 0; i < slots.Count; i++)
+            {
+                if (slots[i].type == entrance) continue;
+                SocketSlot slot = slots[i];
+                slot.level = 1;
+                slots[i] = slot;
+            }
+            DungeonTile upEntrance = TileFactory.Create(new TileCreateOptions { zone = up, kind = TileKind.ZoneEntrance, footprint = new Vector2Int(2, 3), sockets = slots, levels = 2 });
+            Check(upEntrance != null && upEntrance.levels == 2, L + "출입 소켓은 바닥 층, 나머지 소켓은 한 층 위인 구역 입구를 만든다 (층 수 2)");
+            if (upEntrance == null) return;
+            string upEntranceName = upEntrance.name;
+            ExpectNoErrors(TileValidator.Validate(upEntrance), L + "층을 바꾸는 구역 입구가 조각 검사에서 오류 없이 통과한다");
+            Make(up, TileKind.Room, new Vector2Int(2, 2), wide, entrance, false);
+            Make(up, TileKind.Corridor, new Vector2Int(1, 1), wide, entrance, false);
+            Make(up, TileKind.DeadEnd, new Vector2Int(1, 1), wide, entrance, false);
+            up.tileCountMin = 4;
+            up.tileCountMax = 6;
+            up.levelPlacement = ZoneLevelPlacement.AboveBase;
+            foreach (ZoneDefinition shop in new[] { shopA, shopB })
+            {
+                Make(shop, TileKind.ZoneEntrance, new Vector2Int(2, 2), wide, entrance, false);
+                Make(shop, TileKind.Room, new Vector2Int(2, 2), wide, entrance, false);
+                Make(shop, TileKind.DeadEnd, new Vector2Int(1, 1), wide, entrance, false);
+                shop.tileCountMin = 2;
+                shop.tileCountMax = 3;
+                EditorUtility.SetDirty(shop);
+            }
+            dungeon.levelMin = 0;
+            dungeon.levelMax = 1;
+            var pool = new ZonePool { name = "점검 풀", min = 1, max = 1 };
+            pool.zones.Add(shopA);
+            pool.zones.Add(shopB);
+            dungeon.pools.Add(pool);
+            EditorUtility.SetDirty(up);
+            EditorUtility.SetDirty(dungeon);
+            AssetDatabase.SaveAssets();
+
+            ExpectNoErrors(TileValidator.ValidateZone(dungeon, up), L + "기본 구역보다 위에 놓는 구역이 구역 검사에서 오류 없이 통과한다");
+            ExpectNoErrors(TileValidator.ValidateDungeon(dungeon), L + "층 범위와 등장 풀을 적은 던전이 던전 검사에서 오류 없이 통과한다");
+
+            // 에셋의 값이 배치 계산으로 넘어가는지
+            DungeonLayoutSource source = DungeonLayoutSource.Build(dungeon, s);
+            DungeonSpec spec = source.spec;
+            int baseId = source.zones.IndexOf(baseZone), upId = source.zones.IndexOf(up), aId = source.zones.IndexOf(shopA), bId = source.zones.IndexOf(shopB);
+            Check(source.notes.Count == 0, L + "조각을 전부 지금 형식으로 읽는다" + (source.notes.Count > 0 ? " (" + source.notes[0] + ")" : ""));
+            Check(spec.levelMin == 0 && spec.levelMax == 1 && spec.useBaseLevelChange && spec.useLevelChangingEntrances,
+                L + "던전의 층 범위와 층을 바꾸는 방법 두 가지가 계산으로 넘어간다");
+            Check(upId >= 0 && spec.zones[upId].levelPlacement == LayoutZoneLevels.AboveBase && spec.zones[upId].allowOverlap && spec.zones[upId].allowLevelChange
+                && Mathf.Approximately((float)spec.zones[upId].appearChance, 1f), L + "구역의 층 배치, 겹침 허용, 등장 확률이 계산으로 넘어간다");
+            Check(spec.pools.Count == 1 && spec.pools[0].zones.Count == 2 && spec.pools[0].zones.Contains(aId) && spec.pools[0].zones.Contains(bId)
+                && spec.pools[0].min == 1 && spec.pools[0].max == 1, L + "등장 풀(구역 둘, 한 곳만)이 계산으로 넘어간다");
+            TileSpec upSpec = SpecOf(source, upEntranceName);
+            Check(upSpec != null && upSpec.levels == 2 && upSpec.sockets.Exists(k => k.entrance && k.level == 0) && upSpec.sockets.Exists(k => !k.entrance && k.level == 1),
+                L + "구역 입구의 층 수와 소켓의 층이 계산으로 넘어간다");
+            Check(spec.socketTypes.Exists(t => t.name == door.Label && t.minLinks == Mathf.Max(0, door.minLinks) && t.maxLinks == Mathf.Max(0, door.maxLinks)),
+                L + "소켓마다 던전에서 이어지는 수의 최소와 최대가 계산으로 넘어간다");
+
+            // 여러 시드: 위층 구역, 등장 풀, 깊이
+            int ok = 0, upper = 0, stacked = 0, onlyA = 0, onlyB = 0, other = 0, absentBad = 0, depthBad = 0, baseBad = 0, sceneSeed = 0;
+            string firstProblem = "";
+            for (int seed = 1; seed <= 30; seed++)
+            {
+                LayoutResult r = LayoutGenerator.Generate(spec, seed);
+                if (r.Ok) ok++;
+                else if (firstProblem.Length == 0) firstProblem = $" (시드 {seed}: {(r.problems.Count > 0 ? r.problems[0] : "조각 없음")})";
+                bool a = r.CountZone(aId) > 0, b = r.CountZone(bId) > 0;
+                if (a && !b) onlyA++; else if (b && !a) onlyB++; else other++;
+                if (r.absentZones.Count != 1 || r.absentZones[0] != (a ? bId : aId)) absentBad++;
+                if (r.stackedCells > 0) stacked++;
+                bool allUp = true, upSeen = false;
+                foreach (PlacedTile t in r.tiles)
+                {
+                    if (t.zoneId == baseId && (t.level != 0 || t.zoneDepth != -1)) baseBad++;
+                    if (t.zoneId != upId) continue;
+                    upSeen = true;
+                    if (t.spec.kind != LayoutTileKind.ZoneEntrance && t.level != 1) allUp = false;
+                    if (t.zoneDepth < 0 || (t.spec.kind == LayoutTileKind.ZoneEntrance) != (t.zoneDepth == 0)) depthBad++;
+                }
+                if (allUp && upSeen) upper++;
+            }
+            Check(ok == 30, L + $"시드 30개가 모두 규칙을 지킨 배치가 된다 ({ok}개)" + firstProblem);
+            Check(upper == 30 && baseBad == 0, L + $"위층 구역의 안쪽 조각은 모두 한 층 위에, 기본 구역은 시작 층에 놓인다 ({upper}/30)");
+            Check(stacked > 0, L + $"위층 구역이 다른 구역 위로 겹쳐 놓이는 시드가 있다 ({stacked}/30)");
+            Check(other == 0 && absentBad == 0 && onlyA > 0 && onlyB > 0, L + $"등장 풀의 두 구역 중 시드마다 한 곳만 나온다 (가 {onlyA}, 나 {onlyB}, 그 밖 {other})");
+            Check(depthBad == 0, L + "테마 구역의 조각마다 깊이가 적힌다 (구역 입구 0, 안쪽은 1 이상, 기본 구역은 없음)");
+
+            // 등장 확률이 0인 구역은 풀에서 뽑히지 않는다
+            shopA.appearChance = 0f;
+            int aShown = 0, bShown = 0;
+            DungeonSpec weighted = DungeonLayoutSource.Build(dungeon, s).spec;
+            for (int seed = 1; seed <= 10; seed++)
+            {
+                LayoutResult r = LayoutGenerator.Generate(weighted, seed);
+                if (r.CountZone(aId) > 0) aShown++;
+                if (r.CountZone(bId) > 0) bShown++;
+            }
+            shopA.appearChance = 1f;
+            Check(aShown == 0 && bShown == 10, L + $"등장 확률이 0인 구역은 풀에서 뽑히지 않는다 (가 {aShown}, 나 {bShown})");
+
+            // 여러 시드 통계
+            LayoutSurvey survey = LayoutSurvey.Run(spec, 1, 20);
+            Check(survey.zoneSeeds[aId] + survey.zoneSeeds[bId] == 20 && survey.zoneSeeds[upId] == 20 && survey.zoneTilesMin[upId] >= 4 && survey.zoneTilesMax[upId] >= survey.zoneTilesMin[upId]
+                && survey.levelMin == 0 && survey.levelMax == 1 && survey.stackedSeeds > 0,
+                L + $"여러 시드 통계: 구역별 등장 횟수와 조각 수, 층 범위, 겹친 시드 수를 센다 (위층 구역 조각 {survey.zoneTilesMin[upId]}~{survey.zoneTilesMax[upId]}개, 겹친 시드 {survey.stackedSeeds}개)");
+
+            // 검사: 층 범위가 한 층이면 "기본 구역보다 위"를 쓸 수 없다. 구역 하나는 풀 하나에만
+            dungeon.levelMax = 0;
+            Check(TileValidator.ValidateZone(dungeon, up).Exists(i => i.level == IssueLevel.Error && i.message.Contains("층 범위")),
+                L + "검사: 던전의 층 범위가 한 층인데 구역을 기본 구역보다 위에 두면 오류");
+            dungeon.levelMax = 1;
+            var second = new ZonePool { name = "점검 풀 2", min = 0, max = 1 };
+            second.zones.Add(shopA);
+            dungeon.pools.Add(second);
+            Check(TileValidator.ValidateDungeon(dungeon).Exists(i => i.level == IssueLevel.Error && i.message.Contains("다른 풀")), L + "검사: 구역 하나를 풀 두 곳에 넣으면 오류");
+            dungeon.pools.Remove(second);
+
+            // 조각 속성: 최대 개수, 최소 개수
+            bool valued = TileFactory.SetValues(Reload(null, bigPath), "점검", t => t.maxCount = 1)
+                & TileFactory.SetValues(Reload(null, corridorPath), "점검", t => t.minCount = 3);
+            // 소켓 속성: 시작 조각의 첫 소켓은 확률 0 (그 소켓에서는 길이 뻗지 않는다)
+            valued &= TileFactory.SetSocketValues(Reload(null, startPath), 0, "점검", (t, so) => { so.overrideChance = true; so.chance = 0f; });
+            // 방의 첫 소켓: 이어졌을 때 켤 것과 막혔을 때 켤 것
+            valued &= TileFactory.EditTile(Reload(null, roomPath), (t, undo) =>
+            {
+                new GameObject("S2_Linked").transform.SetParent(t.transform, false);
+                new GameObject("S2_Blocked").transform.SetParent(t.transform, false);
+                return true;
+            });
+            valued &= TileFactory.SetSocketValues(Reload(null, roomPath), 0, "점검", (t, so) =>
+            {
+                so.showWhenLinked.Add(t.transform.Find("S2_Linked").gameObject);
+                so.showWhenBlocked.Add(t.transform.Find("S2_Blocked").gameObject);
+            });
+            // 방의 둘째 소켓은 겸용 소켓으로
+            valued &= TileFactory.ChangeSocketType(Reload(null, roomPath), 1, dualType);
+            AssetDatabase.SaveAssets();
+            Check(valued, L + "조각과 소켓의 속성을 관리 툴의 함수로 적는다");
+
+            source = DungeonLayoutSource.Build(dungeon, s);
+            spec = source.spec;
+            TileSpec bigSpec = SpecOf(source, bigName), corridorSpec = SpecOf(source, corridorName), startSpec = SpecOf(source, startName), roomSpec = SpecOf(source, roomName);
+            Check(bigSpec != null && bigSpec.maxCount == 1 && corridorSpec != null && corridorSpec.minCount == 3, L + "조각의 최소·최대 개수가 계산으로 넘어간다");
+            SocketSpec closed = startSpec != null ? startSpec.sockets.Find(k => k.sourceIndex == 0) : null;
+            Check(closed != null && closed.chance <= 0.0 && startSpec.sockets.Exists(k => k.sourceIndex != 0 && Mathf.Approximately((float)k.chance, door.defaultChance)),
+                L + "소켓의 확률이 계산으로 넘어간다 (고친 소켓은 0, 나머지는 소켓의 기본 확률)");
+            SocketSpec dualSpec = roomSpec != null ? roomSpec.sockets.Find(k => k.sourceIndex == 1) : null;
+            Check(dualSpec != null && dualSpec.dual && dualSpec.entrance && dualSpec.IsConnect && roomSpec.sockets.Exists(k => k.sourceIndex == 0 && !k.dual && !k.entrance),
+                L + "겸용 소켓이 연결과 출입구를 겸하는 소켓으로 계산에 넘어간다");
+
+            ok = 0;
+            firstProblem = "";
+            int tooMany = 0, tooFew = 0, grew = 0;
+            for (int seed = 1; seed <= 20; seed++)
+            {
+                LayoutResult r = LayoutGenerator.Generate(spec, seed);
+                if (r.Ok) ok++;
+                else if (firstProblem.Length == 0) firstProblem = $" (시드 {seed}: {(r.problems.Count > 0 ? r.problems[0] : "조각 없음")})";
+                if (CountTile(r, bigName) > 1) tooMany++;
+                if (CountTile(r, corridorName) < 3) tooFew++;
+                // 씬에 놓아 볼 시드: 켜고 끄는 물체를 단 방이 놓이는 배치 (위층 구역은 모든 시드에 있다)
+                if (sceneSeed == 0 && r.Ok && CountTile(r, roomName) > 0) sceneSeed = seed;
+                foreach (LayoutConnection c in r.connections)
+                {
+                    if (c.loop) continue;
+                    PlacedTile a = r.tiles[c.tileA], b = r.tiles[c.tileB];
+                    if (a.role == TileRole.Start && a.spec.sockets[c.socketA].sourceIndex == 0) grew++;
+                    if (b.role == TileRole.Start && b.spec.sockets[c.socketB].sourceIndex == 0) grew++;
+                }
+            }
+            Check(ok == 20, L + $"속성을 적은 뒤에도 시드 20개가 모두 규칙을 지킨다 ({ok}개)" + firstProblem);
+            Check(tooMany == 0 && tooFew == 0, L + "최대 개수 1인 조각은 한 번까지만, 최소 개수 3인 조각은 세 번 이상 놓인다");
+            Check(grew == 0, L + "확률이 0인 소켓에서는 길이 뻗지 않는다");
+
+            // 씬에 놓기: 층이 다른 조각의 높이, 이어졌을 때와 막혔을 때 켜는 물체
+            if (sceneSeed == 0) sceneSeed = 1;
+            float levelHeight = s.levelHeight;
+            SceneTests(dungeon, tempAssets, "3D 씬: ", new[] { "S2Base_", "S2Up_", "S2ShopA_", "S2ShopB_" }, sceneSeed, (root, result) =>
+            {
+                int wrongHeight = 0, upperTiles = 0, toggleWrong = 0, linked = 0, blocked = 0;
+                foreach (PlacedTile t in result.tiles)
+                {
+                    Transform instance = root.transform.GetChild(t.index);
+                    if (Mathf.Abs(instance.localPosition.y - t.level * levelHeight) > 0.01f) wrongHeight++;
+                    if (t.level > 0) upperTiles++;
+                    if (t.spec.name != roomName) continue;
+                    for (int k = 0; k < t.spec.sockets.Count; k++)
+                    {
+                        if (t.spec.sockets[k].sourceIndex != 0) continue;
+                        bool isLinked = t.linkTile[k] >= 0;
+                        Transform on = instance.Find("S2_Linked"), off = instance.Find("S2_Blocked");
+                        if (on == null || off == null || on.gameObject.activeSelf != isLinked || off.gameObject.activeSelf == isLinked) toggleWrong++;
+                        if (isLinked) linked++; else blocked++;
+                    }
+                }
+                Check(wrongHeight == 0 && upperTiles > 0, $"3D 씬: 위층 조각이 층 높이({levelHeight:0.#} m)만큼 올라가 놓인다 (위층 조각 {upperTiles}개, 시드 {sceneSeed})");
+                Check(toggleWrong == 0 && linked + blocked > 0,
+                    $"3D 씬: 소켓이 이어지면 \"이어졌을 때 켤 것\"만, 막히면 \"막혔을 때 켤 것\"만 켜진다 (이어진 곳 {linked}, 막힌 곳 {blocked})");
+            });
+        }
+
         // ───────── 미리보기: 여러 시드 통계 ─────────
 
         static void SurveyTests(DungeonGenSettings s, DungeonDefinition dungeon)
@@ -496,7 +761,7 @@ namespace DungeonProto.DungeonGen.EditorTools
             ExpectError(tile, "최소 개수", "속성: 최소 개수가 최대 개수보다 크면 오류");
             TileFactory.SetValues(tile, "점검", t => { t.minCount = 0; t.maxCount = 1; t.minOpenSockets = 99; });
             tile = Reload(tile, path);
-            Check(tile.OncePerDungeon, "속성: 최대 개수 1은 \"한 번만\"이다 (지금 생성기가 따르는 값)");
+            Check(tile.OncePerDungeon, "속성: 최대 개수 1은 \"한 번만\"이다");
             ExpectError(tile, "열리는 소켓 수의 최소", "속성: 열리는 소켓 수의 최소가 소켓 수보다 크면 오류");
             TileFactory.SetValues(tile, "점검", t => { t.minOpenSockets = 0; t.maxOpenSockets = 0; t.maxCount = 0; });
             tile = Reload(tile, path);
@@ -639,7 +904,8 @@ namespace DungeonProto.DungeonGen.EditorTools
         }
 
         /// <summary>실제 씬에 놓아 본다: 조각의 자리와 회전, 막음, 그리고 씬 파일에 저장되지 않는지.</summary>
-        static void SceneTests(DungeonDefinition dungeon, string tempAssets, string label, string[] tilePrefixes)
+        static void SceneTests(DungeonDefinition dungeon, string tempAssets, string label, string[] tilePrefixes,
+            int seed = 1, System.Action<GeneratedDungeon, LayoutResult> extra = null)
         {
             Scene previous = SceneManager.GetActiveScene();
             bool additive = !Application.isBatchMode;
@@ -655,7 +921,7 @@ namespace DungeonProto.DungeonGen.EditorTools
                 string scenePath = tempAssets + "/VerifyScene.unity";
                 EditorSceneManager.SaveScene(scene, scenePath);
 
-                GeneratedDungeon root = DungeonSceneImport.BuildInto(scene, dungeon, 1, true, out LayoutResult result, out string error);
+                GeneratedDungeon root = DungeonSceneImport.BuildInto(scene, dungeon, seed, true, out LayoutResult result, out string error);
                 Check(root != null, label + "씬에 던전을 만든다" + (root == null ? " (" + error + ")" : ""));
                 if (root == null) return;
                 Check(root.gameObject.scene == scene && root.transform.childCount == result.tiles.Count, label + $"배치의 조각이 전부 고른 씬에 놓인다 ({result.tiles.Count}개)");
@@ -684,6 +950,7 @@ namespace DungeonProto.DungeonGen.EditorTools
                 Check(open == blocked && wronglyBlocked == 0, label + $"이어지지 않은 소켓 {open}곳에만 막음이 놓인다");
                 Check(visible == 0, label + "소켓의 반투명 상자는 만든 맵에서 보이지 않는다");
                 Check(!scene.isDirty, label + "던전을 만들어도 씬이 고친 것으로 표시되지 않는다");
+                extra?.Invoke(root, result);
 
                 // 다른 것을 고쳐 씬을 저장해도 만든 던전은 씬 파일에 들어가지 않아야 한다
                 SceneManager.SetActiveScene(scene);
@@ -1287,13 +1554,13 @@ namespace DungeonProto.DungeonGen.EditorTools
 
         static void Cleanup(string tempAssets)
         {
-            foreach (string code in new[] { TempCode, OffCenterCode, DeleteCode })
+            foreach (string code in new[] { TempCode, OffCenterCode, DeleteCode, Stage2Code })
             {
                 string dungeonFolder = DungeonGenProject.DungeonsFolder + "/" + code;
                 if (AssetDatabase.IsValidFolder(dungeonFolder)) AssetDatabase.DeleteAsset(dungeonFolder);
             }
             if (AssetDatabase.IsValidFolder(tempAssets)) AssetDatabase.DeleteAsset(tempAssets);
-            foreach (string socketCode in new[] { TempSocketCode, GroupSocketCode, DualSocketCode })
+            foreach (string socketCode in new[] { TempSocketCode, GroupSocketCode, DualSocketCode, Stage2DualCode })
             {
                 foreach (string file in new[] { "Socket_" + socketCode + ".prefab", "Socket_" + socketCode + "_Mat.mat", "Blocker_" + socketCode + ".prefab", socketCode + ".asset" })
                 {
@@ -1355,3 +1622,708 @@ namespace DungeonProto.DungeonGen.EditorTools
         }
     }
 }
+
+// <layout-scenarios>
+namespace DungeonProto.DungeonGen.EditorTools
+{
+    using System;
+    using System.Linq;
+
+    /// <summary>
+    /// 배치 계산(<see cref="LayoutGenerator"/>)만 따로 돌려 보는 점검. 에셋 없이 코드로 만든 시험 던전을 여러 시드로 계산해,
+    /// 2단계의 규칙(3D 겹침, 구역의 층 배치, 등장 풀, 조각·소켓·구역 속성, 깊이)이 지켜지는지 본다.
+    /// Unity 가 없어도 돌릴 수 있게 UnityEngine 과 UnityEditor 를 쓰지 않는다. 결과는 넘겨받은 함수로 알린다.
+    /// 생성 규칙을 고치면 여기에 그 규칙의 시험 던전을 더한다.
+    /// </summary>
+    static class LayoutScenarios
+    {
+        static Action<bool, string> check;
+        static Action<string> note;
+
+        /// <summary>모든 시험 던전을 돌린다. onCheck 는 항목마다 (통과했는지, 무엇을 봤는지)를, onNote 는 참고할 숫자를 받는다.</summary>
+        public static void Run(Action<bool, string> onCheck, Action<string> onNote)
+        {
+            check = onCheck;
+            note = onNote ?? (_ => { });
+            var d = B.Basic(out _, out _, out _);
+            var st = Report("평면 던전", d, 300);
+            Check(st.ok == st.n, "평면 던전: 시드 300개가 모두 규칙을 지킨다");
+            var again = LayoutGenerator.Generate(B.Basic(out _, out _, out _), 7);
+            Check(Fingerprint(again) == Fingerprint(st.results[6]), "평면 던전: 같은 시드는 같은 배치");
+            Extra();
+        }
+
+        static void Check(bool ok, string what) => check(ok, what);
+        static void Note(string text) => note(text);
+
+        /// <summary>시험 던전을 코드로 짓는 도우미. 소켓은 칸 변의 가운데에 둔다 (눈금 2개가 한 칸).</summary>
+        static class B
+        {
+            public const int Door = 0, Wide = 1, Ent = 2, Dual = 3;
+            static int nextTile;
+            public static void Reset() { nextTile = 0; }
+
+            public static ZoneSpec Zone(DungeonSpec d, string name, LayoutZoneType type)
+            {
+                var z = new ZoneSpec { id = d.zones.Count, name = name, type = type };
+                d.zones.Add(z);
+                return z;
+            }
+
+            // 모든 칸 변의 가운데에 소켓 (눈금 2개가 한 칸)
+            public static TileSpec Tile(ZoneSpec z, string name, LayoutTileKind kind, int w, int d, int type)
+            {
+                var t = new TileSpec { id = nextTile++, name = name, zoneId = z.id, kind = kind, width = w, depth = d };
+                z.tiles.Add(t);
+                if (kind == LayoutTileKind.DeadEnd) { Add(t, 1, 0, 0, -1, 0, type, false); return t; }
+                for (int x = 0; x < w; x++) { Add(t, 2 * x + 1, 0, 0, -1, 0, type, false); Add(t, 2 * x + 1, 2 * d, 0, 1, 0, type, false); }
+                for (int y = 0; y < d; y++) { Add(t, 0, 2 * y + 1, -1, 0, 0, type, false); Add(t, 2 * w, 2 * y + 1, 1, 0, 0, type, false); }
+                return t;
+            }
+
+            public static SocketSpec Add(TileSpec t, int hx, int hz, int dx, int dz, int level, int type, bool entrance, bool dual = false)
+            {
+                var s = new SocketSpec { hx = hx, hz = hz, dx = dx, dz = dz, level = level, typeId = type, entrance = entrance, dual = dual, sourceIndex = t.sockets.Count };
+                t.sockets.Add(s);
+                return s;
+            }
+
+            // 구역 입구: 북쪽 첫 칸에 출입 소켓, 나머지 변에 연결 소켓
+            public static TileSpec Entrance(ZoneSpec z, string name, int w, int d, int type, int entLevel = 0, int conLevel = 0)
+            {
+                var t = new TileSpec { id = nextTile++, name = name, zoneId = z.id, kind = LayoutTileKind.ZoneEntrance, width = w, depth = d };
+                z.tiles.Add(t);
+                Add(t, 1, 2 * d, 0, 1, entLevel, Ent, true);
+                for (int x = 0; x < w; x++) Add(t, 2 * x + 1, 0, 0, -1, conLevel, type, false);
+                for (int y = 0; y < d; y++) { Add(t, 0, 2 * y + 1, -1, 0, conLevel, type, false); Add(t, 2 * w, 2 * y + 1, 1, 0, conLevel, type, false); }
+                t.levels = Math.Max(entLevel, conLevel) + 1;
+                return t;
+            }
+
+            public static TileSpec Special(ZoneSpec z, string name, int w, int d, int entLevel = 0)
+            {
+                var t = new TileSpec { id = nextTile++, name = name, zoneId = z.id, kind = LayoutTileKind.Special, width = w, depth = d };
+                z.tiles.Add(t);
+                Add(t, 1, 0, 0, -1, entLevel, Ent, true);
+                t.levels = entLevel + 1;
+                return t;
+            }
+
+            public static TileSpec LevelChange(ZoneSpec z, string name, int w, int d, int type)
+            {
+                var t = new TileSpec { id = nextTile++, name = name, zoneId = z.id, kind = LayoutTileKind.LevelChange, width = w, depth = d, levels = 2 };
+                z.tiles.Add(t);
+                Add(t, 1, 0, 0, -1, 0, type, false);
+                Add(t, 1, 2 * d, 0, 1, 1, type, false);
+                return t;
+            }
+
+            public static DungeonSpec Basic(out ZoneSpec baseZone, out ZoneSpec theme, out ZoneSpec special)
+            {
+                Reset();
+                var d = new DungeonSpec { name = "기본" };
+                baseZone = Zone(d, "기본", LayoutZoneType.Base);
+                theme = Zone(d, "테마", LayoutZoneType.Theme);
+                special = Zone(d, "특수", LayoutZoneType.Special);
+                Tile(baseZone, "B_Start", LayoutTileKind.Start, 2, 2, Door);
+                foreach (var f in new[] { (1, 1), (1, 2), (2, 2), (2, 3), (3, 3) }) Tile(baseZone, $"B_Room{f.Item1}x{f.Item2}", LayoutTileKind.Room, f.Item1, f.Item2, Door);
+                Tile(baseZone, "B_Cor1x2", LayoutTileKind.Corridor, 1, 2, Door);
+                Tile(baseZone, "B_Cor1x1", LayoutTileKind.Corridor, 1, 1, Door);
+                Tile(baseZone, "B_Dead", LayoutTileKind.DeadEnd, 1, 1, Door);
+                Entrance(baseZone, "B_Ent2x2", 2, 2, Door);
+                Entrance(baseZone, "B_Ent1x1", 1, 1, Door);
+                Entrance(theme, "T_Ent2x3", 2, 3, Wide);
+                Tile(theme, "T_Room2x2", LayoutTileKind.Room, 2, 2, Wide);
+                Tile(theme, "T_Cor1x1", LayoutTileKind.Corridor, 1, 1, Wide);
+                Tile(theme, "T_Dead", LayoutTileKind.DeadEnd, 1, 1, Wide);
+                theme.tileCountMin = 4; theme.tileCountMax = 6;
+                Special(special, "S_3x5", 3, 5);
+                special.edgeOnly = true;
+                return d;
+            }
+        }
+
+        class Stat
+        {
+            public int ok, n;
+            public double tiles;
+            public string firstProblem = "";
+            public long ms;
+            public List<LayoutResult> results = new List<LayoutResult>();
+        }
+
+        static string Fingerprint(LayoutResult r)
+        {
+            var sb = new System.Text.StringBuilder();
+            foreach (var t in r.tiles) sb.Append(t.spec.id).Append(':').Append(t.cellX).Append(',').Append(t.cellZ).Append(',').Append(t.level).Append(',').Append(t.rotation).Append(';');
+            sb.Append('|').Append(r.connections.Count);
+            return sb.ToString();
+        }
+
+        static Stat RunSeeds(DungeonSpec spec, int seeds, int first = 1)
+        {
+            var st = new Stat { n = seeds };
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            for (int seed = first; seed < first + seeds; seed++)
+            {
+                LayoutResult r = LayoutGenerator.Generate(spec, seed);
+                st.results.Add(r);
+                if (r.Ok) st.ok++;
+                else if (st.firstProblem.Length == 0) st.firstProblem = $"시드 {seed}: " + (r.problems.Count > 0 ? r.problems[0] : "조각 없음");
+                st.tiles += r.tiles.Count;
+            }
+            st.ms = sw.ElapsedMilliseconds;
+            st.tiles /= seeds;
+            return st;
+        }
+
+        static Stat Report(string name, DungeonSpec d, int seeds = Seeds)
+        {
+            var st = RunSeeds(d, seeds);
+            Note($"{name}: 규칙을 지킨 시드 {st.ok}/{st.n}, 평균 조각 {st.tiles:0.0}개, {st.ms} ms" + (st.firstProblem.Length > 0 ? "  (" + st.firstProblem + ")" : ""));
+            return st;
+        }
+
+        const int Seeds = 200;
+
+        static IEnumerable<PlacedTile> AllTiles(Stat st) => st.results.Where(r => r.Ok).SelectMany(r => r.tiles);
+        static TileSpec Find(DungeonSpec d, string name) => d.zones.SelectMany(z => z.tiles).First(t => t.name == name);
+        static int CountOf(LayoutResult r, string name) => r.tiles.Count(t => t.spec.name == name);
+
+        static void Extra()
+        {
+            LevelChangeTiles();
+            ZoneAbove();
+            ZoneBelow();
+            ZoneSame();
+            TopBottomEmpty();
+            NoOverlapZone();
+            Toggles();
+            ZoneInnerLevels();
+            Pools();
+            TileCounts();
+            TileDistanceAndRepeat();
+            SocketProps();
+            SocketTypeLinks();
+            DualSockets();
+            ZoneDistanceApartOrder();
+            Depth();
+            EdgePerLevel();
+            TallTiles();
+            Everything();
+        }
+
+        // ---- 2-1
+        static void LevelChangeTiles()
+        {
+            var d = B.Basic(out var bz, out _, out _);
+            d.levelMax = 1;
+            B.LevelChange(bz, "B_Stairs", 1, 2, B.Door);
+            var st = Report("층 이동 조각(0~1층)", d);
+            Check(st.ok == st.n, "층 이동 조각: 모든 시드가 규칙을 지킨다");
+            int upper = st.results.Count(r => r.tiles.Any(t => t.zoneId == bz.id && t.level == 1));
+            Note($"   기본 구역이 1층까지 간 시드 {upper}/{st.n}, 위아래로 겹친 칸이 있는 시드 {st.results.Count(r => r.stackedCells > 0)}");
+            Check(upper > st.n / 5, "층 이동 조각: 기본 구역이 위층으로 올라가는 시드가 있다");
+            Check(st.results.All(r => r.minLevel >= 0 && r.maxLevel <= 2), "층 이동 조각: 층 범위 기록");
+            var again = LayoutGenerator.Generate(d, 11);
+            Check(Fingerprint(again) == Fingerprint(st.results[10]), "층 이동 조각: 같은 시드는 같은 배치");
+        }
+
+        static DungeonSpec AboveSpec(out ZoneSpec bz, out ZoneSpec theme)
+        {
+            var d = B.Basic(out bz, out theme, out _);
+            d.levelMax = 1;
+            theme.tiles.Clear();
+            B.Entrance(theme, "T_EntUp", 2, 3, B.Wide, 0, 1);
+            B.Tile(theme, "T_Room2x2", LayoutTileKind.Room, 2, 2, B.Wide);
+            B.Tile(theme, "T_Cor1x1", LayoutTileKind.Corridor, 1, 1, B.Wide);
+            B.Tile(theme, "T_Dead", LayoutTileKind.DeadEnd, 1, 1, B.Wide);
+            theme.levelPlacement = LayoutZoneLevels.AboveBase;
+            return d;
+        }
+
+        static void ZoneAbove()
+        {
+            var d = AboveSpec(out var bz, out var theme);
+            var st = Report("구역이 기본 구역보다 위", d);
+            Check(st.ok == st.n, "위층 구역: 모든 시드가 규칙을 지킨다");
+            Check(AllTiles(st).Where(t => t.zoneId == theme.id && t.spec.kind != LayoutTileKind.ZoneEntrance).All(t => t.level == 1), "위층 구역: 안쪽 조각이 모두 1층");
+            Check(AllTiles(st).Where(t => t.zoneId == bz.id).All(t => t.level == 0), "위층 구역: 기본 구역은 0층");
+            int stacked = st.results.Count(r => r.stackedCells > 0);
+            Note($"   구역이 기본 구역 위로 겹친 시드 {stacked}/{st.n}, 겹친 칸 평균 {st.results.Average(r => r.stackedCells):0.0}");
+            Check(stacked > st.n / 4, "위층 구역: 다른 구역과 위아래로 겹치는 시드가 있다");
+        }
+
+        static void ZoneBelow()
+        {
+            var d = B.Basic(out var bz, out var theme, out _);
+            d.levelMin = -1; d.levelMax = 0;
+            theme.tiles.Clear();
+            B.Entrance(theme, "T_EntDown", 2, 3, B.Wide, 1, 0);
+            B.Tile(theme, "T_Room2x2", LayoutTileKind.Room, 2, 2, B.Wide);
+            B.Tile(theme, "T_Dead", LayoutTileKind.DeadEnd, 1, 1, B.Wide);
+            theme.levelPlacement = LayoutZoneLevels.BelowBase;
+            var st = Report("구역이 기본 구역보다 아래", d);
+            Check(st.ok == st.n, "아래층 구역: 모든 시드가 규칙을 지킨다");
+            Check(AllTiles(st).Where(t => t.zoneId == theme.id).All(t => t.level == -1), "아래층 구역: 구역 조각이 모두 -1층");
+            Check(st.results.All(r => r.minLevel == -1), "아래층 구역: 층 범위 기록");
+        }
+
+        static void ZoneSame()
+        {
+            var d = AboveSpec(out _, out var theme);
+            B.Entrance(theme, "T_EntFlat", 2, 3, B.Wide);
+            theme.levelPlacement = LayoutZoneLevels.SameAsBase;
+            var st = Report("구역이 기본 구역과 같은 층", d);
+            Check(st.ok == st.n, "같은 층 구역: 모든 시드가 규칙을 지킨다");
+            Check(AllTiles(st).All(t => t.level == 0), "같은 층 구역: 모든 조각이 0층");
+            Check(AllTiles(st).All(t => t.spec.name != "T_EntUp"), "같은 층 구역: 층을 바꾸는 입구를 쓰지 않는다");
+        }
+
+        static void TopBottomEmpty()
+        {
+            var d = AboveSpec(out var bz, out var theme);
+            Find(d, "B_Room2x2").needEmptyAbove = true;
+            Find(d, "B_Room3x3").levelRule = LayoutLevelRule.TopOnly;
+            var st = Report("위가 비어야 하는 조각, 맨 위 조각", d);
+            Check(st.ok == st.n, "위아래 조건: 모든 시드가 규칙을 지킨다");
+            bool violated = false;
+            foreach (var r in st.results)
+                foreach (var t in r.tiles.Where(t => t.spec.name == "B_Room2x2" || t.spec.name == "B_Room3x3"))
+                    foreach (var o in r.tiles.Where(o => o.zoneId != t.zoneId))
+                        if (o.cellX < t.cellX + t.Width && o.cellX + o.Width > t.cellX && o.cellZ < t.cellZ + t.Depth && o.cellZ + o.Depth > t.cellZ) violated = true;
+            Check(!violated, "위아래 조건: 그 조각의 위에 다른 구역이 놓이지 않았다 (따로 세어 봄)");
+
+            // 맨 아래 구역: 아래에 아무것도 없어야 하므로, 위로 올라간 구역은 기본 구역 위에 겹치지 못한다
+            d = AboveSpec(out bz, out theme);
+            theme.levelPlacement = LayoutZoneLevels.Bottom;
+            st = Report("맨 아래 구역", d);
+            Check(st.ok == st.n, "맨 아래 구역: 모든 시드가 규칙을 지킨다");
+            Check(st.results.All(r => !Stacked(r, theme.id, above: true)), "맨 아래 구역: 구역의 아래에 다른 구역이 없다");
+
+            d = AboveSpec(out bz, out theme);
+            bz.levelPlacement = LayoutZoneLevels.Top; // 기본 구역 위에는 아무것도 못 놓는다
+            st = Report("맨 위 구역(기본 구역)", d);
+            Check(st.ok == st.n, "맨 위 구역: 모든 시드가 규칙을 지킨다");
+            foreach (var r in st.results.Where(r => r.stackedCells > 0).Take(2))
+                foreach (var t in r.tiles)
+                    foreach (var o in r.tiles.Where(o => o.index > t.index && o.cellX < t.cellX + t.Width && o.cellX + o.Width > t.cellX && o.cellZ < t.cellZ + t.Depth && o.cellZ + o.Depth > t.cellZ))
+                        Note($"   겹침: {t.spec.name}(층 {t.level}~{t.TopLevel}, 구역 {t.zoneId}) / {o.spec.name}(층 {o.level}~{o.TopLevel}, 구역 {o.zoneId})");
+            Check(st.results.All(r => !Stacked(r, bz.id, above: false)), "맨 위 구역: 기본 구역 위에 다른 구역이 없다");
+        }
+
+        /// <summary>zone 의 조각이 다른 구역의 조각과 같은 칸에 있고 (above 면 zone 쪽이 위).</summary>
+        static bool Stacked(LayoutResult r, int zone, bool above)
+        {
+            foreach (var t in r.tiles.Where(t => t.zoneId == zone))
+                foreach (var o in r.tiles.Where(o => o.zoneId != zone))
+                    if (o.cellX < t.cellX + t.Width && o.cellX + o.Width > t.cellX && o.cellZ < t.cellZ + t.Depth && o.cellZ + o.Depth > t.cellZ)
+                        if (!above || t.level > o.level) return true;
+            return false;
+        }
+
+        static void NoOverlapZone()
+        {
+            var d = AboveSpec(out _, out var theme);
+            theme.allowOverlap = false;
+            var st = Report("다른 구역과 겹치지 않는 구역", d);
+            Check(st.ok == st.n, "겹침 금지 구역: 모든 시드가 규칙을 지킨다");
+            Check(st.results.All(r => !Stacked(r, theme.id, above: false)), "겹침 금지 구역: 그 구역은 어느 구역과도 겹치지 않는다");
+        }
+
+        static void Toggles()
+        {
+            var d = B.Basic(out var bz, out var theme, out _);
+            d.levelMax = 1;
+            B.LevelChange(bz, "B_Stairs", 1, 2, B.Door);
+            B.Entrance(theme, "T_EntUp", 2, 3, B.Wide, 0, 1);
+            d.useBaseLevelChange = false;
+            var st = Report("기본 구역 층 이동 끔", d);
+            Check(st.ok == st.n, "층 이동 끔: 모든 시드가 규칙을 지킨다");
+            Check(AllTiles(st).All(t => t.spec.name != "B_Stairs"), "층 이동 끔: 기본 구역의 층 이동 조각이 놓이지 않는다");
+            Check(AllTiles(st).Any(t => t.spec.name == "T_EntUp"), "층 이동 끔: 층을 바꾸는 구역 입구는 쓰인다");
+
+            d.useBaseLevelChange = true; d.useLevelChangingEntrances = false;
+            st = Report("층을 바꾸는 구역 입구 끔", d);
+            Check(st.ok == st.n, "입구 끔: 모든 시드가 규칙을 지킨다");
+            Check(AllTiles(st).All(t => t.spec.name != "T_EntUp"), "입구 끔: 층을 바꾸는 구역 입구가 놓이지 않는다");
+            Check(AllTiles(st).Any(t => t.spec.name == "B_Stairs"), "입구 끔: 기본 구역의 층 이동 조각은 쓰인다");
+
+            d.useBaseLevelChange = false;
+            st = Report("둘 다 끔", d);
+            Check(st.ok == st.n && AllTiles(st).All(t => t.level == 0), "둘 다 끔: 모든 조각이 0층");
+        }
+
+        static void ZoneInnerLevels()
+        {
+            var d = B.Basic(out _, out var theme, out _);
+            d.levelMax = 1;
+            B.LevelChange(theme, "T_Stairs", 1, 2, B.Wide);
+            theme.tileCountMin = 6; theme.tileCountMax = 9;
+            var st = Report("구역 안 층 변화 허용", d);
+            Check(st.ok == st.n, "구역 안 층 변화: 모든 시드가 규칙을 지킨다");
+            int multi = st.results.Count(r => r.tiles.Where(t => t.zoneId == theme.id).Select(t => t.level).Distinct().Count() > 1);
+            Note($"   구역이 두 층에 걸친 시드 {multi}/{st.n}");
+            Check(multi > 0, "구역 안 층 변화: 구역이 여러 층에 걸친 시드가 있다");
+            theme.allowLevelChange = false;
+            st = Report("구역 안 층 변화 끔", d);
+            Check(st.ok == st.n, "구역 안 층 변화 끔: 모든 시드가 규칙을 지킨다");
+            Check(st.results.All(r => r.tiles.Where(t => t.zoneId == theme.id).Select(t => t.level).Distinct().Count() == 1), "구역 안 층 변화 끔: 구역이 한 층에만 있다");
+        }
+
+        // ---- 2-3
+        static ZoneSpec SmallTheme(DungeonSpec d, string name)
+        {
+            var z = B.Zone(d, name, LayoutZoneType.Theme);
+            B.Entrance(z, name + "_Ent", 2, 2, B.Wide);
+            B.Tile(z, name + "_Room", LayoutTileKind.Room, 2, 2, B.Wide);
+            B.Tile(z, name + "_Dead", LayoutTileKind.DeadEnd, 1, 1, B.Wide);
+            z.tileCountMin = 3; z.tileCountMax = 4;
+            return z;
+        }
+
+        static void Pools()
+        {
+            var d = B.Basic(out _, out var theme, out _);
+            var a = SmallTheme(d, "상점A"); var b = SmallTheme(d, "상점B"); var c = SmallTheme(d, "상점C");
+            a.appearChance = 3; b.appearChance = 1; c.appearChance = 0;
+            var pool = new PoolSpec { name = "상점", min = 1, max = 1 };
+            pool.zones.AddRange(new[] { a.id, b.id, c.id });
+            d.pools.Add(pool);
+            var st = Report("등장 풀(셋 가운데 하나)", d, 400);
+            Check(st.ok == st.n, "등장 풀: 모든 시드가 규칙을 지킨다");
+            int na = st.results.Count(r => r.CountZone(a.id) > 0), nb = st.results.Count(r => r.CountZone(b.id) > 0), nc = st.results.Count(r => r.CountZone(c.id) > 0);
+            Note($"   A {na}, B {nb}, C {nc} (확률 3 : 1 : 0)");
+            Check(st.results.All(r => (r.CountZone(a.id) > 0 ? 1 : 0) + (r.CountZone(b.id) > 0 ? 1 : 0) + (r.CountZone(c.id) > 0 ? 1 : 0) == 1), "등장 풀: 시드마다 정확히 한 구역만 나온다");
+            Check(nc == 0, "등장 풀: 확률 0인 구역은 나오지 않는다");
+            Check(na > nb * 2 && nb > 40, "등장 풀: 등장 확률이 큰 구역이 더 자주 나온다");
+            Check(st.results.All(r => r.CountZone(theme.id) > 0), "등장 풀: 풀에 넣지 않은 구역은 항상 나온다");
+            Check(st.results.All(r => r.absentZones.Count == 2), "등장 풀: 나오지 않은 구역이 결과에 적힌다");
+
+            c.appearChance = 1; pool.min = 2; pool.max = 3;
+            st = Report("등장 풀(셋 가운데 둘에서 셋)", d);
+            Check(st.ok == st.n, "등장 풀 2~3: 모든 시드가 규칙을 지킨다");
+            var counts = st.results.Select(r => new[] { a, b, c }.Count(z => r.CountZone(z.id) > 0)).ToList();
+            Note($"   2곳 {counts.Count(n => n == 2)}, 3곳 {counts.Count(n => n == 3)}");
+            Check(counts.All(n => n == 2 || n == 3) && counts.Contains(2) && counts.Contains(3), "등장 풀 2~3: 두 곳이나 세 곳이 나온다");
+
+            pool.min = 0; pool.max = 0;
+            st = Report("등장 풀(0곳)", d, 50);
+            Check(st.ok == st.n && st.results.All(r => r.absentZones.Count == 3), "등장 풀 0: 아무 구역도 나오지 않는다");
+        }
+
+        // ---- 2-4
+        static void TileCounts()
+        {
+            var d = B.Basic(out _, out _, out _);
+            Find(d, "B_Room2x3").maxCount = 2;
+            Find(d, "B_Room3x3").minCount = 2;
+            Find(d, "B_Room1x2").chance = 0;
+            Find(d, "T_Room2x2").minCount = 3;
+            var st = Report("조각 개수와 확률", d);
+            Check(st.ok == st.n, "개수: 모든 시드가 규칙을 지킨다");
+            Check(st.results.All(r => CountOf(r, "B_Room2x3") <= 2), "개수: 최대 2개인 조각이 2개까지만");
+            Check(st.results.All(r => CountOf(r, "B_Room3x3") >= 2), "개수: 최소 2개인 조각이 2개 이상");
+            Check(st.results.All(r => CountOf(r, "T_Room2x2") >= 3), "개수: 테마 구역의 최소 3개인 조각이 3개 이상");
+            Check(st.results.All(r => CountOf(r, "B_Room1x2") == 0), "확률: 확률 0인 조각은 놓이지 않는다");
+
+            d = B.Basic(out _, out _, out _);
+            var plain = Report("확률 비교(기준)", d);
+            double before = plain.results.Average(r => (double)CountOf(r, "B_Room2x2"));
+            Find(d, "B_Room2x2").chance = 6;
+            var boosted = Report("확률 비교(2x2 방 확률 6)", d);
+            double after = boosted.results.Average(r => (double)CountOf(r, "B_Room2x2"));
+            Note($"   2x2 방의 평균 개수 {before:0.00} → {after:0.00}");
+            Check(boosted.ok == boosted.n && after > before * 1.8, "확률: 확률을 올린 조각이 더 자주 놓인다");
+            Find(d, "B_Room2x2").chance = 1; Find(d, "B_Room2x2").oncePerDungeon = true;
+            st = Report("한 번만", d);
+            Check(st.ok == st.n && st.results.All(r => CountOf(r, "B_Room2x2") <= 1), "개수: \"한 번만\"은 최대 1개와 같다");
+        }
+
+        static void TileDistanceAndRepeat()
+        {
+            var d = B.Basic(out _, out _, out _);
+            Find(d, "B_Room3x3").minDistance = 4;
+            Find(d, "B_Room1x1").maxDistance = 3;
+            var st = Report("시작에서의 거리", d);
+            Check(st.ok == st.n, "거리: 모든 시드가 규칙을 지킨다");
+            Check(AllTiles(st).Where(t => t.spec.name == "B_Room3x3").All(t => t.startDistance >= 4), "거리: 4번째부터 놓이는 조각");
+            Check(AllTiles(st).Where(t => t.spec.name == "B_Room1x1").All(t => t.startDistance <= 3), "거리: 3번째까지만 놓이는 조각");
+            Check(AllTiles(st).Any(t => t.spec.name == "B_Room3x3") && AllTiles(st).Any(t => t.spec.name == "B_Room1x1"), "거리: 두 조각 모두 놓이기는 한다");
+
+            d = B.Basic(out _, out _, out _);
+            Find(d, "B_Cor1x2").noRepeatSelf = true;
+            var r22 = Find(d, "B_Room2x2"); var r33 = Find(d, "B_Room3x3"); var r23 = Find(d, "B_Room2x3");
+            r22.tags.Add("넓음"); r33.tags.Add("넓음"); r23.tags.Add("넓음");
+            r22.noRepeatTag = true; r33.noRepeatTag = true; r23.noRepeatTag = true;
+            st = Report("연달아 놓이지 않음", d);
+            Check(st.ok == st.n, "이웃 조건: 모든 시드가 규칙을 지킨다");
+            bool selfRepeat = false, tagRepeat = false;
+            foreach (var r in st.results)
+                foreach (var c in r.connections)
+                {
+                    var a = r.tiles[c.tileA].spec; var b2 = r.tiles[c.tileB].spec;
+                    if (a.name == "B_Cor1x2" && b2.name == "B_Cor1x2") selfRepeat = true;
+                    if (a.tags.Contains("넓음") && b2.tags.Contains("넓음")) tagRepeat = true;
+                }
+            Check(!selfRepeat, "이웃 조건: 같은 조각이 연달아 놓이지 않는다");
+            Check(!tagRepeat, "이웃 조건: 같은 이름표의 조각이 연달아 놓이지 않는다");
+        }
+
+        // ---- 2-5
+        static void SocketProps()
+        {
+            var d = B.Basic(out _, out _, out _);
+            var room = Find(d, "B_Room2x2");
+            room.sockets[0].required = true;          // 남쪽 첫 칸
+            var r23 = Find(d, "B_Room2x3");
+            r23.sockets[1].use = LayoutSocketUse.LoopOnly;
+            var r12 = Find(d, "B_Room1x2");
+            foreach (var s in r12.sockets.Where(s => s.dx != 0)) s.use = LayoutSocketUse.NotOnMainPath;
+            var r33 = Find(d, "B_Room3x3");
+            r33.minOpen = 3;
+            var r11 = Find(d, "B_Room1x1");
+            r11.maxOpen = 2;
+            var st = Report("소켓 속성(필수, 쓰임, 열리는 수)", d);
+            Check(st.ok == st.n, "소켓 속성: 모든 시드가 규칙을 지킨다");
+            Check(AllTiles(st).Where(t => t.spec == room).All(t => t.linkTile[0] >= 0), "소켓 속성: 반드시 이어져야 하는 소켓이 이어졌다");
+            Check(AllTiles(st).Any(t => t.spec == room), "소켓 속성: 그 조각이 놓이기는 한다");
+            bool loopOnlyOk = true, any = false, mainOk = true;
+            foreach (var r in st.results)
+                foreach (var c in r.connections)
+                {
+                    var a = r.tiles[c.tileA]; var b = r.tiles[c.tileB];
+                    if ((a.spec == r23 && c.socketA == 1) || (b.spec == r23 && c.socketB == 1)) { any = true; if (!c.loop) loopOnlyOk = false; }
+                    bool main = (a.role == TileRole.Start || a.role == TileRole.MainPath) && (b.role == TileRole.Start || b.role == TileRole.MainPath) && !c.loop;
+                    if (main && ((a.spec == r12 && a.spec.sockets[c.socketA].use == LayoutSocketUse.NotOnMainPath) || (b.spec == r12 && b.spec.sockets[c.socketB].use == LayoutSocketUse.NotOnMainPath))) mainOk = false;
+                }
+            Check(loopOnlyOk, "소켓 속성: 고리 전용 소켓은 고리로만 이어졌다");
+            Note($"   고리 전용 소켓이 쓰인 적이 있는지: {any}");
+            Check(mainOk, "소켓 속성: 주 경로에 쓰지 않는 소켓이 주 경로에 쓰이지 않았다");
+            Check(AllTiles(st).Where(t => t.spec == r33).All(t => t.ConnectionCount >= 3), "소켓 속성: 열리는 소켓 최소 3");
+            Check(AllTiles(st).Where(t => t.spec == r11).All(t => t.ConnectionCount <= 2), "소켓 속성: 열리는 소켓 최대 2");
+            Check(AllTiles(st).Any(t => t.spec == r33) && AllTiles(st).Any(t => t.spec == r11), "소켓 속성: 두 조각 모두 놓이기는 한다");
+
+            // 소켓 확률 0: 그 소켓에서는 뻗지 않는다 (맞은편에서 와서 붙는 것은 된다)
+            d = B.Basic(out _, out _, out _);
+            var start = Find(d, "B_Start");
+            foreach (var s in start.sockets.Where(s => s.dz != 0)) s.chance = 0;
+            st = Report("소켓 확률 0(시작 조각의 남북)", d);
+            bool grew = false;
+            foreach (var r in st.results)
+                foreach (var c in r.connections)
+                {
+                    var a = r.tiles[c.tileA]; var b = r.tiles[c.tileB];
+                    if (c.loop) continue;
+                    if (a.role == TileRole.Start && a.spec.sockets[c.socketA].dz != 0) grew = true;
+                    if (b.role == TileRole.Start && b.spec.sockets[c.socketB].dz != 0) grew = true;
+                }
+            Check(st.ok == st.n && !grew, "소켓 확률: 확률 0인 소켓에서는 길이 뻗지 않는다");
+        }
+
+        static void SocketTypeLinks()
+        {
+            var d = B.Basic(out _, out var theme, out _);
+            theme.tileCountMin = 3; theme.tileCountMax = 9;
+            d.socketTypes.Add(new SocketTypeSpec { id = B.Wide, name = "넓은 문", maxLinks = 5 });
+            var st = Report("소켓 유형의 최대(넓은 문 5곳)", d);
+            Check(st.ok == st.n, "소켓 유형 최대: 모든 시드가 규칙을 지킨다");
+            int most = st.results.Max(r => r.connections.Count(c => r.tiles[c.tileA].spec.sockets[c.socketA].typeId == B.Wide));
+            Note($"   넓은 문이 이어진 곳의 최대 {most}");
+            Check(most <= 5, "소켓 유형 최대: 5곳을 넘지 않는다");
+
+            d = B.Basic(out _, out theme, out _);
+            var plain = Report("소켓 유형의 최소(기준)", d);
+            double before = plain.results.Average(r => (double)r.connections.Count(c => r.tiles[c.tileA].spec.sockets[c.socketA].typeId == B.Door));
+            d.socketTypes.Add(new SocketTypeSpec { id = B.Door, name = "문", minLinks = 45 });
+            st = Report("소켓 유형의 최소(문 45곳)", d);
+            int least = st.results.Min(r => r.connections.Count(c => r.tiles[c.tileA].spec.sockets[c.socketA].typeId == B.Door));
+            Note($"   문이 이어진 곳: 기준 평균 {before:0.0}, 최소를 건 뒤 가장 적은 시드 {least}");
+            Check(st.ok == st.n && least >= 45, "소켓 유형 최소: 45곳 이상 이어진다");
+        }
+
+        static void DualSockets()
+        {
+            var d = B.Basic(out var bz, out var theme, out _);
+            // 기본 구역의 방: 북쪽에 겸용 소켓, 나머지는 문
+            var hub = new TileSpec { id = 900, name = "B_Hub", zoneId = bz.id, kind = LayoutTileKind.Room, width = 2, depth = 2 };
+            bz.tiles.Add(hub);
+            B.Add(hub, 1, 4, 0, 1, 0, B.Dual, true, true);
+            B.Add(hub, 3, 4, 0, 1, 0, B.Dual, true, true);
+            B.Add(hub, 1, 0, 0, -1, 0, B.Door, false); B.Add(hub, 3, 0, 0, -1, 0, B.Door, false);
+            B.Add(hub, 0, 1, -1, 0, 0, B.Door, false); B.Add(hub, 4, 1, 1, 0, 0, B.Door, false);
+            hub.minCount = 1;
+            // 테마 구역의 방: 겸용 소켓으로 바로 붙는다 (구역 입구 조각이 아님)
+            var lobby = new TileSpec { id = 901, name = "T_Lobby", zoneId = theme.id, kind = LayoutTileKind.Room, width = 2, depth = 2 };
+            theme.tiles.Add(lobby);
+            B.Add(lobby, 1, 0, 0, -1, 0, B.Dual, true, true);
+            B.Add(lobby, 1, 4, 0, 1, 0, B.Dual, true, true);
+            B.Add(lobby, 0, 1, -1, 0, 0, B.Wide, false); B.Add(lobby, 4, 1, 1, 0, 0, B.Wide, false);
+            B.Add(lobby, 0, 3, -1, 0, 0, B.Wide, false); B.Add(lobby, 4, 3, 1, 0, 0, B.Wide, false);
+            var st = Report("겸용 소켓", d, 300);
+            Check(st.ok == st.n, "겸용 소켓: 모든 시드가 규칙을 지킨다");
+            int direct = 0, sameZone = 0;
+            foreach (var r in st.results)
+                foreach (var c in r.connections)
+                {
+                    var a = r.tiles[c.tileA]; var b = r.tiles[c.tileB];
+                    if (a.spec.sockets[c.socketA].typeId != B.Dual) continue;
+                    if (a.zoneId != b.zoneId) direct++; else sameZone++;
+                }
+            Note($"   겸용 소켓이 출입구로 쓰인 곳 {direct}, 같은 구역끼리 이은 곳 {sameZone}");
+            Check(direct > 20, "겸용 소켓: 구역 입구 조각 없이 출입구로 쓰인다");
+            Check(sameZone > 0, "겸용 소켓: 같은 구역의 조각끼리도 잇는다");
+            Check(st.results.SelectMany(r => r.connections.Select(c => (r, c))).All(x => x.c.entrance == (x.r.tiles[x.c.tileA].zoneId != x.r.tiles[x.c.tileB].zoneId)), "겸용 소켓: 다른 구역과 이으면 출입구로 적힌다");
+
+            // 출입구로 열리는 수: 허브는 반드시 한 곳이 출입구로 열리고, 두 곳은 안 된다
+            hub.minEntranceLinks = 1; hub.maxEntranceLinks = 1; hub.maxCount = 1;
+            st = Report("겸용 소켓(출입구로 열리는 수 1)", d, 300);
+            Check(st.ok == st.n, "출입구 수: 모든 시드가 규칙을 지킨다");
+            Check(AllTiles(st).Where(t => t.spec == hub).All(t => t.linkTile.Where((n, s) => n >= 0 && t.spec.sockets[s].typeId == B.Dual).Count() >= 1), "출입구 수: 허브가 놓이면 출입구가 열려 있다");
+        }
+
+        // ---- 2-6, 2-2
+        static void ZoneDistanceApartOrder()
+        {
+            var d = B.Basic(out _, out var theme, out _);
+            d.mainPathLengthMin = 7; d.mainPathLengthMax = 9;
+            var a = SmallTheme(d, "가"); var b = SmallTheme(d, "나");
+            theme.minDistance = 5;
+            a.maxDistance = 3;
+            b.apart.Add(a.id); b.minTilesApart = 5;
+            var st = Report("구역의 거리와 떨어뜨리기", d);
+            Check(st.ok == st.n, "구역 거리: 모든 시드가 규칙을 지킨다");
+            Check(st.results.All(r => r.tiles.Where(t => t.zoneId == theme.id).Min(t => t.startDistance) >= 5), "구역 거리: 5번째부터 붙는 구역");
+            Check(st.results.All(r => r.tiles.Where(t => t.zoneId == a.id).Min(t => t.startDistance) <= 3), "구역 거리: 3번째까지 붙는 구역");
+            Check(st.results.All(r => Between(r, a.id, b.id) >= 5), "떨어뜨리기: 두 구역 사이에 조각이 5개 이상");
+
+            // 큰 구역부터: 최소 조각 수가 큰 구역이 있어도 모두 붙는다. 최소에 못 미치면 문제로 적힌다
+            d = B.Basic(out _, out theme, out _);
+            theme.tileCountMin = 14; theme.tileCountMax = 18;
+            a = SmallTheme(d, "가"); b = SmallTheme(d, "나");
+            st = Report("큰 구역(최소 14개)과 작은 구역 둘", d);
+            Check(st.ok == st.n, "큰 구역: 모든 시드가 규칙을 지킨다");
+            Check(st.results.All(r => r.CountZone(theme.id) >= 14 && r.CountZone(a.id) >= 3 && r.CountZone(b.id) >= 3), "큰 구역: 구역마다 조각 수의 최소를 채운다");
+
+            d = B.Basic(out _, out theme, out _);
+            d.maxExtentCells = 6; d.maxAttempts = 4;
+            theme.tileCountMin = 150; theme.tileCountMax = 150;
+            st = Report("채울 수 없는 최소(좁은 맵에 150개)", d, 20);
+            Check(st.ok == 0 && st.results.All(r => r.problems.Any(p => p.Contains("최소") || p.Contains("붙일 자리"))), "최소 미달: 채우지 못하면 문제로 적힌다");
+
+            // 붙이는 순서
+            d = B.Basic(out _, out theme, out _);
+            a = SmallTheme(d, "가");
+            a.attachOrder = 1; theme.attachOrder = 2;
+            st = Report("붙이는 순서", d);
+            Check(st.ok == st.n, "붙이는 순서: 모든 시드가 규칙을 지킨다");
+            Check(st.results.All(r => r.tiles.First(t => t.zoneId == a.id).index < r.tiles.First(t => t.zoneId == theme.id).index), "붙이는 순서: 순서 1인 구역이 먼저 놓인다");
+        }
+
+        static int Between(LayoutResult r, int zoneA, int zoneB)
+        {
+            var dist = new int[r.tiles.Count];
+            var queue = new List<int>();
+            for (int i = 0; i < dist.Length; i++) { dist[i] = -1; if (r.tiles[i].zoneId == zoneA) { dist[i] = 0; queue.Add(i); } }
+            int best = int.MaxValue;
+            for (int h = 0; h < queue.Count; h++)
+            {
+                var t = r.tiles[queue[h]];
+                if (t.zoneId == zoneB) best = Math.Min(best, dist[t.index] - 1);
+                foreach (int n in t.linkTile) if (n >= 0 && dist[n] < 0) { dist[n] = dist[t.index] + 1; queue.Add(n); }
+            }
+            return best;
+        }
+
+        static void Depth()
+        {
+            var d = B.Basic(out var bz, out var theme, out _);
+            theme.tileCountMin = 8; theme.tileCountMax = 12; theme.minEntrances = 1; theme.maxEntrances = 2;
+            var st = Report("깊이", d);
+            Check(st.ok == st.n, "깊이: 모든 시드가 규칙을 지킨다");
+            bool ok = true; int deepest = 0, twoEntrances = 0;
+            foreach (var r in st.results)
+            {
+                if (r.connections.Count(c => c.entrance && (r.tiles[c.tileA].zoneId == theme.id || r.tiles[c.tileB].zoneId == theme.id)) == 2) twoEntrances++;
+                foreach (var t in r.tiles)
+                {
+                    if (t.zoneId == bz.id) { if (t.zoneDepth != -1) ok = false; continue; }
+                    bool hasEntrance = t.linkTile.Any(n => n >= 0 && r.tiles[n].zoneId != t.zoneId);
+                    if (hasEntrance != (t.zoneDepth == 0)) ok = false;
+                    if (t.zoneDepth > 0 && !t.linkTile.Any(n => n >= 0 && r.tiles[n].zoneId == t.zoneId && r.tiles[n].zoneDepth == t.zoneDepth - 1)) ok = false;
+                    if (t.linkTile.Any(n => n >= 0 && r.tiles[n].zoneId == t.zoneId && r.tiles[n].zoneDepth < t.zoneDepth - 1)) ok = false;
+                    deepest = Math.Max(deepest, t.zoneDepth);
+                }
+            }
+            Note($"   가장 깊은 조각 {deepest}, 출입구가 둘인 시드 {twoEntrances}");
+            Check(ok, "깊이: 출입구가 있는 조각이 0, 한 조각 들어갈 때마다 1씩 늘고, 가장 가까운 출입구로 센다");
+            Check(twoEntrances > 0, "깊이: 출입구가 둘인 구역으로도 확인했다");
+        }
+
+        static void EdgePerLevel()
+        {
+            var d = B.Basic(out var bz, out _, out var special);
+            d.levelMax = 1;
+            // 기본 구역 쪽 입구가 층을 바꾼다: 출입 소켓이 1층
+            foreach (var t in bz.tiles.Where(t => t.kind == LayoutTileKind.ZoneEntrance).ToList()) bz.tiles.Remove(t);
+            B.Entrance(bz, "B_EntUp", 2, 2, B.Door, 1, 0);
+            B.Entrance(bz, "B_EntFlat", 1, 1, B.Door);
+            special.levelPlacement = LayoutZoneLevels.AboveBase;
+            var st = Report("가장자리 전용을 층마다", d);
+            Check(st.ok == st.n, "층별 가장자리: 모든 시드가 규칙을 지킨다");
+            Check(AllTiles(st).Where(t => t.zoneId == special.id).All(t => t.level == 1), "층별 가장자리: 목표가 1층에 놓였다");
+            int behind = 0;
+            foreach (var r in st.results)
+            {
+                var g = r.tiles.First(t => t.zoneId == special.id);
+                foreach (var o in r.tiles.Where(o => o != g && o.TopLevel < g.level))
+                {
+                    bool inStrip = g.edgeDX != 0
+                        ? o.cellZ < g.cellZ + g.Depth && o.cellZ + o.Depth > g.cellZ && (g.edgeDX > 0 ? o.cellX >= g.cellX + g.Width : o.cellX + o.Width <= g.cellX)
+                        : o.cellX < g.cellX + g.Width && o.cellX + o.Width > g.cellX && (g.edgeDZ > 0 ? o.cellZ >= g.cellZ + g.Depth : o.cellZ + o.Depth <= g.cellZ);
+                    if (inStrip) { behind++; break; }
+                }
+            }
+            Note($"   목표의 뒤쪽 아래층에 다른 조각이 있는 시드 {behind}/{st.n}");
+            Check(behind > 0, "층별 가장자리: 다른 층의 조각은 뒤쪽을 막지 않는다");
+        }
+
+        static void TallTiles()
+        {
+            var d = AboveSpec(out var bz, out var theme);
+            Find(d, "B_Room3x3").levels = 2; // 두 층 높이의 방
+            Find(d, "B_Room2x3").levels = 2;
+            var st = Report("두 층 높이의 방", d);
+            Check(st.ok == st.n, "높은 조각: 모든 시드가 규칙을 지킨다");
+            bool overlap = false;
+            foreach (var r in st.results)
+                foreach (var t in r.tiles.Where(t => t.spec.levels == 2 && t.zoneId == bz.id))
+                    foreach (var o in r.tiles.Where(o => o.zoneId == theme.id && o.level == 1))
+                        if (o.cellX < t.cellX + t.Width && o.cellX + o.Width > t.cellX && o.cellZ < t.cellZ + t.Depth && o.cellZ + o.Depth > t.cellZ) overlap = true;
+            Check(!overlap, "높은 조각: 두 층을 차지한 방 위(1층)에는 다른 구역이 놓이지 않는다");
+        }
+
+        static void Everything()
+        {
+            var d = B.Basic(out var bz, out var theme, out var special);
+            d.levelMin = -1; d.levelMax = 2;
+            B.LevelChange(bz, "B_Stairs", 1, 2, B.Door);
+            B.Entrance(theme, "T_EntUp", 2, 3, B.Wide, 0, 1);
+            B.LevelChange(theme, "T_Stairs", 1, 2, B.Wide);
+            var a = SmallTheme(d, "가"); var b = SmallTheme(d, "나"); var c = SmallTheme(d, "다");
+            B.Entrance(a, "가_EntDown", 2, 2, B.Wide, 1, 0);
+            a.levelPlacement = LayoutZoneLevels.BelowBase;
+            var pool = new PoolSpec { name = "풀", min = 1, max = 2 };
+            pool.zones.AddRange(new[] { b.id, c.id });
+            d.pools.Add(pool);
+            Find(d, "B_Room3x3").maxCount = 2;
+            Find(d, "B_Room2x2").minCount = 1;
+            var st = Report("섞어서(-1~2층, 풀, 개수)", d, 300);
+            Check(st.ok >= st.n * 99 / 100, "섞어서: 시드의 99% 이상이 규칙을 지킨다");
+            Note($"   층 범위가 2층 이상인 시드 {st.results.Count(r => r.maxLevel - r.minLevel >= 1)}, 겹친 칸이 있는 시드 {st.results.Count(r => r.stackedCells > 0)}");
+            var again = LayoutGenerator.Generate(d, 5);
+            Check(Fingerprint(again) == Fingerprint(st.results[4]), "섞어서: 같은 시드는 같은 배치");
+        }
+    }
+}
+// </layout-scenarios>

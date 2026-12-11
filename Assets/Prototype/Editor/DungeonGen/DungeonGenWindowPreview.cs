@@ -55,6 +55,10 @@ namespace DungeonProto.DungeonGen.EditorTools
         double previewMs;
         readonly List<PreviewDoor> previewDoors = new List<PreviewDoor>();
         readonly List<Vector3> previewPathPoints = new List<Vector3>();
+        /// <summary>조각을 그리는 순서 (아래층부터). 위층 조각이 아래층 조각 위에 그려진다.</summary>
+        int[] previewOrder = new int[0];
+        /// <summary>조각마다, 위에서 볼 때 그 아래에 겹쳐 놓인 다른 조각의 수. 0이 아니면 조금 작게 그려 아래 조각이 보이게 한다.</summary>
+        int[] previewUnder = new int[0];
         int previewHover = -1, previewSelected = -1;
         Vector2 previewMouse;
 
@@ -131,9 +135,22 @@ namespace DungeonProto.DungeonGen.EditorTools
         {
             previewDoors.Clear();
             previewPathPoints.Clear();
+            previewOrder = new int[0];
+            previewUnder = new int[0];
             LayoutResult r = previewResult;
             DungeonLayoutSource source = previewSource;
             if (r == null || source == null) return;
+
+            // 그리는 순서는 아래층부터. 같은 층이면 놓인 순서
+            int count = r.tiles.Count;
+            previewOrder = new int[count];
+            previewUnder = new int[count];
+            for (int i = 0; i < count; i++) previewOrder[i] = i;
+            System.Array.Sort(previewOrder, (a, b) => r.tiles[a].level != r.tiles[b].level ? r.tiles[a].level.CompareTo(r.tiles[b].level) : a.CompareTo(b));
+            if (r.stackedCells > 0)
+                for (int i = 0; i < count; i++)
+                    for (int j = 0; j < count; j++)
+                        if (i != j && r.tiles[j].level < r.tiles[i].level && SameCells(r.tiles[i], r.tiles[j])) previewUnder[i]++;
             float units = Mathf.Max(1, source.spec.unitsPerCell);
             float cell = Mathf.Max(0.01f, source.CellSize);
 
@@ -201,6 +218,10 @@ namespace DungeonProto.DungeonGen.EditorTools
             }
         }
 
+        /// <summary>위에서 볼 때 두 조각이 같은 칸을 하나라도 차지하는지.</summary>
+        static bool SameCells(PlacedTile a, PlacedTile b) =>
+            a.cellX < b.cellX + b.Width && b.cellX < a.cellX + a.Width && a.cellZ < b.cellZ + b.Depth && b.cellZ < a.cellZ + a.Depth;
+
         static Vector3 CenterOf(PlacedTile tile) => new Vector3(tile.cellX + tile.Width * 0.5f, tile.cellZ + tile.Depth * 0.5f, 0f);
 
         DungeonTile PrefabOf(DungeonLayoutSource source, PlacedTile tile)
@@ -221,7 +242,8 @@ namespace DungeonProto.DungeonGen.EditorTools
                     Rect area = GUILayoutUtility.GetRect(200f, 200f, GUILayout.ExpandWidth(true), GUILayout.ExpandHeight(true));
                     DrawPreviewMap(area, true);
                     GUILayout.Label("휠: 확대 · 끌기: 옮기기 · 조각 누르기: 선택 · 위쪽이 북(+Z)입니다.\n" +
-                        "흰 테두리: 시작 · 노란 테두리: 목표 · 흰 선: 주 경로 · 흰 막대: 이어진 문 · 노란 막대: 고리 · 분홍 막대: 구역 출입구", wrapMini);
+                        "흰 테두리: 시작 · 노란 테두리: 목표 · 흰 선: 주 경로 · 흰 막대: 이어진 문 · 노란 막대: 고리 · 분홍 막대: 구역 출입구\n" +
+                        "위아래로 겹친 자리는 위층 조각을 조금 작게 그립니다. \"층\"에서 한 층만 골라 볼 수 있습니다.", wrapMini);
                 }
                 DrawPreviewSide();
             }
@@ -307,9 +329,27 @@ namespace DungeonProto.DungeonGen.EditorTools
         void DrawZoneLegend(LayoutResult r, DungeonLayoutSource source)
         {
             GUILayout.Label("구역", EditorStyles.boldLabel);
+            bool levels = r.maxLevel > r.minLevel;
             for (int z = 0; z < source.zones.Count; z++)
             {
                 int count = r.CountZone(z);
+                string state;
+                if (count > 0)
+                {
+                    state = $"  {count}개";
+                    if (levels)
+                    {
+                        int low = int.MaxValue, high = int.MinValue;
+                        for (int i = 0; i < r.tiles.Count; i++)
+                        {
+                            if (r.tiles[i].zoneId != z) continue;
+                            low = Mathf.Min(low, r.tiles[i].level);
+                            high = Mathf.Max(high, r.tiles[i].TopLevel);
+                        }
+                        state += " · " + DungeonGenLabels.LevelRange(low, high);
+                    }
+                }
+                else state = r.absentZones.Contains(z) ? "  이번 시드에는 나오지 않음" : "  놓이지 않음";
                 using (new EditorGUILayout.HorizontalScope())
                 {
                     Rect swatch = GUILayoutUtility.GetRect(12f, 12f, GUILayout.Width(12f));
@@ -318,7 +358,8 @@ namespace DungeonProto.DungeonGen.EditorTools
                     c.a = count > 0 ? 1f : 0.3f;
                     EditorGUI.DrawRect(swatch, c);
                     using (new EditorGUI.DisabledScope(count == 0))
-                        GUILayout.Label(source.zones[z].Label + (count > 0 ? $"  {count}개" : "  놓이지 않음"), EditorStyles.miniLabel);
+                        GUILayout.Label(new GUIContent(source.zones[z].Label + state,
+                            count == 0 && r.absentZones.Contains(z) ? "등장 풀에서 뽑히지 않았습니다. 규칙을 어긴 것이 아닙니다." : ""), EditorStyles.miniLabel);
                     GUILayout.FlexibleSpace();
                 }
             }
@@ -331,19 +372,14 @@ namespace DungeonProto.DungeonGen.EditorTools
             previewPath = EditorGUILayout.ToggleLeft("주 경로", previewPath);
             previewBlocked = EditorGUILayout.ToggleLeft(new GUIContent("막힌 소켓", "이어지지 않아 막음이 놓이는 소켓을 붉은 막대로 보여 줍니다."), previewBlocked);
 
-            int low = int.MaxValue, high = int.MinValue;
-            for (int i = 0; i < r.tiles.Count; i++)
-            {
-                low = Mathf.Min(low, r.tiles[i].level);
-                high = Mathf.Max(high, r.tiles[i].level);
-            }
+            int low = r.minLevel, high = r.maxLevel;
             if (high > low)
             {
                 var names = new string[high - low + 2];
                 names[0] = "모든 층";
-                for (int level = low; level <= high; level++) names[level - low + 1] = level == 0 ? "시작 층 (0)" : "층 " + level.ToString("+0;-0");
+                for (int level = low; level <= high; level++) names[level - low + 1] = level == 0 ? "시작 층 (0)" : level.ToString("+0;-0") + "층";
                 int index = previewLevel == AllLevels || previewLevel < low || previewLevel > high ? 0 : previewLevel - low + 1;
-                index = EditorGUILayout.Popup("층", index, names);
+                index = EditorGUILayout.Popup(new GUIContent("층", "한 층만 봅니다. 여러 층을 차지하는 조각은 그 층들 모두에서 보입니다."), index, names);
                 previewLevel = index == 0 ? AllLevels : low + index - 1;
             }
             else previewLevel = AllLevels;
@@ -371,6 +407,26 @@ namespace DungeonProto.DungeonGen.EditorTools
             GUILayout.Label(prefab != null ? prefab.Label + (prefab.Label != prefab.name ? "  (" + prefab.name + ")" : "") : placed.spec.name, EditorStyles.miniBoldLabel);
             GUILayout.Label(TileLine(placed, source), wrapMini);
             GUILayout.Label($"이어진 문 {placed.ConnectionCount}곳 · 소켓 {placed.spec.sockets.Count}개", wrapMini);
+            if (r.stackedCells > 0)
+            {
+                int shown = 0;
+                for (int i = 0; i < r.tiles.Count; i++)
+                {
+                    PlacedTile other = r.tiles[i];
+                    if (i == previewSelected || !SameCells(placed, other)) continue;
+                    if (shown == 0) GUILayout.Label("위아래에 놓인 조각 (누르면 선택)", EditorStyles.miniBoldLabel);
+                    if (shown++ >= 6) { GUILayout.Label("… 더 있습니다", EditorStyles.miniLabel); break; }
+                    DungeonTile otherPrefab = PrefabOf(source, other);
+                    string zoneName = other.zoneId >= 0 && other.zoneId < source.zones.Count ? source.zones[other.zoneId].Label : "?";
+                    string where = other.level > placed.level ? "위" : "아래";
+                    if (GUILayout.Button($"{where} · {zoneName} · {(otherPrefab != null ? otherPrefab.Label : other.spec.name)} · {DungeonGenLabels.LevelRange(other.level, other.TopLevel)}", EditorStyles.miniLabel))
+                    {
+                        previewSelected = i;
+                        if (previewLevel != AllLevels && (previewLevel < other.level || previewLevel > other.TopLevel)) previewLevel = AllLevels;
+                        GUIUtility.ExitGUI();
+                    }
+                }
+            }
             if (prefab != null)
                 GUILayout.Label(string.IsNullOrEmpty(prefab.description) ? "설명이 없습니다. 조각 표에서 조각을 고르면 적을 수 있습니다." : prefab.description, wrapMini);
             using (new EditorGUI.DisabledScope(prefab == null))
@@ -394,7 +450,13 @@ namespace DungeonProto.DungeonGen.EditorTools
             string zoneName = placed.zoneId >= 0 && placed.zoneId < source.zones.Count ? source.zones[placed.zoneId].Label : "?";
             string role = (int)placed.role >= 0 && (int)placed.role < RoleNames.Length ? RoleNames[(int)placed.role] : placed.role.ToString();
             string kind = DungeonGenLabels.KindNames[Mathf.Clamp((int)placed.spec.kind, 0, DungeonGenLabels.KindNames.Length - 1)];
-            return $"{zoneName} · {kind} · {placed.spec.width}x{placed.spec.depth}칸" + (role != kind ? " · " + role : "") + (placed.level != 0 ? " · 층 " + placed.level.ToString("+0;-0") : "");
+            string line = $"{zoneName} · {kind} · {placed.spec.width}x{placed.spec.depth}칸" + (role != kind ? " · " + role : "");
+            LayoutResult r = previewResult;
+            if (placed.level != 0 || placed.Levels > 1 || (r != null && r.maxLevel > r.minLevel))
+                line += " · " + DungeonGenLabels.LevelRange(placed.level, placed.TopLevel);
+            if (placed.startDistance > 0) line += $" · 시작에서 {placed.startDistance}조각";
+            if (placed.zoneDepth >= 0) line += $" · 깊이 {placed.zoneDepth}";
+            return line;
         }
 
         /// <summary>"구역과 조각" 탭으로 가서 그 조각을 표에서 선택한다.</summary>
@@ -443,16 +505,33 @@ namespace DungeonProto.DungeonGen.EditorTools
                 GUILayout.Label($"크기 평균 {s.widthAvg:0.#} x {s.depthAvg:0.#}칸 · 가장 클 때 {s.widthMax} x {s.depthMax}칸", wrapMini);
             }
 
-            // 구역이 빠진 시드
+            if (s.emptyCount < s.seedCount && (s.levelMax > s.levelMin || s.stackedSeeds > 0))
+                GUILayout.Label($"층 {DungeonGenLabels.LevelRange(s.levelMin, s.levelMax)} · 다른 구역과 위아래로 겹친 시드 {s.stackedSeeds}개", wrapMini);
+
+            // 구역마다: 나온 시드 수와 조각 수의 범위. 등장 풀에 든 구역은 빠지는 시드가 있는 것이 정상이라 경고로 보이지 않는다
+            GUILayout.Label(new GUIContent("구역별", "구역마다 나온 시드 수와 조각 수입니다. 조각 수에는 고리를 잇는 이음 통로와 막다른 방도 들어가므로 구역 설정의 최대보다 많을 수 있습니다."), EditorStyles.miniBoldLabel);
             for (int z = 0; z < surveySource.zones.Count && z < s.zoneSeeds.Length; z++)
             {
-                if (s.zoneSeeds[z] == s.seedCount || surveySource.zones[z] == null) continue;
+                ZoneDefinition zoneAsset = surveySource.zones[z];
+                if (zoneAsset == null) continue;
+                bool pooled = PoolOf(zoneAsset) != null;
+                bool missing = s.zoneSeeds[z] < s.seedCount;
+                string text;
+                if (s.zoneSeeds[z] == 0) text = $"{zoneAsset.Label}: 한 번도 놓이지 않았습니다.";
+                else
+                {
+                    string range = z < s.zoneTilesMin.Length
+                        ? (s.zoneTilesMin[z] == s.zoneTilesMax[z] ? $"조각 {s.zoneTilesMin[z]}개" : $"조각 {s.zoneTilesMin[z]} ~ {s.zoneTilesMax[z]}개") : "";
+                    text = missing
+                        ? $"{zoneAsset.Label}: 시드 {s.seedCount}개 중 {s.zoneSeeds[z]}개에서 등장 · {range}" + (pooled ? " (등장 풀)" : "")
+                        : $"{zoneAsset.Label}: {range}";
+                }
+                bool warn = s.zoneSeeds[z] == 0 || (missing && !pooled);
                 using (new EditorGUILayout.HorizontalScope())
                 {
-                    GUILayout.Label(iconWarning, GUILayout.Width(18f), GUILayout.Height(16f));
-                    GUILayout.Label(s.zoneSeeds[z] == 0
-                        ? $"{surveySource.zones[z].Label}: 한 번도 놓이지 않았습니다."
-                        : $"{surveySource.zones[z].Label}: 시드 {s.seedCount}개 중 {s.zoneSeeds[z]}개에서만 놓였습니다.", wrapMini);
+                    if (warn) GUILayout.Label(iconWarning, GUILayout.Width(18f), GUILayout.Height(16f));
+                    else GUILayout.Space(22f);
+                    GUILayout.Label(text, wrapMini);
                 }
             }
 
@@ -502,6 +581,14 @@ namespace DungeonProto.DungeonGen.EditorTools
                         GUILayout.Label($"시드 {s.problems[i].Value}개: {s.problems[i].Key}", wrapMini);
                     }
             }
+        }
+
+        /// <summary>지금 시드부터 "시드 수"만큼 통계를 돌리고 결과를 돌려준다 (화면을 찍을 때 쓴다). "돌려 보기"를 누른 것과 같다.</summary>
+        public LayoutSurvey RunPreviewSurvey()
+        {
+            RunSurvey();
+            Repaint();
+            return survey;
         }
 
         void RunSurvey()
@@ -610,11 +697,27 @@ namespace DungeonProto.DungeonGen.EditorTools
                 return new Rect(topLeft.x, topLeft.y, tile.Width * ppc, tile.Depth * ppc);
             }
             bool Shown(int level) => previewLevel == AllLevels || level == previewLevel;
+            // 여러 층을 차지하는 조각은 그 층들 모두에서 보인다
+            bool ShownTile(PlacedTile tile) => previewLevel == AllLevels || (tile.level <= previewLevel && previewLevel <= tile.TopLevel);
+            // 아래에 다른 조각이 있는 조각은 조금 작게 그려, 아래 조각의 가장자리가 보이게 한다 (모든 층을 볼 때만)
+            float stackInset = Mathf.Clamp(ppc * 0.14f, 2f, 7f);
+            Rect DrawRectOf(int index)
+            {
+                Rect rect = RectOf(r.tiles[index]);
+                int under = previewLevel == AllLevels && index < previewUnder.Length ? Mathf.Min(previewUnder[index], 2) : 0;
+                if (under == 0) return rect;
+                float inset = Mathf.Min(stackInset * under, Mathf.Min(rect.width, rect.height) * 0.3f);
+                return new Rect(rect.x + inset, rect.y + inset, rect.width - inset * 2f, rect.height - inset * 2f);
+            }
             int TileAt(Vector2 point)
             {
-                if (!local.Contains(point)) return -1;
-                for (int i = 0; i < r.tiles.Count; i++)
-                    if (Shown(r.tiles[i].level) && RectOf(r.tiles[i]).Contains(point)) return i;
+                if (!local.Contains(point) || previewOrder.Length != r.tiles.Count) return -1;
+                // 위에 그려진 조각부터 찾는다
+                for (int k = previewOrder.Length - 1; k >= 0; k--)
+                {
+                    int i = previewOrder[k];
+                    if (ShownTile(r.tiles[i]) && DrawRectOf(i).Contains(point)) return i;
+                }
                 return -1;
             }
 
@@ -683,11 +786,14 @@ namespace DungeonProto.DungeonGen.EditorTools
                 bool report = interactive;
                 if (report && PreviewTilePointsInWindow.Length != r.tiles.Count) PreviewTilePointsInWindow = new Vector2[r.tiles.Count];
 
-                // 조각
-                for (int i = 0; i < r.tiles.Count; i++)
+                // 조각. 아래층부터 그려 위층 조각이 위에 오게 한다. 한 층만 볼 때는 다른 층의 조각을 먼저 흐리게 깐다
+                for (int pass = 0; pass < 2; pass++)
+                for (int k = 0; k < r.tiles.Count && previewOrder.Length == r.tiles.Count; k++)
                 {
+                    int i = previewOrder[k];
                     PlacedTile tile = r.tiles[i];
-                    Rect rect = RectOf(tile);
+                    if (ShownTile(tile) != (pass == 1)) continue;
+                    Rect rect = DrawRectOf(i);
                     if (report) PreviewTilePointsInWindow[i] = GUIUtility.GUIToScreenPoint(rect.center) - position.position;
                     if (rect.xMax < 0f || rect.yMax < 0f || rect.x > local.width || rect.y > local.height) continue;
 
@@ -695,11 +801,14 @@ namespace DungeonProto.DungeonGen.EditorTools
                     bool main = tile.role == TileRole.Start || tile.role == TileRole.MainPath || tile.role == TileRole.Goal;
                     if (tile.role == TileRole.Bridge) fill = Color.Lerp(fill, Color.white, 0.3f);
                     else if (previewPath && !main) fill = Color.Lerp(fill, MapBackground, 0.3f);
-                    fill.a = Shown(tile.level) ? 1f : 0.18f;
+                    fill.a = pass == 1 ? 1f : 0.18f;
                     var inner = new Rect(rect.x + 1f, rect.y + 1f, Mathf.Max(1f, rect.width - 2f), Mathf.Max(1f, rect.height - 2f));
+                    // 다른 조각 위에 놓인 조각은 어두운 테를 둘러 아래 조각과 구분한다
+                    if (pass == 1 && previewLevel == AllLevels && i < previewUnder.Length && previewUnder[i] > 0)
+                        EditorGUI.DrawRect(new Rect(inner.x - 2f, inner.y - 2f, inner.width + 4f, inner.height + 4f), new Color(0f, 0f, 0f, 0.55f));
                     EditorGUI.DrawRect(inner, fill);
 
-                    if (!Shown(tile.level)) continue;
+                    if (pass == 0) continue;
                     if (i == previewSelected) Outline(inner, SelectColor, 3f);
                     else if (tile.role == TileRole.Start) Outline(inner, StartColor, 2f);
                     else if (tile.role == TileRole.Goal) Outline(inner, GoalColor, 2f);
@@ -747,8 +856,10 @@ namespace DungeonProto.DungeonGen.EditorTools
                 for (int i = 0; i < r.tiles.Count; i++)
                 {
                     PlacedTile tile = r.tiles[i];
-                    if (!Shown(tile.level)) continue;
-                    Rect rect = RectOf(tile);
+                    if (!ShownTile(tile)) continue;
+                    // 모든 층을 볼 때 위에 다른 조각이 덮인 조각의 이름은 적지 않는다 (글자가 겹친다)
+                    if (previewLevel == AllLevels && r.stackedCells > 0 && CoveredInMap(r, i)) continue;
+                    Rect rect = DrawRectOf(i);
                     if (rect.width < 30f || rect.height < 14f) continue;
                     string text = tile.role == TileRole.Start ? "시작" : tile.role == TileRole.Goal ? "목표" : "";
                     if (previewNames && rect.width >= 56f)
@@ -757,7 +868,7 @@ namespace DungeonProto.DungeonGen.EditorTools
                         string name = FitMapName(prefab != null ? prefab.Label : tile.spec.name, rect.width - 6f);
                         text = text.Length > 0 && rect.height >= 28f ? text + "\n" + name : text.Length > 0 ? text : name;
                     }
-                    if (tile.level != 0 && rect.height >= 28f) text += (text.Length > 0 ? "\n" : "") + "층 " + tile.level.ToString("+0;-0");
+                    if ((tile.level != 0 || tile.Levels > 1) && rect.height >= 28f) text += (text.Length > 0 ? "\n" : "") + DungeonGenLabels.LevelRange(tile.level, tile.TopLevel);
                     if (text.Length == 0) continue;
                     var labelRect = new Rect(rect.x + 3f, rect.y + 2f, rect.width - 6f, rect.height - 4f);
                     Color before = GUI.contentColor;
@@ -788,6 +899,20 @@ namespace DungeonProto.DungeonGen.EditorTools
                 }
             }
             GUI.EndClip();
+        }
+
+        /// <summary>위에서 볼 때 이 조각의 가운데가 더 위층의 다른 조각에 덮였는지.</summary>
+        static bool CoveredInMap(LayoutResult r, int index)
+        {
+            PlacedTile tile = r.tiles[index];
+            float cx = tile.cellX + tile.Width * 0.5f, cz = tile.cellZ + tile.Depth * 0.5f;
+            for (int i = 0; i < r.tiles.Count; i++)
+            {
+                PlacedTile other = r.tiles[i];
+                if (i == index || other.level <= tile.level) continue;
+                if (cx > other.cellX && cx < other.cellX + other.Width && cz > other.cellZ && cz < other.cellZ + other.Depth) return true;
+            }
+            return false;
         }
 
         static readonly GUIContent mapNameContent = new GUIContent();

@@ -37,7 +37,8 @@ namespace DungeonProto.DungeonGen.EditorTools
         [SerializeField] bool importTint = true;
         string importMessage = "";
         bool importFailed;
-        int addRelated;
+        int addRelated, addApart;
+        readonly Dictionary<int, int> addPoolZone = new Dictionary<int, int>();
 
         string newZoneName = "", newZoneCode = "";
         ZoneType newZoneType = ZoneType.Theme;
@@ -516,7 +517,15 @@ namespace DungeonProto.DungeonGen.EditorTools
             string placeSummary = zoneType == ZoneType.Base ? "던전 설정 탭에서 정함"
                 : zoneType == ZoneType.Theme ? $"출입구 {zone.minEntrances}~{zone.maxEntrances}곳"
                 : zone.edgeOnly ? "가장자리 전용" : "주 경로 옆";
-            if (Group("zone.place", "배치", placeSummary, false, true))
+            if (zone.levelPlacement != ZoneLevelPlacement.Any) placeSummary += " · " + DungeonGenLabels.ZoneLevelName(zone.levelPlacement);
+            if (!zone.allowOverlap) placeSummary += " · 겹침 없음";
+            if (zoneType == ZoneType.Theme && !zone.allowLevelChange) placeSummary += " · 한 층";
+            if (zoneType != ZoneType.Base && (zone.minDistanceFromStart > 0 || zone.maxDistanceFromStart > 0))
+                placeSummary += " · 시작에서 " + RangeText(zone.minDistanceFromStart, zone.maxDistanceFromStart, "번째", "");
+            if (zoneType != ZoneType.Base && zone.attachOrder > 0) placeSummary += $" · 순서 {zone.attachOrder}";
+            bool placeChanged = zone.levelPlacement != ZoneLevelPlacement.Any || !zone.allowOverlap || (zoneType == ZoneType.Theme && !zone.allowLevelChange)
+                || (zoneType != ZoneType.Base && (zone.minDistanceFromStart > 0 || zone.maxDistanceFromStart > 0 || zone.attachOrder > 0));
+            if (Group("zone.place", "배치", placeSummary, placeChanged, true))
             {
                 if (zoneType == ZoneType.Base)
                     GUILayout.Label("주 경로, 가지, 고리는 \"던전 설정\" 탭에서 정합니다. 다른 구역은 기본 구역의 \"구역 입구\" 조각에 붙습니다.", wrapMini);
@@ -524,18 +533,40 @@ namespace DungeonProto.DungeonGen.EditorTools
                     MinMaxInt("출입구 수", zoneSO.FindProperty("minEntrances"), zoneSO.FindProperty("maxEntrances"), 1);
                 else
                     EditorGUILayout.PropertyField(zoneSO.FindProperty("edgeOnly"),
-                        new GUIContent("가장자리 전용", "켜면 맵 바깥 가장자리에만 놓이고 주 경로의 목표가 됩니다. 끄면 주 경로 옆에 붙습니다."));
+                        new GUIContent("가장자리 전용", "켜면 맵 바깥 가장자리에만 놓이고 주 경로의 목표가 됩니다. 끄면 주 경로 옆에 붙습니다. 가장자리는 층마다 따로 봅니다."));
+                DrawZoneLevelFields(zoneType);
                 EditorGUILayout.Space(2f);
+            }
+
+            if (zoneType != ZoneType.Base)
+            {
+                ZonePool pool = PoolOf(zone);
+                string appearSummary = pool == null ? "항상 나옴" : $"등장 풀 \"{PoolName(pool)}\" · 확률 {zone.appearChance:0.##}";
+                if (Group("zone.appear", "등장", appearSummary, pool != null || !Mathf.Approximately(zone.appearChance, 1f)))
+                {
+                    SerializedProperty appear = zoneSO.FindProperty("appearChance");
+                    Bold(!Mathf.Approximately(zone.appearChance, 1f));
+                    appear.floatValue = Mathf.Max(0f, EditorGUILayout.FloatField(
+                        new GUIContent("등장 확률", "등장 풀 안에서 이 구역이 뽑히는 무게입니다. 1이 기본이고 2면 두 배로 자주 뽑힙니다. 0이면 뽑히지 않습니다."), appear.floatValue));
+                    Bold(false);
+                    GUILayout.Label(pool == null
+                        ? "등장 풀에 넣지 않은 구역이라 항상 나옵니다. 풀은 \"던전 설정\" 탭의 \"등장 풀\"에서 만듭니다."
+                        : $"등장 풀 \"{PoolName(pool)}\"의 구역 {pool.zones.Count}곳 가운데 {pool.min}~{pool.max}곳이 던전마다 뽑힙니다.", wrapMini);
+                    EditorGUILayout.Space(2f);
+                }
             }
             bool changedType = zoneSO.ApplyModifiedProperties() && type.enumValueIndex != typeBefore;
 
             if (zoneType != ZoneType.Base)
             {
-                int related = zone.relatedZones.Count;
-                string relatedSummary = related > 0 ? $"연관 구역 {related}곳 · 최대 간격 {zone.maxTilesBetweenRelated}조각" : "연관 구역 없음";
-                if (Group("zone.related", "다른 구역과의 관계", relatedSummary, related > 0))
+                int related = zone.relatedZones.Count, apart = zone.apartZones != null ? zone.apartZones.Count : 0;
+                string relatedSummary = related > 0 ? $"가까이 {related}곳 · 최대 간격 {zone.maxTilesBetweenRelated}조각" : "가까이 둘 구역 없음";
+                if (apart > 0) relatedSummary += $" · 떨어뜨림 {apart}곳 · 최소 간격 {zone.minTilesApart}조각";
+                if (Group("zone.related", "다른 구역과의 관계", relatedSummary, related > 0 || apart > 0))
                 {
                     DrawRelatedZones();
+                    EditorGUILayout.Space(4f);
+                    DrawApartZones();
                     EditorGUILayout.Space(2f);
                 }
             }
@@ -568,9 +599,123 @@ namespace DungeonProto.DungeonGen.EditorTools
             max.intValue = Mathf.Max(min.intValue, EditorGUI.IntField(row.Take(50f), max.intValue));
         }
 
+        /// <summary>구역의 층과 자리: 층 배치, 다른 구역과의 겹침, 구역 안의 층 변화, 시작에서의 거리, 붙이는 순서.</summary>
+        void DrawZoneLevelFields(ZoneType zoneType)
+        {
+            SerializedProperty placement = zoneSO.FindProperty("levelPlacement");
+            var placementLabel = new GUIContent("층 배치", "구역이 놓이는 층입니다. 기준은 구역이 붙는 자리의 기본 구역 층입니다.");
+            Bold(placement.enumValueIndex != 0);
+            if (zoneType == ZoneType.Base)
+                placement.enumValueIndex = EditorGUILayout.Popup(placementLabel, Mathf.Clamp(placement.enumValueIndex, 0, 2), ToContents(DungeonGenLabels.BaseZoneLevelNames));
+            else
+                placement.enumValueIndex = EditorGUILayout.Popup(placementLabel, placement.enumValueIndex, ToContents(DungeonGenLabels.ZoneLevelNames));
+            Bold(false);
+            var chosen = (ZoneLevelPlacement)placement.enumValueIndex;
+            if (chosen == ZoneLevelPlacement.AboveBase || chosen == ZoneLevelPlacement.BelowBase)
+                GUILayout.Label("층을 바꾸는 구역 입구가 있어야 합니다: 출입 소켓과 안쪽 소켓이 다른 층에 있는 \"구역 입구\" 조각. 이 구역이나 기본 구역에 두세요.", wrapMini);
+            else if (chosen == ZoneLevelPlacement.Top)
+                GUILayout.Label("이 구역의 조각 위에는 다른 구역이 놓이지 않습니다.", wrapMini);
+            else if (chosen == ZoneLevelPlacement.Bottom)
+                GUILayout.Label("이 구역의 조각 아래에는 다른 구역이 놓이지 않습니다.", wrapMini);
+
+            SerializedProperty overlap = zoneSO.FindProperty("allowOverlap");
+            Bold(!overlap.boolValue);
+            overlap.boolValue = EditorGUILayout.Toggle(
+                new GUIContent("다른 구역과 겹침", "켜면 다른 구역이 이 구역의 위나 아래 층에 놓일 수 있습니다. 끄면 이 구역이 차지한 칸에는 어느 층에도 다른 구역이 놓이지 않습니다."), overlap.boolValue);
+            Bold(false);
+            if (zoneType == ZoneType.Theme)
+            {
+                SerializedProperty change = zoneSO.FindProperty("allowLevelChange");
+                Bold(!change.boolValue);
+                change.boolValue = EditorGUILayout.Toggle(
+                    new GUIContent("구역 안의 층 변화", "켜면 구역 안에서 \"층 이동\" 조각으로 층이 바뀔 수 있습니다. 끄면 구역 입구를 뺀 조각이 모두 같은 층에 놓입니다."), change.boolValue);
+                Bold(false);
+            }
+            if (zoneType == ZoneType.Base) return;
+
+            Bold(zone.minDistanceFromStart > 0 || zone.maxDistanceFromStart > 0);
+            MinMaxLimit(new GUIContent("시작에서의 거리", "시작 조각에서 이 구역의 첫 조각까지 거치는 조각 수의 최소와 최대입니다. 0은 제한 없음입니다."),
+                zoneSO.FindProperty("minDistanceFromStart"), zoneSO.FindProperty("maxDistanceFromStart"), "번째 · 0 = 제한 없음");
+            SerializedProperty order = zoneSO.FindProperty("attachOrder");
+            Bold(order.intValue > 0);
+            var orderRow = new FieldRow(new GUIContent("붙이는 순서", "0이면 자동입니다: 조각 수의 최소가 큰 구역부터 붙입니다. 1 이상이면 작은 수부터 먼저 붙입니다. 먼저 붙는 구역이 자리를 먼저 차지합니다."));
+            order.intValue = Mathf.Max(0, EditorGUI.IntField(orderRow.Take(50f), order.intValue));
+            GUI.Label(orderRow.Rest, order.intValue == 0 ? "자동 (큰 구역부터)" : "번째", EditorStyles.miniLabel);
+            Bold(false);
+        }
+
+        static GUIContent[] ToContents(string[] names)
+        {
+            var contents = new GUIContent[names.Length];
+            for (int i = 0; i < names.Length; i++) contents[i] = new GUIContent(names[i]);
+            return contents;
+        }
+
+        /// <summary>구역이 들어 있는 등장 풀. 없으면 null (항상 나오는 구역).</summary>
+        ZonePool PoolOf(ZoneDefinition z)
+        {
+            if (dungeon == null || dungeon.pools == null || z == null) return null;
+            foreach (ZonePool pool in dungeon.pools)
+                if (pool != null && pool.zones != null && pool.zones.Contains(z)) return pool;
+            return null;
+        }
+
+        string PoolName(ZonePool pool) => string.IsNullOrEmpty(pool.name) ? $"풀 {dungeon.pools.IndexOf(pool) + 1}" : pool.name;
+
+        /// <summary>떨어뜨릴 구역의 목록과 최소 간격.</summary>
+        void DrawApartZones()
+        {
+            if (zone.apartZones == null) zone.apartZones = new List<ZoneDefinition>();
+            GUILayout.Label(new GUIContent("떨어뜨릴 구역", "이 구역과 멀리 놓일 구역입니다. 두 구역 사이에 아래 수만큼의 조각이 있어야 합니다."), EditorStyles.miniBoldLabel);
+            int remove = -1;
+            for (int i = 0; i < zone.apartZones.Count; i++)
+            {
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    ZoneDefinition other = zone.apartZones[i];
+                    GUILayout.Label(other != null ? other.Label : "(삭제된 구역)", GUILayout.MinWidth(150f));
+                    GUILayout.FlexibleSpace();
+                    if (GUILayout.Button("빼기", EditorStyles.miniButton, GUILayout.Width(50f))) remove = i;
+                }
+            }
+            var candidates = zones.FindAll(z => z != zone && z.zoneType != ZoneType.Base && !zone.apartZones.Contains(z) && !zone.relatedZones.Contains(z));
+            if (candidates.Count > 0)
+            {
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    var names = new string[candidates.Count];
+                    for (int i = 0; i < names.Length; i++) names[i] = candidates[i].Label;
+                    addApart = EditorGUILayout.Popup(Mathf.Clamp(addApart, 0, names.Length - 1), names, GUILayout.Width(200f));
+                    if (GUILayout.Button("추가", EditorStyles.miniButton, GUILayout.Width(50f)))
+                    {
+                        Undo.RecordObject(zone, "떨어뜨릴 구역 추가");
+                        zone.apartZones.Add(candidates[addApart]);
+                        EditorUtility.SetDirty(zone);
+                    }
+                    GUILayout.FlexibleSpace();
+                }
+            }
+            if (remove >= 0)
+            {
+                Undo.RecordObject(zone, "떨어뜨릴 구역 빼기");
+                zone.apartZones.RemoveAt(remove);
+                EditorUtility.SetDirty(zone);
+            }
+            if (zone.apartZones.Count > 0)
+            {
+                int limit = Mathf.Max(0, EditorGUILayout.IntField(new GUIContent("최소 간격 (조각 수)", "떨어뜨릴 구역과의 사이에 있어야 하는 조각 수입니다."), zone.minTilesApart));
+                if (limit != zone.minTilesApart)
+                {
+                    Undo.RecordObject(zone, "사이 조각 수 최소");
+                    zone.minTilesApart = limit;
+                    EditorUtility.SetDirty(zone);
+                }
+            }
+        }
+
         void DrawRelatedZones()
         {
-            GUILayout.Label(new GUIContent("연관 구역", "가까이 놓일 구역입니다. 같은 주 경로에 연달아 붙습니다."), EditorStyles.miniBoldLabel);
+            GUILayout.Label(new GUIContent("가까이 둘 구역", "가까이 놓일 구역입니다. 같은 주 경로에 연달아 붙습니다. 등장 풀에서 뽑히지 않은 구역은 건너뜁니다."), EditorStyles.miniBoldLabel);
             int remove = -1;
             for (int i = 0; i < zone.relatedZones.Count; i++)
             {
@@ -582,7 +727,7 @@ namespace DungeonProto.DungeonGen.EditorTools
                     if (GUILayout.Button("빼기", EditorStyles.miniButton, GUILayout.Width(50f))) remove = i;
                 }
             }
-            var candidates = zones.FindAll(z => z != zone && z.zoneType != ZoneType.Base && !zone.relatedZones.Contains(z));
+            var candidates = zones.FindAll(z => z != zone && z.zoneType != ZoneType.Base && !zone.relatedZones.Contains(z) && (zone.apartZones == null || !zone.apartZones.Contains(z)));
             if (candidates.Count > 0)
             {
                 using (new EditorGUILayout.HorizontalScope())
@@ -1045,7 +1190,6 @@ namespace DungeonProto.DungeonGen.EditorTools
                 MinMaxLimit(new GUIContent("던전에서 이어지는 수", "던전 하나에서 이 소켓으로 이어지는 곳의 최소와 최대 수입니다. 0은 제한 없음입니다."),
                     socketSO.FindProperty("minLinks"), socketSO.FindProperty("maxLinks"), "곳 · 0 = 제한 없음");
                 Bold(false);
-                GUILayout.Label("확률과 이어지는 수는 지금은 저장과 검사만 됩니다. 생성에는 다음 단계부터 반영됩니다.", wrapMini);
                 EditorGUILayout.Space(2f);
             }
             socketSO.ApplyModifiedProperties();
@@ -1197,12 +1341,39 @@ namespace DungeonProto.DungeonGen.EditorTools
                     EditorGUILayout.Space(2f);
                 }
 
-                if (Group("dungeon.levels", "층", dungeon.levelMin == dungeon.levelMax ? "한 층" : $"층 {dungeon.levelMin}~{dungeon.levelMax}", false, true))
+                bool oneLevel = dungeon.levelMin == dungeon.levelMax;
+                string levelSummary = oneLevel ? "한 층" : $"층 {dungeon.levelMin}~{dungeon.levelMax}";
+                if (!oneLevel) levelSummary += dungeon.useBaseLevelChange && dungeon.useLevelChangingEntrances ? " · 층 이동 조각과 구역 입구로"
+                    : dungeon.useBaseLevelChange ? " · 층 이동 조각으로" : dungeon.useLevelChangingEntrances ? " · 구역 입구로" : " · 층을 바꾸는 방법 없음";
+                if (Group("dungeon.levels", "층", levelSummary, !dungeon.useBaseLevelChange || !dungeon.useLevelChangingEntrances, true))
                 {
                     MinMaxInt("층 범위 (0 = 시작 층)", dungeonSO.FindProperty("levelMin"), dungeonSO.FindProperty("levelMax"), -8);
-                    GUILayout.Label("최소와 최대가 같으면 한 층짜리 던전이 되고 층 이동 조각은 쓰이지 않습니다.", wrapMini);
+                    GUILayout.Label("조각의 바닥이 놓이는 층의 범위입니다. 최소와 최대가 같으면 한 층짜리 던전이 됩니다.", wrapMini);
+                    using (new EditorGUI.DisabledScope(dungeonSO.FindProperty("levelMin").intValue == dungeonSO.FindProperty("levelMax").intValue))
+                    {
+                        SerializedProperty baseChange = dungeonSO.FindProperty("useBaseLevelChange");
+                        Bold(!baseChange.boolValue);
+                        baseChange.boolValue = EditorGUILayout.Toggle(
+                            new GUIContent("기본 구역의 층 이동 조각", "기본 구역의 길이 \"층 이동\" 조각(계단 등)으로 층을 바꿉니다. 그 층에서 구역이 붙습니다."), baseChange.boolValue);
+                        SerializedProperty entranceChange = dungeonSO.FindProperty("useLevelChangingEntrances");
+                        Bold(!entranceChange.boolValue);
+                        entranceChange.boolValue = EditorGUILayout.Toggle(
+                            new GUIContent("층을 바꾸는 구역 입구", "출입 소켓과 안쪽 소켓이 다른 층에 있는 \"구역 입구\" 조각을 씁니다. 구역이 기본 구역의 위나 아래에 놓일 수 있습니다."), entranceChange.boolValue);
+                        Bold(false);
+                    }
+                    GUILayout.Label("같은 구역의 조각은 위에서 보아 겹치지 않습니다. 다른 구역끼리는 층이 다르면 같은 칸에 놓일 수 있습니다.", wrapMini);
                     EditorGUILayout.Space(2f);
                 }
+
+                // 등장 풀은 목록을 직접 고친다. 그 전에 지금까지 바꾼 값을 적용하고, 끝난 뒤 다시 읽는다
+                dungeonSO.ApplyModifiedProperties();
+                int poolCount = dungeon.pools != null ? dungeon.pools.Count : 0;
+                if (Group("dungeon.pools", "등장 풀", poolCount > 0 ? $"풀 {poolCount}개" : "없음 · 모든 구역이 항상 나옴", poolCount > 0, true))
+                {
+                    DrawPools();
+                    EditorGUILayout.Space(2f);
+                }
+                dungeonSO.Update();
 
                 string branchSummary = $"가지 {dungeon.branchCountMin}~{dungeon.branchCountMax}개 · 깊이 {dungeon.branchDepthMin}~{dungeon.branchDepthMax}";
                 if (Group("dungeon.branches", "기본 구역 가지", branchSummary, false, true))
@@ -1240,6 +1411,105 @@ namespace DungeonProto.DungeonGen.EditorTools
                 dungeonSO.ApplyModifiedProperties();
             }
             EditorGUILayout.EndScrollView();
+        }
+
+        /// <summary>등장 풀의 목록. 풀마다 이름, 등장 수, 구역 목록을 고친다.</summary>
+        void DrawPools()
+        {
+            if (dungeon.pools == null) dungeon.pools = new List<ZonePool>();
+            GUILayout.Label("구역 여럿을 묶고, 그 가운데 정한 수만큼만 던전에 나오게 합니다. 어느 구역이 뽑히는지는 구역의 \"등장 확률\"이 무게입니다. 풀에 넣지 않은 구역은 항상 나옵니다.", wrapMini);
+            int removePool = -1;
+            for (int p = 0; p < dungeon.pools.Count; p++)
+            {
+                ZonePool pool = dungeon.pools[p];
+                if (pool == null) { removePool = p; continue; }
+                if (pool.zones == null) pool.zones = new List<ZoneDefinition>();
+                using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+                {
+                    using (new EditorGUILayout.HorizontalScope())
+                    {
+                        string name = EditorGUILayout.DelayedTextField(new GUIContent("이름"), pool.name ?? "");
+                        if (name != pool.name)
+                        {
+                            Undo.RecordObject(dungeon, "등장 풀 이름");
+                            pool.name = name;
+                            EditorUtility.SetDirty(dungeon);
+                        }
+                        if (GUILayout.Button("풀 삭제", EditorStyles.miniButton, GUILayout.Width(60f))) removePool = p;
+                    }
+                    int min = pool.min, max = pool.max;
+                    if (MinMaxRow(new GUIContent("등장 수", "이 풀에서 던전에 나오는 구역 수의 최소와 최대입니다. 1 ~ 1이면 묶은 구역 가운데 하나가 반드시 나옵니다."),
+                        ref min, ref max, $"곳 · 구역 {pool.zones.Count}곳 가운데"))
+                    {
+                        Undo.RecordObject(dungeon, "등장 수");
+                        pool.min = min;
+                        pool.max = Mathf.Max(min, max);
+                        EditorUtility.SetDirty(dungeon);
+                    }
+
+                    int remove = -1;
+                    for (int i = 0; i < pool.zones.Count; i++)
+                    {
+                        ZoneDefinition member = pool.zones[i];
+                        using (new EditorGUILayout.HorizontalScope())
+                        {
+                            Rect swatch = GUILayoutUtility.GetRect(12f, 12f, GUILayout.Width(12f));
+                            swatch.y += 3f;
+                            if (member != null) EditorGUI.DrawRect(swatch, new Color(member.color.r, member.color.g, member.color.b, 1f));
+                            GUILayout.Label(member != null ? member.Label : "(삭제된 구역)", GUILayout.MinWidth(120f));
+                            if (member != null) GUILayout.Label($"등장 확률 {member.appearChance:0.##}", EditorStyles.miniLabel, GUILayout.Width(90f));
+                            GUILayout.FlexibleSpace();
+                            if (GUILayout.Button("빼기", EditorStyles.miniButton, GUILayout.Width(50f))) remove = i;
+                        }
+                    }
+                    if (pool.zones.Count == 0) GUILayout.Label("구역이 없습니다. 아래에서 추가하세요.", wrapMini);
+
+                    var candidates = zones.FindAll(z => z != null && z.zoneType != ZoneType.Base && PoolOf(z) == null);
+                    if (candidates.Count > 0)
+                    {
+                        using (new EditorGUILayout.HorizontalScope())
+                        {
+                            var names = new string[candidates.Count];
+                            for (int i = 0; i < names.Length; i++) names[i] = candidates[i].Label;
+                            addPoolZone.TryGetValue(p, out int pick);
+                            pick = EditorGUILayout.Popup(Mathf.Clamp(pick, 0, names.Length - 1), names, GUILayout.Width(200f));
+                            addPoolZone[p] = pick;
+                            if (GUILayout.Button("추가", EditorStyles.miniButton, GUILayout.Width(50f)))
+                            {
+                                Undo.RecordObject(dungeon, "등장 풀에 구역 추가");
+                                pool.zones.Add(candidates[pick]);
+                                EditorUtility.SetDirty(dungeon);
+                            }
+                            GUILayout.FlexibleSpace();
+                        }
+                    }
+                    else if (pool.zones.Count > 0)
+                        GUILayout.Label("더 넣을 구역이 없습니다. 구역 하나는 풀 하나에만 넣습니다.", wrapMini);
+                    if (remove >= 0)
+                    {
+                        Undo.RecordObject(dungeon, "등장 풀에서 구역 빼기");
+                        pool.zones.RemoveAt(remove);
+                        EditorUtility.SetDirty(dungeon);
+                    }
+                }
+            }
+            if (removePool >= 0)
+            {
+                Undo.RecordObject(dungeon, "등장 풀 삭제");
+                dungeon.pools.RemoveAt(removePool);
+                addPoolZone.Clear();
+                EditorUtility.SetDirty(dungeon);
+            }
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                if (GUILayout.Button("풀 추가", GUILayout.Width(80f)))
+                {
+                    Undo.RecordObject(dungeon, "등장 풀 추가");
+                    dungeon.pools.Add(new ZonePool { name = $"풀 {dungeon.pools.Count + 1}" });
+                    EditorUtility.SetDirty(dungeon);
+                }
+                GUILayout.FlexibleSpace();
+            }
         }
 
         // ───────── 씬에 가져오기 탭 ─────────
@@ -1380,6 +1650,8 @@ namespace DungeonProto.DungeonGen.EditorTools
             int width = result.maxCellX - result.minCellX + 1, depth = result.maxCellZ - result.minCellZ + 1;
             GUILayout.Label($"조각 {result.tiles.Count}개 ({perZone}) · 고리 {result.loopCount}곳 · 이음 통로 {result.bridgeCount}곳 · " +
                 $"{width} x {depth}칸 ({width * source.CellSize:0} x {depth * source.CellSize:0} m)", wrapMini);
+            if (result.maxLevel > result.minLevel || result.stackedCells > 0)
+                GUILayout.Label($"층 {DungeonGenLabels.LevelRange(result.minLevel, result.maxLevel)} · 다른 구역과 위아래로 겹친 칸 {result.stackedCells}칸", wrapMini);
 
             if (result.problems.Count > 0)
             {
@@ -1734,7 +2006,6 @@ namespace DungeonProto.DungeonGen.EditorTools
 
         const string PlacedTileNote = "씬에 놓은 조각입니다. 속성은 프리팹을 열어 고치세요.";
         const string UpgradeTip = "층 수를 조각에서 재서 채우고, \"한 번만\"은 최대 개수 1로 옮깁니다. 지형은 바꾸지 않습니다.";
-        const string StageNote = "지금 생성기가 따르는 값은 종류, 겉 크기, 회전 허용, 가장자리 전용, 주 경로·가지 배수, 최대 개수 1입니다. 나머지 값은 저장과 검사만 되고, 생성에는 다음 단계부터 반영됩니다.";
 
         /// <summary>열려 있는 조각(프리팹 편집 화면, 씬)의 원본 프리팹. 구역의 조각 목록은 원본을 가리킨다.</summary>
         static DungeonTile AssetOf(DungeonTile tile)
@@ -1978,7 +2249,6 @@ namespace DungeonProto.DungeonGen.EditorTools
                     EditorGUILayout.IntField(new GUIContent("조각 형식", $"조각에 저장된 값의 형식 번호입니다. 툴이 적습니다. 지금 형식은 {DungeonTile.CurrentFormat}입니다."), tile.formatVersion);
                 EditorGUILayout.Space(2f);
             }
-            GUILayout.Label(StageNote, wrapMini);
         }
 
         static string PlaceSummary(DungeonTile tile)
