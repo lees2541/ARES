@@ -149,7 +149,8 @@ namespace DungeonProto.DungeonGen.EditorTools
         readonly Dictionary<DungeonTile, int> tileStatus = new Dictionary<DungeonTile, int>();
         List<TileIssue> issues = new List<TileIssue>();
         string issuesTitle = "";
-        bool issuesRan;
+        // 스크립트를 다시 읽으면 검사 결과 목록(issues)은 비므로 "검사했다"는 표시도 남기지 않는다 (빈 목록이 "문제가 없습니다"로 보이지 않게)
+        [System.NonSerialized] bool issuesRan;
         SerializedObject zoneSO, socketSO, dungeonSO;
 
         GUIStyle wrapMini, rowButton, paneTitle, wrapArea;
@@ -340,6 +341,9 @@ namespace DungeonProto.DungeonGen.EditorTools
             return draft;
         }
 
+        /// <summary>편집본을 검사한 결과의 제목 끝에 붙는 말.</summary>
+        const string DraftSuffix = " · 저장 전";
+
         void MarkDraftDirty()
         {
             draftDirty = true;
@@ -490,7 +494,8 @@ namespace DungeonProto.DungeonGen.EditorTools
             {
                 issues = keptIssues;
                 issuesTitle = keptTitle;
-                issuesRan = keptRan;
+                // 보이던 것이 방금 닫은 편집본의 검사 결과였으면(고른 조각 없이 떠났을 때) 남기지 않는다
+                issuesRan = keptRan && !(keptTitle ?? "").EndsWith(DraftSuffix);
                 paneMessage = keptMessage;
             }
             else if (!saved)
@@ -2038,7 +2043,7 @@ namespace DungeonProto.DungeonGen.EditorTools
                     GUILayout.Label($"{DungeonGenLabels.Kind(shown.kind)} · {shown.footprint.x}x{shown.footprint.y}칸 ({size.x:0.#} x {size.y:0.#} m){height} · 소켓 {shown.Sockets.Length}개", wrapMini);
                     using (new EditorGUILayout.HorizontalScope())
                     {
-                        if (GUILayout.Button("검사")) ShowIssues(TileValidator.Validate(shown), current.name + (unsaved ? " · 저장 전" : ""));
+                        if (GUILayout.Button("검사")) ShowIssues(TileValidator.Validate(shown), current.name + (unsaved ? DraftSuffix : ""));
                         if (GUILayout.Button(new GUIContent("소켓 자리 맞추기", "어긋난 소켓을 가장 가까운 벽, 눈금, 층 높이에 맞춥니다.")))
                         {
                             DungeonTile target = ForEdit(shown);
@@ -2886,7 +2891,7 @@ namespace DungeonProto.DungeonGen.EditorTools
             if (draft && changed) MarkDraftDirty();
             paneMessage = message;
             if (socketsMoved && TileFactory.CanRebuildWalls(tile)) paneMessage += " 벽의 구멍은 \"벽 다시 만들기\"로 맞출 수 있습니다.";
-            ShowIssues(TileValidator.Validate(tile), tile.name + (draft ? " · 저장 전" : ""));
+            ShowIssues(TileValidator.Validate(tile), tile.name + (draft ? DraftSuffix : ""));
             RefreshTileStatus();
             Repaint();
         }
