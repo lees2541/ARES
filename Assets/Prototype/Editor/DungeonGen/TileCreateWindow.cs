@@ -265,7 +265,8 @@ namespace DungeonProto.DungeonGen.EditorTools
         void LoadSockets(ZoneDefinition zone)
         {
             DungeonGenSettings s = DungeonGenProject.Settings;
-            sockets = DungeonGenProject.SocketsFor(zone);
+            // 처음 소켓 배치는 벽 소켓으로만 한다. 바닥·천장 소켓은 만든 뒤 관리 창의 조각 그림에서 놓는다
+            sockets = DungeonGenProject.SocketsFor(zone).FindAll(t => t != null && !t.IsVertical);
             sockets.RemoveAll(t => t.socketPrefab == null || t.width > s.cellSize);
             connectTypes = sockets.FindAll(t => t.kind == SocketKind.Connect);
             connectIndex = Mathf.Clamp(connectIndex, 0, Mathf.Max(0, connectTypes.Count - 1));
@@ -441,7 +442,8 @@ namespace DungeonProto.DungeonGen.EditorTools
         /// <summary>고른 구역에서 쓸 수 있는 소켓만 싣는다: 공통 소켓과 그 구역 그룹의 소켓.</summary>
         void LoadSockets(ZoneDefinition zone)
         {
-            sockets = DungeonGenProject.SocketsFor(zone);
+            // 처음 소켓 배치는 벽 소켓으로만 한다. 바닥·천장 소켓은 만든 뒤 관리 창의 조각 그림에서 놓는다
+            sockets = DungeonGenProject.SocketsFor(zone).FindAll(t => t != null && !t.IsVertical);
             sockets.RemoveAll(t => t.socketPrefab == null);
         }
 

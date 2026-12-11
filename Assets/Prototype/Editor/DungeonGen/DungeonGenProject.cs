@@ -452,7 +452,8 @@ namespace DungeonProto.DungeonGen.EditorTools
         /// 기본 구역의 "구역 입구" 조각과 함께 쓸 출입 소켓은 공통으로 만든다 (구역 그룹의 소켓은 다른 구역의 조각에서 고를 수 없다).
         /// alsoEntrance 를 켜면 연결 소켓이면서 출입구로도 쓰이는 겸용 소켓이 된다 (kind 가 연결일 때만).
         /// </summary>
-        public static SocketType CreateSocket(string displayName, string codeName, SocketKind kind, float width, float height, Color color, ZoneDefinition zone = null, bool alsoEntrance = false)
+        public static SocketType CreateSocket(string displayName, string codeName, SocketKind kind, float width, float height, Color color, ZoneDefinition zone = null, bool alsoEntrance = false,
+            SocketFace face = SocketFace.Wall)
         {
             alsoEntrance = alsoEntrance && kind == SocketKind.Connect;
             codeName = CodeName(codeName, "Socket");
@@ -466,8 +467,10 @@ namespace DungeonProto.DungeonGen.EditorTools
                 socket.displayName = string.IsNullOrEmpty(displayName) ? codeName : displayName;
                 socket.kind = kind;
                 socket.alsoEntrance = alsoEntrance;
+                socket.face = face;
                 socket.width = width;
-                socket.height = height;
+                // 바닥·천장 소켓은 정사각형 구멍이라 높이를 쓰지 않는다. 너비와 같게 적어 둔다
+                socket.height = face == SocketFace.FloorCeiling ? width : height;
                 socket.color = color;
                 AssetDatabase.CreateAsset(socket, path);
             }
@@ -516,9 +519,10 @@ namespace DungeonProto.DungeonGen.EditorTools
                     visual = cube.transform;
                     visual.SetParent(root.transform, false);
                 }
-                visual.localPosition = new Vector3(0f, socket.height * 0.5f, -thickness * 0.5f);
+                // 바닥·천장 소켓: 위치가 구멍의 가운데, +Z 가 아래(바닥)나 위(천장). 상자는 구멍 크기의 납작한 판이다
+                visual.localPosition = socket.IsVertical ? new Vector3(0f, 0f, -thickness * 0.5f) : new Vector3(0f, socket.height * 0.5f, -thickness * 0.5f);
                 visual.localRotation = Quaternion.identity;
-                visual.localScale = new Vector3(socket.width, socket.height, thickness);
+                visual.localScale = socket.IsVertical ? new Vector3(socket.width, socket.width, thickness) : new Vector3(socket.width, socket.height, thickness);
                 var renderer = visual.GetComponent<MeshRenderer>();
                 renderer.sharedMaterial = mat;
                 renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
@@ -538,18 +542,32 @@ namespace DungeonProto.DungeonGen.EditorTools
                 GameObject blockerRoot = File.Exists(blockerPath) ? PrefabUtility.LoadPrefabContents(blockerPath) : new GameObject("Blocker_" + code);
                 try
                 {
-                    Transform wall = blockerRoot.transform.Find("Wall");
+                    // 벽 소켓은 구멍을 채우는 벽("Wall"), 바닥·천장 소켓은 구멍을 메우는 판("Floor": 구역 색을 칠할 때 바닥과 함께 칠해진다)
+                    string pieceName = socket.IsVertical ? "Floor" : "Wall";
+                    Transform wall = blockerRoot.transform.Find(pieceName);
                     if (wall == null)
                     {
                         GameObject cube = GameObject.CreatePrimitive(PrimitiveType.Cube);
-                        cube.name = "Wall";
+                        cube.name = pieceName;
                         wall = cube.transform;
                         wall.SetParent(blockerRoot.transform, false);
                     }
-                    float wallT = s != null ? s.wallThickness : 0.2f;
-                    wall.localPosition = new Vector3(0f, socket.height * 0.5f, -wallT * 0.5f);
-                    wall.localScale = new Vector3(socket.width, socket.height, wallT);
-                    if (s != null && s.wallMaterial != null) wall.GetComponent<MeshRenderer>().sharedMaterial = s.wallMaterial;
+                    if (socket.IsVertical)
+                    {
+                        // 판은 소켓의 바깥쪽(+Z)으로 바닥 판 두께만큼: 바닥 소켓에서는 바닥 판의 자리다.
+                        // 천장 소켓에서는 씬에 놓을 때 천장 판의 자리로 내려 놓는다 (DungeonSceneBuilder)
+                        float slabT = s != null ? s.floorThickness : 0.2f;
+                        wall.localPosition = new Vector3(0f, 0f, slabT * 0.5f);
+                        wall.localScale = new Vector3(socket.width, socket.width, slabT);
+                        if (s != null && s.floorMaterial != null) wall.GetComponent<MeshRenderer>().sharedMaterial = s.floorMaterial;
+                    }
+                    else
+                    {
+                        float wallT = s != null ? s.wallThickness : 0.2f;
+                        wall.localPosition = new Vector3(0f, socket.height * 0.5f, -wallT * 0.5f);
+                        wall.localScale = new Vector3(socket.width, socket.height, wallT);
+                        if (s != null && s.wallMaterial != null) wall.GetComponent<MeshRenderer>().sharedMaterial = s.wallMaterial;
+                    }
                     socket.blockerPrefab = PrefabUtility.SaveAsPrefabAsset(blockerRoot, blockerPath);
                 }
                 finally

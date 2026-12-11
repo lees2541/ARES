@@ -63,6 +63,9 @@ namespace DungeonProto.DungeonGen.EditorTools
         const string Stage2DualCode = "VerifyDual2";
         /// <summary>중개 방 점검이 만드는 던전.</summary>
         const string AnteCode = "VerifyTempAnte";
+        /// <summary>바닥·천장 소켓 점검이 만드는 던전과 공통 바닥·천장 소켓.</summary>
+        const string VertCode = "VerifyTempVert";
+        const string HatchSocketCode = "VerifyHatch";
 
         static StringBuilder report;
         static int failures;
@@ -167,6 +170,7 @@ namespace DungeonProto.DungeonGen.EditorTools
                 PulledTileTests(door, entrance);
                 Stage2Tests(s, door, wide, entrance, tempAssets);
                 AntechamberTests(s, door, wide, entrance, tempAssets);
+                VerticalSocketTests(s, door, wide, tempAssets);
             }
             catch (System.Exception e)
             {
@@ -491,6 +495,413 @@ namespace DungeonProto.DungeonGen.EditorTools
             // 씬에 놓기: 중개 방의 소켓도 다른 소켓처럼 이어지거나 막힌다
             if (sceneSeed > 0)
                 SceneTests(dungeon, tempAssets, "중개 방 씬: ", new[] { "AnBase_", "AnTheme_", "AnSpecial_" }, sceneSeed);
+            DungeonGenProject.DeleteDungeon(dungeon);
+        }
+
+        // ───────── 바닥·천장 소켓 ─────────
+
+        static int CountNamed(Transform parent, string name)
+        {
+            int n = 0;
+            if (parent != null)
+                foreach (Transform child in parent)
+                    if (child.name == name) n++;
+            return n;
+        }
+
+        /// <summary>이름이 name 인 판 가운데 조각 기준 (x, z) 자리를 덮는 것이 있는지. 구멍이 뚫렸는지 볼 때 쓴다.</summary>
+        static bool SlabCovers(Transform geometry, string name, float x, float z)
+        {
+            if (geometry == null) return false;
+            foreach (Transform child in geometry)
+            {
+                if (child.name != name) continue;
+                Vector3 p = child.localPosition, half = child.localScale * 0.5f;
+                if (Mathf.Abs(x - p.x) < half.x - 0.01f && Mathf.Abs(z - p.z) < half.z - 0.01f) return true;
+            }
+            return false;
+        }
+
+        static bool Near(Vector3 a, Vector3 b) => (a - b).sqrMagnitude < 0.01f * 0.01f;
+
+        /// <summary>벽 소켓만 가진 조각을 만든다 (출입 소켓은 넣지 않는다). 바닥·천장 소켓은 만든 뒤에 더한다.</summary>
+        static DungeonTile MakePlain(ZoneDefinition zone, TileKind kind, Vector2Int footprint, SocketType connect, bool ceiling)
+        {
+            DungeonTile tile = TileFactory.Create(new TileCreateOptions
+            {
+                zone = zone, kind = kind, footprint = footprint, ceiling = ceiling,
+                sockets = TileFactory.DefaultSlots(kind, footprint, connect, null),
+            });
+            if (tile == null) Fail($"조각을 만들지 못했다: {kind} {footprint.x}x{footprint.y}");
+            return tile;
+        }
+
+        /// <summary>
+        /// 바닥·천장 소켓: 관리 툴로 조각에 놓고 옮기는 것, 바닥과 천장의 판에 구멍을 내는 것, 검사, 그리고 실제 조각으로
+        /// 떨어지는 구역(아래층)과 솟아오르는 구역(위층)이 만들어지고 씬에서 맞물리는지 본다.
+        /// 배치 규칙 자체는 <see cref="LayoutScenarios"/> 가 본다.
+        /// </summary>
+        static void VerticalSocketTests(DungeonGenSettings s, SocketType door, SocketType wide, string tempAssets)
+        {
+            const string L = "바닥·천장 소켓(조각): ";
+            DungeonDefinition dungeon = DungeonGenProject.CreateDungeon("검사용 던전 (바닥·천장)", VertCode);
+            ZoneDefinition baseZone = DungeonGenProject.CreateZone(dungeon, "검사 위아래 기본", "VtBase", ZoneType.Base, Color.gray);
+            ZoneDefinition down = DungeonGenProject.CreateZone(dungeon, "검사 위아래 아래", "VtDown", ZoneType.Theme, Color.cyan);
+            ZoneDefinition up = DungeonGenProject.CreateZone(dungeon, "검사 위아래 위", "VtUp", ZoneType.Theme, Color.green);
+            if (dungeon == null || baseZone == null || down == null || up == null)
+            {
+                Fail(L + "점검용 던전과 구역을 만들지 못했다");
+                return;
+            }
+            float cell = s.cellSize, levelHeight = s.levelHeight;
+            float hole = Mathf.Min(3f, cell - s.wallThickness * 2f);
+            SocketType hatch = DungeonGenProject.CreateSocket("검사 해치", HatchSocketCode, SocketKind.Connect, hole, 9f, new Color(0.9f, 0.8f, 0.2f, 0.4f), null, false, SocketFace.FloorCeiling);
+            SocketType drop = DungeonGenProject.CreateSocket("검사 낙하 출입", "VtDrop", SocketKind.Entrance, hole, hole, new Color(1f, 0.5f, 0.2f, 0.4f), down, false, SocketFace.FloorCeiling);
+            SocketType rise = DungeonGenProject.CreateSocket("검사 상승 출입", "VtRise", SocketKind.Entrance, 2f, 2f, new Color(0.4f, 1f, 0.5f, 0.4f), up, false, SocketFace.FloorCeiling);
+            Check(hatch != null && drop != null && rise != null, L + "공통과 구역 그룹에 바닥·천장 소켓을 만든다");
+            if (hatch == null || drop == null || rise == null) return;
+            held.AddRange(new Object[] { dungeon, baseZone, down, up, hatch, drop, rise });
+
+            // 소켓 종류와 그 프리팹
+            Check(hatch.IsVertical && drop.IsVertical && !door.IsVertical && Mathf.Approximately(hatch.height, hatch.width), L + "붙는 면이 바닥·천장으로 적히고, 높이는 구멍의 한 변과 같게 적힌다");
+            Check(DungeonGenProject.SocketZone(hatch) == null && DungeonGenProject.SocketZone(drop) == down, L + "공통과 구역 그룹으로 나뉜다");
+            Transform visual = hatch.socketPrefab != null ? hatch.socketPrefab.transform.Find(TileSocket.VisualName) : null;
+            Check(visual != null && Mathf.Approximately(visual.localScale.x, hole) && Mathf.Approximately(visual.localScale.y, hole) && visual.localScale.z < 1f,
+                L + "소켓 프리팹의 반투명 상자는 구멍 크기의 납작한 판이다");
+            Transform plug = hatch.blockerPrefab != null ? hatch.blockerPrefab.transform.Find("Floor") : null;
+            Check(plug != null && Mathf.Approximately(plug.localScale.x, hole) && Mathf.Approximately(plug.localScale.z, s.floorThickness) && plug.localPosition.z > 0f,
+                L + "기본 막음은 구멍을 메우는 판이고 이름이 Floor 다 (구역 색이 함께 칠해진다)");
+            ExpectNoProblems(TileValidator.ValidateSocket(hatch), L + "소켓 검사를 통과한다");
+            Check(TileValidator.SocketAssetsUpToDate(hatch), L + "소켓 프리팹이 설정과 맞는 것으로 본다");
+            float keptWidth = hatch.width;
+            hatch.width = cell;
+            Check(TileValidator.ValidateSocket(hatch).Exists(i => i.level == IssueLevel.Error && i.message.Contains("구멍")) && !TileFactory.VerticalFits(hatch, s),
+                L + "칸에서 둘레 벽을 뺀 자리보다 큰 구멍은 오류다");
+            hatch.width = keptWidth;
+
+            // 조각에 놓기: 기본 구역의 방 2x2 (천장 있음)
+            DungeonTile room = MakePlain(baseZone, TileKind.Room, new Vector2Int(2, 2), door, true);
+            if (room == null) return;
+            string roomPath = AssetDatabase.GetAssetPath(room), roomName = room.name;
+            int wallSockets = room.Sockets.Length;
+            int added = TileFactory.AddVerticalSocket(room, hatch, new Vector2Int(0, 0), false);
+            room = Reload(room, roomPath);
+            int f = IndexOf(room, "Socket_F0_0");
+            Check(added >= 0 && f >= 0 && room.Sockets.Length == wallSockets + 1, L + "칸 (0, 0)의 바닥에 소켓을 더하면 이름이 Socket_F0_0 이다");
+            if (f < 0) return;
+            Transform ft = room.Sockets[f].transform;
+            Check(Near(room.transform.InverseTransformPoint(ft.position), new Vector3(cell * 0.5f, 0f, cell * 0.5f)) && Vector3.Dot(ft.forward, Vector3.down) > 0.999f,
+                L + "바닥 소켓은 칸의 가운데, 조각의 바닥 높이에서 아래를 본다");
+            Check(TileFactory.AddVerticalSocket(room, hatch, new Vector2Int(0, 0), false) < 0, L + "같은 칸의 바닥에는 하나만 놓인다");
+            Check(TileFactory.AddVerticalSocket(room, door, new Vector2Int(1, 0), false) < 0, L + "벽 소켓 종류는 바닥에 놓이지 않는다");
+            Check(TileFactory.AddVerticalSocket(room, hatch, new Vector2Int(2, 0), false) < 0, L + "겉 크기 밖의 칸에는 놓이지 않는다");
+            Check(TileFactory.AddSocket(room, hatch, TileEdge.South, 0) < 0, L + "바닥·천장 소켓 종류는 벽에 놓이지 않는다");
+            room = Reload(room, roomPath);
+            Check(room.Sockets.Length == wallSockets + 1, L + "거절된 뒤에 소켓 수가 그대로다");
+
+            TileFactory.AddVerticalSocket(room, hatch, new Vector2Int(1, 1), true);
+            room = Reload(room, roomPath);
+            int c = IndexOf(room, "Socket_C1_1");
+            Check(c >= 0, L + "칸 (1, 1)의 천장에 소켓을 더하면 이름이 Socket_C1_1 이다");
+            if (c < 0) return;
+            Transform ct = room.Sockets[c].transform;
+            Check(Near(room.transform.InverseTransformPoint(ct.position), new Vector3(cell * 1.5f, levelHeight, cell * 1.5f)) && Vector3.Dot(ct.forward, Vector3.up) > 0.999f,
+                L + "천장 소켓은 조각의 맨 위 높이(층 수 × 층 높이)에서 위를 본다");
+            ExpectClean(room, L + "바닥과 천장에 소켓을 둔 기본 구역의 방");
+            Check(TileFactory.TryReadVertical(room, room.Sockets[c], s, out Vector2Int readCell, out bool readUp, out int readPlane) && readCell == new Vector2Int(1, 1) && readUp && readPlane == 1,
+                L + "놓인 자리를 다시 읽으면 칸과 면이 같다");
+
+            Transform geometry = room.transform.Find(TileFactory.GeometryName);
+            Check(CountNamed(geometry, "Floor") == 1 && CountNamed(geometry, TileFactory.CeilingName) == 1, L + "소켓을 놓기만 해서는 바닥과 천장의 판이 그대로다 (한 장씩)");
+
+            // 층 수를 바꾸면 천장 소켓이 맨 위로 따라간다 (벽을 다시 만들면서 판에 구멍도 낸다)
+            bool raised = TileFactory.SetLevels(room, 2, out string levelError);
+            room = Reload(room, roomPath);
+            c = IndexOf(room, "Socket_C1_1");
+            Check(raised && c >= 0 && Mathf.Abs(room.transform.InverseTransformPoint(room.Sockets[c].transform.position).y - levelHeight * 2f) < 0.01f,
+                L + "층 수를 2로 올리면 천장 소켓이 맨 위로 따라간다" + (raised ? "" : " (" + levelError + ")"));
+            bool lowered = TileFactory.SetLevels(room, 1, out levelError);
+            room = Reload(room, roomPath);
+            c = IndexOf(room, "Socket_C1_1");
+            Check(lowered && c >= 0 && Mathf.Abs(room.transform.InverseTransformPoint(room.Sockets[c].transform.position).y - levelHeight) < 0.01f,
+                L + "층 수를 1로 내리면 천장 소켓도 내려온다" + (lowered ? "" : " (" + levelError + ")"));
+
+            // 옮기기
+            f = IndexOf(room, "Socket_F0_0");
+            bool moved = TileFactory.MoveVerticalSocket(room, f, new Vector2Int(1, 0), false);
+            room = Reload(room, roomPath);
+            f = IndexOf(room, "Socket_F1_0");
+            Check(moved && f >= 0 && Near(room.transform.InverseTransformPoint(room.Sockets[f].transform.position), new Vector3(cell * 1.5f, 0f, cell * 0.5f)),
+                L + "바닥 소켓을 칸 (1, 0)으로 옮기면 자리와 이름이 따라 바뀐다");
+            TileFactory.AddVerticalSocket(room, hatch, new Vector2Int(0, 1), false);
+            room = Reload(room, roomPath);
+            int extra = IndexOf(room, "Socket_F0_1");
+            Check(extra >= 0 && !TileFactory.MoveVerticalSocket(room, extra, new Vector2Int(1, 0), false), L + "다른 바닥 소켓이 있는 칸으로는 옮겨지지 않는다");
+            room = Reload(room, roomPath);
+            extra = IndexOf(room, "Socket_F0_1");
+            Check(extra >= 0 && TileFactory.MoveVerticalSocket(room, extra, new Vector2Int(1, 0), true), L + "같은 칸이라도 천장은 비어 있으면 옮겨진다 (바닥에서 천장으로)");
+            room = Reload(room, roomPath);
+            extra = IndexOf(room, "Socket_C1_0");
+            Check(extra >= 0 && Vector3.Dot(room.Sockets[extra].transform.forward, Vector3.up) > 0.999f, L + "천장으로 옮긴 소켓은 위를 보고 이름이 Socket_C1_0 이 된다");
+            if (extra >= 0) TileFactory.RemoveSocket(room, extra);
+            room = Reload(room, roomPath);
+
+            // 판에 구멍 내기: "벽 다시 만들기"
+            geometry = room.transform.Find(TileFactory.GeometryName);
+            Check(!SlabCovers(geometry, "Floor", cell * 0.5f, cell * 0.5f) && SlabCovers(geometry, "Floor", cell * 1.5f, cell * 0.5f),
+                L + "소켓을 옮기기만 해서는 구멍이 옛 자리에 남는다 (층 수를 바꿀 때 벽과 함께 뚫린 것)");
+            Check(TileFactory.RebuildWalls(room), L + "\"벽 다시 만들기\"가 된다");
+            room = Reload(room, roomPath);
+            geometry = room.transform.Find(TileFactory.GeometryName);
+            Check(CountNamed(geometry, "Floor") == 6 && !SlabCovers(geometry, "Floor", cell * 1.5f, cell * 0.5f) && SlabCovers(geometry, "Floor", cell * 0.5f, cell * 0.5f),
+                L + $"바닥의 판이 소켓 자리만 뚫린다 (판 {CountNamed(geometry, "Floor")}장)");
+            Check(CountNamed(geometry, TileFactory.CeilingName) == 6 && !SlabCovers(geometry, TileFactory.CeilingName, cell * 1.5f, cell * 1.5f) && SlabCovers(geometry, TileFactory.CeilingName, cell * 0.5f, cell * 1.5f),
+                L + $"천장의 판이 소켓 자리만 뚫린다 (판 {CountNamed(geometry, TileFactory.CeilingName)}장)");
+            Check(SlabCovers(geometry, "Floor", cell * 1.5f + hole * 0.5f + 0.1f, cell * 0.5f) && !SlabCovers(geometry, "Floor", cell * 1.5f + hole * 0.5f - 0.1f, cell * 0.5f),
+                L + "구멍의 크기가 소켓의 한 변과 같다");
+            ExpectClean(room, L + "구멍을 낸 방");
+            // 소켓을 지우고 다시 만들면 한 장으로 돌아온다
+            c = IndexOf(room, "Socket_C1_1");
+            TileFactory.RemoveSocket(room, c);
+            room = Reload(room, roomPath);
+            TileFactory.RebuildWalls(room);
+            room = Reload(room, roomPath);
+            geometry = room.transform.Find(TileFactory.GeometryName);
+            Check(CountNamed(geometry, TileFactory.CeilingName) == 1 && CountNamed(geometry, "Floor") == 6, L + "천장 소켓을 지우고 벽을 다시 만들면 천장은 한 장으로 돌아오고 바닥의 구멍은 남는다");
+            TileFactory.AddVerticalSocket(room, hatch, new Vector2Int(1, 1), true);
+            room = Reload(room, roomPath);
+            TileFactory.RebuildWalls(room);
+            room = Reload(room, roomPath);
+
+            // 검사가 잡는 것
+            DungeonTile themeRoom = MakePlain(down, TileKind.Room, new Vector2Int(2, 2), wide, false);
+            if (themeRoom == null) return;
+            string themeRoomPath = AssetDatabase.GetAssetPath(themeRoom);
+            TileFactory.AddVerticalSocket(themeRoom, hatch, new Vector2Int(0, 0), false);
+            themeRoom = Reload(themeRoom, themeRoomPath);
+            ExpectIssue(themeRoom, IssueLevel.Warning, "이어질 곳이 없습니다", L + "기본 구역이 아닌 구역의 방에 둔 바닥 연결 소켓은 이어질 곳이 없다고 알린다");
+            int stray = IndexOf(themeRoom, "Socket_F0_0");
+            TileFactory.EditTile(themeRoom, (t, undo) =>
+            {
+                t.Sockets[stray].transform.localRotation = Quaternion.identity; // 옆을 보게 눕힌다
+                return true;
+            });
+            themeRoom = Reload(themeRoom, themeRoomPath);
+            ExpectError(themeRoom, "똑바로", L + "아래나 위를 똑바로 보지 않는 바닥·천장 소켓은 오류다");
+            int snapped = TileFactory.SnapSockets(themeRoom);
+            themeRoom = Reload(themeRoom, themeRoomPath);
+            Check(snapped > 0 && !TileValidator.Validate(themeRoom).Exists(i => i.level == IssueLevel.Error), L + "\"소켓 자리 맞추기\"가 바닥·천장 소켓을 다시 똑바로 놓는다");
+            stray = IndexOf(themeRoom, "Socket_F0_0");
+            if (stray >= 0) TileFactory.RemoveSocket(themeRoom, stray);
+            themeRoom = Reload(themeRoom, themeRoomPath);
+            ExpectClean(themeRoom, L + "바닥 소켓을 지운 방");
+
+            // 겉 크기를 줄이면 밖에 남은 바닥·천장 소켓을 센다
+            DungeonTile shrink = TileFactory.Create(new TileCreateOptions
+            {
+                zone = baseZone, kind = TileKind.Room, footprint = new Vector2Int(2, 2), ceiling = false,
+                sockets = new List<SocketSlot> { new SocketSlot(TileEdge.South, 0, 0, door) },
+            });
+            if (shrink != null)
+            {
+                string shrinkPath = AssetDatabase.GetAssetPath(shrink);
+                TileFactory.AddVerticalSocket(shrink, hatch, new Vector2Int(1, 1), false);
+                shrink = Reload(shrink, shrinkPath);
+                ResizeResult resized = TileFactory.SetFootprint(shrink, new Vector2Int(1, 1));
+                shrink = Reload(shrink, AssetDatabase.GetAssetPath(shrink));
+                Check(resized.changed && resized.strandedSockets == 1, L + $"겉 크기를 줄이면 밖에 남은 바닥 소켓을 센다 ({resized.strandedSockets}개)");
+                if (shrink != null)
+                {
+                    ExpectError(shrink, "겉 크기 밖", L + "겉 크기 밖에 남은 바닥 소켓은 오류다");
+                    DungeonGenProject.DeleteTile(shrink);
+                }
+            }
+
+            // 던전의 조각들. 기본 구역: 위의 방(바닥과 천장에 해치)과 보통 조각들. "구역 입구" 조각은 없다
+            Make(baseZone, TileKind.Start, new Vector2Int(2, 2), door, null, false);
+            Make(baseZone, TileKind.Room, new Vector2Int(1, 1), door, null, false);
+            Make(baseZone, TileKind.Room, new Vector2Int(2, 2), door, null, false);
+            Make(baseZone, TileKind.Corridor, new Vector2Int(1, 2), door, null, false);
+            Make(baseZone, TileKind.Corridor, new Vector2Int(1, 1), door, null, false);
+            Make(baseZone, TileKind.DeadEnd, new Vector2Int(1, 1), door, null, false);
+
+            // 아래 구역: 떨어지는 중개 방(옆의 문 소켓으로 기본 구역에, 바닥의 출입 소켓으로 구역에)과 천장에 출입 소켓을 둔 입구 조각
+            DungeonTile dropRoom = MakePlain(down, TileKind.Antechamber, new Vector2Int(1, 1), door, false);
+            DungeonTile dropEntry = MakePlain(down, TileKind.ZoneEntrance, new Vector2Int(2, 2), wide, true);
+            if (dropRoom == null || dropEntry == null) return;
+            string dropRoomPath = AssetDatabase.GetAssetPath(dropRoom), dropRoomName = dropRoom.name;
+            string dropEntryPath = AssetDatabase.GetAssetPath(dropEntry), dropEntryName = dropEntry.name;
+            TileFactory.AddVerticalSocket(dropRoom, drop, new Vector2Int(0, 0), false);
+            dropRoom = Reload(dropRoom, dropRoomPath);
+            TileFactory.RebuildWalls(dropRoom);
+            dropRoom = Reload(dropRoom, dropRoomPath);
+            TileFactory.AddVerticalSocket(dropEntry, drop, new Vector2Int(0, 0), true);
+            dropEntry = Reload(dropEntry, dropEntryPath);
+            TileFactory.RebuildWalls(dropEntry);
+            dropEntry = Reload(dropEntry, dropEntryPath);
+            ExpectClean(dropRoom, L + "떨어지는 중개 방 (바닥에 구역 그룹의 출입 소켓)");
+            ExpectClean(dropEntry, L + "천장에 출입 소켓을 둔 구역 입구");
+            Make(down, TileKind.Corridor, new Vector2Int(1, 1), wide, null, false);
+            Make(down, TileKind.DeadEnd, new Vector2Int(1, 1), wide, null, false);
+            down.tileCountMin = 4;
+            down.tileCountMax = 6;
+
+            // 위 구역: 솟아오르는 중개 방(천장의 출입 소켓)과 바닥에 출입 소켓을 둔 입구 조각
+            DungeonTile riseRoom = MakePlain(up, TileKind.Antechamber, new Vector2Int(1, 1), door, true);
+            DungeonTile riseEntry = MakePlain(up, TileKind.ZoneEntrance, new Vector2Int(2, 2), wide, false);
+            if (riseRoom == null || riseEntry == null) return;
+            string riseRoomPath = AssetDatabase.GetAssetPath(riseRoom), riseRoomName = riseRoom.name;
+            string riseEntryPath = AssetDatabase.GetAssetPath(riseEntry), riseEntryName = riseEntry.name;
+            TileFactory.AddVerticalSocket(riseRoom, rise, new Vector2Int(0, 0), true);
+            riseRoom = Reload(riseRoom, riseRoomPath);
+            TileFactory.RebuildWalls(riseRoom);
+            riseRoom = Reload(riseRoom, riseRoomPath);
+            TileFactory.AddVerticalSocket(riseEntry, rise, new Vector2Int(1, 1), false);
+            riseEntry = Reload(riseEntry, riseEntryPath);
+            TileFactory.RebuildWalls(riseEntry);
+            riseEntry = Reload(riseEntry, riseEntryPath);
+            ExpectClean(riseRoom, L + "솟아오르는 중개 방 (천장에 구역 그룹의 출입 소켓)");
+            ExpectClean(riseEntry, L + "바닥에 출입 소켓을 둔 구역 입구");
+            Make(up, TileKind.Room, new Vector2Int(2, 2), wide, null, false);
+            Make(up, TileKind.Corridor, new Vector2Int(1, 1), wide, null, false);
+            Make(up, TileKind.DeadEnd, new Vector2Int(1, 1), wide, null, false);
+            up.tileCountMin = 4;
+            up.tileCountMax = 6;
+            dungeon.levelMin = -1;
+            dungeon.levelMax = 1;
+            EditorUtility.SetDirty(down);
+            EditorUtility.SetDirty(up);
+            EditorUtility.SetDirty(dungeon);
+            AssetDatabase.SaveAssets();
+
+            ExpectNoProblems(TileValidator.ValidateZone(dungeon, baseZone), L + "기본 구역 검사");
+            ExpectNoProblems(TileValidator.ValidateZone(dungeon, down), L + "아래 구역 검사");
+            ExpectNoProblems(TileValidator.ValidateZone(dungeon, up), L + "위 구역 검사");
+            ExpectNoProblems(TileValidator.ValidateDungeon(dungeon), L + "던전 검사");
+
+            // 에셋의 값이 배치 계산으로 넘어가는지
+            DungeonLayoutSource source = DungeonLayoutSource.Build(dungeon, s);
+            Check(source.notes.Count == 0, L + "조각을 전부 읽는다" + (source.notes.Count > 0 ? " (" + source.notes[0] + ")" : ""));
+            Check(source.spec.useVerticalSockets, L + "던전 설정의 \"바닥·천장 소켓\"이 계산에 넘어간다 (기본으로 켜짐)");
+            int units = source.UnitsPerCell;
+            TileSpec dropSpec = SpecOf(source, dropRoomName), entrySpec = SpecOf(source, dropEntryName), riseSpec = SpecOf(source, riseRoomName), roomSpec = SpecOf(source, roomName);
+            SocketSpec dropFloor = dropSpec != null ? dropSpec.sockets.Find(k => k.IsVertical) : null;
+            Check(dropFloor != null && dropFloor.dy == -1 && dropFloor.level == 0 && dropFloor.entrance && !dropFloor.baseSide && !dropFloor.oneWay
+                  && dropFloor.hx == units / 2 && dropFloor.hz == units / 2 && dropSpec.sockets.FindAll(k => k.baseSide && !k.IsVertical).Count == 3,
+                L + "중개 방의 바닥 출입 소켓은 구역 쪽으로(아래를 보고, 면 0), 벽의 문 소켓 셋은 기본 구역 쪽으로 넘어간다");
+            SocketSpec entryCeiling = entrySpec != null ? entrySpec.sockets.Find(k => k.IsVertical) : null;
+            Check(entryCeiling != null && entryCeiling.dy == 1 && entryCeiling.level == 1 && entryCeiling.entrance && dropFloor != null && entryCeiling.typeId == dropFloor.typeId,
+                L + "입구 조각의 천장 출입 소켓은 위를 보고 면 1로, 중개 방의 것과 같은 종류로 넘어간다");
+            SocketSpec riseCeiling = riseSpec != null ? riseSpec.sockets.Find(k => k.IsVertical) : null;
+            Check(riseCeiling != null && riseCeiling.dy == 1 && riseCeiling.level == 1 && riseCeiling.entrance, L + "솟아오르는 중개 방의 천장 출입 소켓이 넘어간다");
+            Check(roomSpec != null && roomSpec.sockets.FindAll(k => k.IsVertical && !k.entrance).Count == 2
+                  && roomSpec.sockets.Exists(k => k.IsVertical && k.dy == -1 && k.level == 0 && k.hx == units + units / 2 && k.hz == units / 2)
+                  && roomSpec.sockets.Exists(k => k.IsVertical && k.dy == 1 && k.level == 1 && k.hx == units + units / 2 && k.hz == units + units / 2),
+                L + "기본 구역 방의 해치 둘(바닥과 천장)이 칸의 가운데 눈금으로 넘어간다");
+
+            // 여러 시드: 아래 구역은 아래층에, 위 구역은 위층에 놓이고 위아래 연결이 중개 방과 입구 조각 사이에 생긴다
+            int downId = source.zones.IndexOf(down), upId = source.zones.IndexOf(up);
+            int ok = 0, below = 0, above = 0, linked = 0, sceneSeed = 0;
+            string firstProblem = "";
+            for (int seed = 1; seed <= 20; seed++)
+            {
+                LayoutResult r = LayoutGenerator.Generate(source.spec, seed);
+                if (!r.Ok)
+                {
+                    if (firstProblem.Length == 0) firstProblem = $" (시드 {seed}: {(r.problems.Count > 0 ? r.problems[0] : "조각 없음")})";
+                    continue;
+                }
+                ok++;
+                bool lower = false, upper = false, wrong = false;
+                foreach (PlacedTile t in r.tiles)
+                {
+                    if (t.spec.kind == LayoutTileKind.Antechamber) { if (t.level != 0) wrong = true; continue; }
+                    if (t.zoneId == downId) { if (t.level == -1) lower = true; else wrong = true; }
+                    if (t.zoneId == upId) { if (t.level == 1) upper = true; else wrong = true; }
+                }
+                if (lower && !wrong) below++;
+                if (upper && !wrong) above++;
+                int vertical = 0, rooms = 0;
+                foreach (LayoutConnection link in r.connections)
+                    if (link.vertical && !link.oneWay && r.tiles[link.upperTile].level == r.tiles[link.upperTile == link.tileA ? link.tileB : link.tileA].level + 1) vertical++;
+                foreach (PlacedTile t in r.tiles)
+                    if (t.spec.kind == LayoutTileKind.Antechamber) rooms++;
+                if (vertical == rooms && rooms >= 2) linked++;
+                if (sceneSeed == 0 && lower && upper && !wrong && CountTile(r, roomName) > 0) sceneSeed = seed;
+            }
+            Check(ok == 20, L + $"시드 20개가 모두 규칙을 지킨 배치가 된다 ({ok}개)" + firstProblem);
+            Check(below == ok && ok > 0, L + $"떨어지는 구역은 기본 구역의 아래층에 놓인다 ({below}/{ok})");
+            Check(above == ok && ok > 0, L + $"솟아오르는 구역은 기본 구역의 위층에 놓인다 ({above}/{ok})");
+            Check(linked == ok && ok > 0, L + $"중개 방마다 입구 조각과 위아래로 이어진다 ({linked}/{ok})");
+
+            // 씬에 놓기: 위아래로 이어진 소켓도 같은 자리에서 마주 보고, 이어지지 않은 해치는 판으로 막힌다
+            if (sceneSeed > 0)
+            {
+                float ceilingDrop = s.CeilingDrop + s.floorThickness;
+                SceneTests(dungeon, tempAssets, "바닥·천장 소켓 씬: ", new[] { "VtBase_", "VtDown_", "VtUp_" }, sceneSeed, (root, result) =>
+                {
+                    int verticalLinks = 0, apartLevels = 0;
+                    foreach (LayoutConnection link in result.connections)
+                    {
+                        if (!link.vertical) continue;
+                        verticalLinks++;
+                        Transform a = SocketOf(root, result, link.tileA, link.socketA).transform, b = SocketOf(root, result, link.tileB, link.socketB).transform;
+                        if (Mathf.Abs(Mathf.Abs(Vector3.Dot(a.forward, Vector3.up)) - 1f) > 0.001f || Mathf.Abs(a.position.y - b.position.y) > 0.01f) apartLevels++;
+                    }
+                    Check(verticalLinks >= 2 && apartLevels == 0, "바닥·천장 소켓 씬: " + $"위아래로 이어진 소켓 {verticalLinks}쌍이 같은 높이에서 위아래를 본다");
+                    int floorPlugs = 0, ceilingPlugs = 0, misplaced = 0, lowTiles = 0, highTiles = 0;
+                    foreach (PlacedTile t in result.tiles)
+                    {
+                        float y = root.transform.GetChild(t.index).position.y;
+                        if (Mathf.Abs(y + levelHeight) < 0.01f) lowTiles++;
+                        if (Mathf.Abs(y - levelHeight) < 0.01f) highTiles++;
+                        for (int k = 0; k < t.spec.sockets.Count; k++)
+                        {
+                            if (!t.spec.sockets[k].IsVertical || t.linkTile[k] >= 0) continue;
+                            Transform socket = SocketOf(root, result, t.index, k).transform;
+                            foreach (Transform child in socket)
+                            {
+                                if (!child.name.StartsWith("Blocker ")) continue;
+                                bool ceiling = socket.forward.y > 0.5f;
+                                if (ceiling) ceilingPlugs++; else floorPlugs++;
+                                if (Mathf.Abs(child.localPosition.z + (ceiling ? ceilingDrop : 0f)) > 0.001f || child.Find("Floor") == null) misplaced++;
+                            }
+                        }
+                    }
+                    Check(lowTiles > 0 && highTiles > 0, "바닥·천장 소켓 씬: " + $"아래층({lowTiles}개)과 위층({highTiles}개)의 조각이 층 높이만큼 내려가고 올라가 놓인다");
+                    Check(floorPlugs > 0 && ceilingPlugs > 0 && misplaced == 0,
+                        "바닥·천장 소켓 씬: " + $"이어지지 않은 바닥 소켓 {floorPlugs}곳과 천장 소켓 {ceilingPlugs}곳이 판으로 막히고, 천장의 판은 천장 높이로 내려 놓인다");
+                });
+            }
+            else Fail(L + "씬에 놓아 볼 시드를 찾지 못했다 (아래층과 위층이 모두 놓이고 해치를 둔 방이 나온 배치가 없다)");
+
+            // 한 방향("내려가기만"): 검사가 알리고, 배치에는 돌아올 길이 없다는 문제가 적힌다
+            dropRoom = Reload(dropRoom, dropRoomPath);
+            int dropIndex = IndexOf(dropRoom, "Socket_F0_0");
+            bool set = dropIndex >= 0 && TileFactory.SetSocketValues(dropRoom, dropIndex, "내려가기만", (t, socket) => socket.oneWay = true);
+            dropRoom = Reload(dropRoom, dropRoomPath);
+            Check(set && dropRoom.Sockets[dropIndex].oneWay, L + "소켓에 \"내려가기만\"을 켠다");
+            Check(TileValidator.ValidateZone(dungeon, down).Exists(i => i.level == IssueLevel.Warning && i.message.Contains("내려가기만")),
+                L + "중개 방이 모두 \"내려가기만\"으로만 이어지는 구역은 구역 검사가 알린다");
+            source = DungeonLayoutSource.Build(dungeon, s);
+            dropSpec = SpecOf(source, dropRoomName);
+            Check(dropSpec != null && dropSpec.sockets.Exists(k => k.IsVertical && k.oneWay), L + "\"내려가기만\"이 계산에 넘어간다");
+            int noWayBack = 0;
+            for (int seed = 1; seed <= 5; seed++)
+            {
+                LayoutResult r = LayoutGenerator.Generate(source.spec, seed);
+                if (!r.Ok && r.problems.Exists(t => t.Contains("돌아올 길"))) noWayBack++;
+            }
+            Check(noWayBack == 5, L + $"한 방향으로만 들어가는 구역이 있으면 돌아올 길이 없다고 알린다 ({noWayBack}/5)");
+
+            // 던전 설정에서 끄면 위아래로 이어지지 않는다
+            TileFactory.SetSocketValues(dropRoom, dropIndex, "내려가기만", (t, socket) => socket.oneWay = false);
+            dungeon.useVerticalSockets = false;
+            EditorUtility.SetDirty(dungeon);
+            source = DungeonLayoutSource.Build(dungeon, s);
+            LayoutResult flat = LayoutGenerator.Generate(source.spec, 1);
+            Check(!source.spec.useVerticalSockets && !flat.connections.Exists(k => k.vertical), L + "던전 설정에서 \"바닥·천장 소켓\"을 끄면 위아래로 이어지지 않는다");
+            Check(TileValidator.ValidateDungeon(dungeon).Exists(i => i.message.Contains("바닥·천장 소켓")), L + "끈 던전에 바닥·천장 소켓을 가진 조각이 있으면 던전 검사가 알린다");
             DungeonGenProject.DeleteDungeon(dungeon);
         }
 
@@ -1796,13 +2207,13 @@ namespace DungeonProto.DungeonGen.EditorTools
 
         static void Cleanup(string tempAssets)
         {
-            foreach (string code in new[] { TempCode, OffCenterCode, DeleteCode, PullCode, Stage2Code, AnteCode })
+            foreach (string code in new[] { TempCode, OffCenterCode, DeleteCode, PullCode, Stage2Code, AnteCode, VertCode })
             {
                 string dungeonFolder = DungeonGenProject.DungeonsFolder + "/" + code;
                 if (AssetDatabase.IsValidFolder(dungeonFolder)) AssetDatabase.DeleteAsset(dungeonFolder);
             }
             if (AssetDatabase.IsValidFolder(tempAssets)) AssetDatabase.DeleteAsset(tempAssets);
-            foreach (string socketCode in new[] { TempSocketCode, GroupSocketCode, DualSocketCode, Stage2DualCode })
+            foreach (string socketCode in new[] { TempSocketCode, GroupSocketCode, DualSocketCode, Stage2DualCode, HatchSocketCode })
             {
                 foreach (string file in new[] { "Socket_" + socketCode + ".prefab", "Socket_" + socketCode + "_Mat.mat", "Blocker_" + socketCode + ".prefab", socketCode + ".asset" })
                 {
@@ -2760,6 +3171,29 @@ namespace DungeonProto.DungeonGen.EditorTools
             return d;
         }
 
+        /// <summary>
+        /// 솟아오르는 중개 방: 옆으로 기본 구역에 붙고, 천장의 출입 소켓으로 바로 위의 입구 조각(바닥의 출입 소켓)과 이어진다.
+        /// 테마 구역은 기본 구역의 위층(+1)에 놓인다.
+        /// </summary>
+        static DungeonSpec RiseSpec(out ZoneSpec bz, out ZoneSpec theme)
+        {
+            var d = AnteSpec(out bz, out theme, out _, false);
+            d.levelMax = 1;
+            theme.tiles.Remove(Find(d, "T_Ante"));
+            var room = new TileSpec { id = 940, name = "T_AnteRise", zoneId = theme.id, kind = LayoutTileKind.Antechamber };
+            theme.tiles.Add(room);
+            B.Add(room, 1, 0, 0, -1, 0, B.Door, false).baseSide = true;
+            B.Add(room, 0, 1, -1, 0, 0, B.Door, false).baseSide = true;
+            B.Add(room, 2, 1, 1, 0, 0, B.Door, false).baseSide = true;
+            B.Vert(room, 0, 0, 1, 1, B.EntV, true);
+            var entry = new TileSpec { id = 941, name = "T_EntFloor", zoneId = theme.id, kind = LayoutTileKind.ZoneEntrance, width = 2, depth = 2 };
+            theme.tiles.Add(entry);
+            B.Vert(entry, 1, 1, -1, 0, B.EntV, true);
+            for (int x = 0; x < 2; x++) { B.Add(entry, 2 * x + 1, 0, 0, -1, 0, B.Wide, false); B.Add(entry, 2 * x + 1, 4, 0, 1, 0, B.Wide, false); }
+            for (int y = 0; y < 2; y++) { B.Add(entry, 0, 2 * y + 1, -1, 0, 0, B.Wide, false); B.Add(entry, 4, 2 * y + 1, 1, 0, 0, B.Wide, false); }
+            return d;
+        }
+
         /// <summary>기본 구역 방의 바닥에 연결 소켓(해치)을 두고, 그 아래에 붙는 중개 방(천장의 기본 구역 쪽 소켓)을 구역에 준다.</summary>
         static TileSpec UnderAnte(DungeonSpec d, ZoneSpec zone, string name, int id)
         {
@@ -2904,6 +3338,57 @@ namespace DungeonProto.DungeonGen.EditorTools
             Note($"   지하 방이 놓인 시드 {cellars}/{st.n}");
             Check(st.ok >= st.n * 99 / 100 && cellars == 0 && !st.results.Any(r => r.connections.Any(c => c.vertical)),
                 "바닥·천장 소켓: 같은 구역의 조각끼리는 위아래로 이어지지 않는다 (중개 방만 자기 구역과 겹친다)");
+
+            // 7. 솟아오르는 중개 방: 구역이 기본 구역의 위층에 놓이고, 입구 조각은 중개 방의 바로 위에 있다
+            d = RiseSpec(out bz, out theme);
+            st = Report("솟아오르는 중개 방", d);
+            bool above = true, over = true;
+            foreach (var r in st.results.Where(r => r.Ok))
+            {
+                if (!r.tiles.Any(t => t.zoneId == theme.id && t.spec.kind != LayoutTileKind.Antechamber)) above = false;
+                foreach (var t in r.tiles.Where(t => t.zoneId == theme.id))
+                    if (t.level != (t.spec.kind == LayoutTileKind.Antechamber ? 0 : 1)) above = false;
+                foreach (var c in r.connections.Where(c => c.vertical))
+                {
+                    var a = r.tiles[c.tileA]; var b = r.tiles[c.tileB];
+                    var room = a.spec.kind == LayoutTileKind.Antechamber ? a : b;
+                    var entry = room == a ? b : a;
+                    if (room.spec.name != "T_AnteRise" || entry.spec.name != "T_EntFloor" || !Covers(entry, room)
+                        || entry.level != room.level + 1 || c.upperTile != entry.index) over = false;
+                }
+                if (r.connections.Count(c => c.vertical) != r.tiles.Count(t => t.spec.name == "T_AnteRise")) over = false;
+            }
+            Check(st.ok >= st.n * 99 / 100, "바닥·천장 소켓: 솟아오르는 중개 방으로 시드의 99% 이상이 규칙을 지킨다");
+            Check(above, "바닥·천장 소켓: 솟아오르는 중개 방의 구역은 모두 기본 구역의 위층에 놓인다");
+            Check(over, "바닥·천장 소켓: 입구 조각은 중개 방의 바로 위 칸에서 위아래로 이어지고, 위 조각으로 적힌다");
+
+            // 8. 떨어지는 구역과 솟아오르는 구역을 함께: 한 구역은 아래층에, 다른 구역은 위층에 놓인다
+            d = DropSpec(out bz, out theme, false);
+            d.levelMax = 1;
+            var high = B.Zone(d, "위", LayoutZoneType.Theme);
+            B.Tile(high, "위_Room", LayoutTileKind.Room, 2, 2, B.Wide);
+            B.Tile(high, "위_Dead", LayoutTileKind.DeadEnd, 1, 1, B.Wide);
+            high.tileCountMin = 3; high.tileCountMax = 4;
+            var highRoom = new TileSpec { id = 950, name = "위_AnteRise", zoneId = high.id, kind = LayoutTileKind.Antechamber };
+            high.tiles.Add(highRoom);
+            B.Add(highRoom, 1, 0, 0, -1, 0, B.Door, false).baseSide = true;
+            B.Add(highRoom, 0, 1, -1, 0, 0, B.Door, false).baseSide = true;
+            B.Add(highRoom, 2, 1, 1, 0, 0, B.Door, false).baseSide = true;
+            B.Vert(highRoom, 0, 0, 1, 1, B.EntV, true);
+            var highEntry = new TileSpec { id = 951, name = "위_EntFloor", zoneId = high.id, kind = LayoutTileKind.ZoneEntrance, width = 2, depth = 2 };
+            high.tiles.Add(highEntry);
+            B.Vert(highEntry, 1, 1, -1, 0, B.EntV, true);
+            for (int x = 0; x < 2; x++) { B.Add(highEntry, 2 * x + 1, 0, 0, -1, 0, B.Wide, false); B.Add(highEntry, 2 * x + 1, 4, 0, 1, 0, B.Wide, false); }
+            for (int y = 0; y < 2; y++) { B.Add(highEntry, 0, 2 * y + 1, -1, 0, 0, B.Wide, false); B.Add(highEntry, 4, 2 * y + 1, 1, 0, 0, B.Wide, false); }
+            st = Report("떨어지는 구역과 솟아오르는 구역", d);
+            bool split = true;
+            foreach (var r in st.results.Where(r => r.Ok))
+            {
+                if (!r.tiles.Any(t => t.zoneId == theme.id && t.level == -1) || !r.tiles.Any(t => t.zoneId == high.id && t.level == 1)) split = false;
+                foreach (var t in r.tiles.Where(t => t.spec.kind != LayoutTileKind.Antechamber))
+                    if ((t.zoneId == theme.id && t.level != -1) || (t.zoneId == high.id && t.level != 1)) split = false;
+            }
+            Check(st.ok >= st.n * 99 / 100 && split, "바닥·천장 소켓: 떨어지는 구역은 아래층에, 솟아오르는 구역은 위층에 함께 놓인다");
         }
     }
 }

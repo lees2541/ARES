@@ -38,6 +38,8 @@ namespace DungeonProto.DungeonGen.EditorTools
             public float widthCells;
             public int level;
             public bool entrance, loop, blocked;
+            /// <summary>바닥·천장 소켓인지. 칸의 가운데에 눕힌 네모로 그린다 (층은 소켓이 놓인 면).</summary>
+            public bool vertical;
             /// <summary>이 소켓을 가진 조각의 번호 (배치의 조각 순서).</summary>
             public int tile;
         }
@@ -194,6 +196,7 @@ namespace DungeonProto.DungeonGen.EditorTools
             {
                 x = tile.socketX[s] / units, z = tile.socketZ[s] / units,
                 alongX = tile.socketDZ[s] != 0, widthCells = WidthOf(tile, s), level = tile.socketLevel[s], tile = tile.index,
+                vertical = tile.spec.sockets[s].IsVertical,
             };
 
             // 층을 잇는 조각: 이어진 소켓의 층이 서로 다른 조각
@@ -439,7 +442,7 @@ namespace DungeonProto.DungeonGen.EditorTools
             {
                 previewBlocked = EditorGUILayout.ToggleLeft(new GUIContent("막힌 소켓", "이어지지 않아 막음이 놓이는 소켓을 붉게 보여 줍니다."), previewBlocked, GUILayout.Width(140f));
                 using (new EditorGUI.DisabledScope(!preview3D))
-                    previewLinks = EditorGUILayout.ToggleLeft(new GUIContent("층을 잇는 길", "층 이동 조각과 층을 바꾸는 구역 입구를 흰 점선으로 보여 줍니다."), previewLinks);
+                    previewLinks = EditorGUILayout.ToggleLeft(new GUIContent("층을 잇는 길", "층 이동 조각, 층을 바꾸는 구역 입구, 바닥·천장 소켓으로 이어진 조각을 흰 점선으로 보여 줍니다."), previewLinks);
             }
             bool manyLevels = previewTopLevel > previewBottomLevel;
             using (new EditorGUI.DisabledScope(!preview3D || !manyLevels))
@@ -977,6 +980,12 @@ namespace DungeonProto.DungeonGen.EditorTools
                     float length = Mathf.Max(4f, door.widthCells * ppc);
                     float t = door.blocked ? Mathf.Max(2f, thick * 0.5f) : thick;
                     Rect bar = door.alongX ? new Rect(at.x - length * 0.5f, at.y - t * 0.5f, length, t) : new Rect(at.x - t * 0.5f, at.y - length * 0.5f, t, length);
+                    // 바닥·천장 소켓은 칸의 가운데에 네모로 (막힌 것은 작게)
+                    if (door.vertical)
+                    {
+                        float side = door.blocked ? Mathf.Max(4f, length * 0.4f) : Mathf.Max(6f, length * 0.7f);
+                        bar = new Rect(at.x - side * 0.5f, at.y - side * 0.5f, side, side);
+                    }
                     Color c = door.blocked ? BlockedColor : door.loop ? LoopColor : door.entrance ? EntranceColor : DoorColor;
                     if (!door.blocked) EditorGUI.DrawRect(new Rect(bar.x - 1f, bar.y - 1f, bar.width + 2f, bar.height + 2f), new Color(0f, 0f, 0f, 0.7f));
                     EditorGUI.DrawRect(bar, c);
@@ -1695,6 +1704,16 @@ namespace DungeonProto.DungeonGen.EditorTools
                         c.a = faint ? 0.18f : 0.95f;
                         float half = door.widthCells * 0.5f, y = LevelY(door.level);
                         float ax = door.alongX ? half : 0f, az = door.alongX ? 0f : half;
+                        if (door.vertical)
+                        {
+                            // 바닥·천장 소켓: 소켓이 놓인 면에 눕힌 네모 (막힌 것은 작게)
+                            float q = door.blocked ? half * 0.5f : half;
+                            Vector2 v0 = Screen3D(door.x - q, y, door.z - q), v1 = Screen3D(door.x + q, y, door.z - q);
+                            Vector2 v2 = Screen3D(door.x + q, y, door.z + q), v3 = Screen3D(door.x - q, y, door.z + q);
+                            Face3D(v0, v1, v2, v3, new Color(c.r, c.g, c.b, c.a * 0.85f));
+                            if (!faint) Loop3D(v0, v1, v2, v3, new Color(0f, 0f, 0f, 0.65f), 1f);
+                            continue;
+                        }
                         Vector2 p0 = Screen3D(door.x - ax, y, door.z - az), p1 = Screen3D(door.x + ax, y, door.z + az);
                         if (v3CosP < 0.15f)
                         {
