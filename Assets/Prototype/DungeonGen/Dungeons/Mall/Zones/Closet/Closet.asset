@@ -21,12 +21,45 @@ MonoBehaviour:
   edgeOnly: 0
   relatedZones: []
   maxTilesBetweenRelated: 6
+  apartZones: []
+  minTilesApart: 4
+  appearChance: 1
+  levelPlacement: 3
+  allowOverlap: 1
+  allowLevelChange: 1
+  minDistanceFromStart: 0
+  maxDistanceFromStart: 0
+  attachOrder: 0
   tileCountMin: 6
-  tileCountMax: 9
+  tileCountMax: 6
   branchCountMin: 1
   branchCountMax: 2
   branchDepthMin: 1
   branchDepthMax: 3
-  straightness: 0.5
+  straightness: 0
   loopChance: 0.7
-  tiles: []
+  tiles:
+  - tile: {fileID: 3520719180515419969, guid: d2006adff008074479e95c172de839a6, type: 3}
+    mainWeight: 1
+    branchWeight: 1
+  - tile: {fileID: 5378959659044264149, guid: 94c27189cd705624bbee423480f5618f, type: 3}
+    mainWeight: 1
+    branchWeight: 1
+  - tile: {fileID: 962661955629728933, guid: c00e55d2100d50a4bab0bd83d5f89719, type: 3}
+    mainWeight: 1
+    branchWeight: 1
+  - tile: {fileID: 7292506443795142515, guid: ec25847a4d1ab4d44bdbbd670793606a, type: 3}
+    mainWeight: 1
+    branchWeight: 1
+  - tile: {fileID: 3070707220804047394, guid: df996f34338e01846b5ac9ee3b3736c4, type: 3}
+    mainWeight: 1
+    branchWeight: 1
+  - tile: {fileID: 762551875080439479, guid: a48a962f9af29fe4cb9e744e65ead3bc, type: 3}
+    mainWeight: 1
+    branchWeight: 1
+  - tile: {fileID: 5286279726089114615, guid: 974fd2c7da7955649a421e2ba3352024, type: 3}
+    mainWeight: 1
+    branchWeight: 1
+  - tile: {fileID: 13133145505538237, guid: 0eafbe3ff323d9f40aee0737b9995f45, type: 3}
+    mainWeight: 1
+    branchWeight: 1
