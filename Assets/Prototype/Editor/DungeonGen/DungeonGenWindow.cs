@@ -152,10 +152,10 @@ namespace DungeonProto.DungeonGen.EditorTools
             Reload();
         }
 
-        void OnFocus() => Reload();
+        void OnFocus() { ZoneTileLinkRepair.Schedule(); Reload(); }
         void OnLostFocus() => CommitDescription();
         void OnDisable() => CommitDescription();
-        void OnProjectChange() { Reload(); Repaint(); }
+        void OnProjectChange() { ZoneTileLinkRepair.Schedule(); Reload(); Repaint(); }
         void OnSelectionChange() => Repaint();
 
         // ───────── 데이터 ─────────
