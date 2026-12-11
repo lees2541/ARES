@@ -4,6 +4,21 @@ using UnityEngine;
 namespace DungeonProto.DungeonGen
 {
     /// <summary>
+    /// 등장 풀: 구역 여럿을 묶고, 그 가운데 정한 수만큼만 던전에 등장시킨다.
+    /// 최소 1, 최대 1이면 묶은 구역 가운데 하나가 반드시 나온다. 어느 구역이 뽑히는지는 구역의 등장 확률이 무게다.
+    /// </summary>
+    [System.Serializable]
+    public class ZonePool
+    {
+        public string name = "풀";
+        public List<ZoneDefinition> zones = new List<ZoneDefinition>();
+        [Tooltip("이 풀에서 등장하는 구역 수의 최소")]
+        public int min = 1;
+        [Tooltip("이 풀에서 등장하는 구역 수의 최대")]
+        public int max = 1;
+    }
+
+    /// <summary>
     /// 던전 하나. 이 던전에 쓰는 구역과 생성 설정(주 경로, 층, 가지, 고리, 이음 통로, 맵 크기 한계)을 묶는다.
     /// 설정의 숫자는 아직 정해진 값이 아니다. 시험하며 맞추는 처음 값이다 (Docs/02_시스템/던전-생성기.md 의 "임시 가정").
     /// </summary>
@@ -29,6 +44,14 @@ namespace DungeonProto.DungeonGen
         [Tooltip("쓸 수 있는 층의 범위. 0이 시작 조각의 층. 둘이 같으면 층 이동 조각을 쓰지 않는다.")]
         public int levelMin = 0;
         public int levelMax = 0;
+        [Tooltip("기본 구역이 \"층 이동\" 조각으로 층을 바꾼다.")]
+        public bool useBaseLevelChange = true;
+        [Tooltip("출입 소켓과 안쪽 소켓이 다른 층에 있는 구역 입구(층을 바꾸는 구역 입구)를 쓴다. 구역이 기본 구역의 위나 아래에 놓일 수 있다.")]
+        public bool useLevelChangingEntrances = true;
+
+        [Header("등장 풀")]
+        [Tooltip("구역 여럿을 묶고 그 가운데 정한 수만큼만 등장시킨다. 풀에 넣지 않은 구역은 항상 나온다. 구역 하나는 풀 하나에만 넣는다.")]
+        public List<ZonePool> pools = new List<ZonePool>();
 
         [Header("기본 구역의 가지")]
         public int branchCountMin = 3;

@@ -89,6 +89,10 @@ namespace DungeonProto.DungeonGen
             // 반투명 상자는 조각을 만들 때만 본다
             Transform visual = socket.transform.Find(TileSocket.VisualName);
             if (visual != null) visual.gameObject.SetActive(false);
+
+            // 상태에 따라 켤 것: 이어졌을 때 켜는 물체와 막혔을 때 켜는 물체
+            SetActiveAll(socket.showWhenLinked, connected);
+            SetActiveAll(socket.showWhenBlocked, !connected);
             if (!socket.gameObject.activeInHierarchy) return;
 
             GameObject prefab = null;
@@ -99,6 +103,13 @@ namespace DungeonProto.DungeonGen
             piece.name = (connected ? "Frame " : "Blocker ") + prefab.name;
             piece.transform.localPosition = Vector3.zero;
             piece.transform.localRotation = Quaternion.identity;
+        }
+
+        static void SetActiveAll(List<GameObject> objects, bool active)
+        {
+            if (objects == null) return;
+            for (int i = 0; i < objects.Count; i++)
+                if (objects[i] != null && objects[i].activeSelf != active) objects[i].SetActive(active);
         }
 
         static void TintFloors(GameObject instance, Color zoneColor, MaterialPropertyBlock block)

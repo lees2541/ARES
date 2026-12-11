@@ -44,6 +44,8 @@ namespace DungeonProto.DungeonGen
             spec.maxBridgeCells = Mathf.Max(0, dungeon.maxBridgeCells);
             spec.maxExtentCells = Mathf.Max(4, dungeon.maxExtentCells);
             spec.maxAttempts = Mathf.Max(1, dungeon.maxAttempts);
+            spec.useBaseLevelChange = dungeon.useBaseLevelChange;
+            spec.useLevelChangingEntrances = dungeon.useLevelChangingEntrances;
 
             // 조각에 적힌 규격을 쓴다 (넘겨받은 것이 없을 때)
             for (int z = 0; z < dungeon.zones.Count && source.settings == null; z++)
@@ -57,6 +59,8 @@ namespace DungeonProto.DungeonGen
             spec.unitsPerCell = source.UnitsPerCell;
 
             var socketTypes = new List<SocketType>();
+            int oldFormatTotal = 0;
+            var oldFormatZones = new List<string>();
             for (int z = 0; z < dungeon.zones.Count; z++)
             {
                 ZoneDefinition zone = dungeon.zones[z];
@@ -78,9 +82,18 @@ namespace DungeonProto.DungeonGen
                     branchDepthMax = Mathf.Max(Mathf.Max(1, zone.branchDepthMin), zone.branchDepthMax),
                     straightness = Mathf.Clamp01(zone.straightness),
                     loopChance = Mathf.Clamp01(zone.loopChance),
+                    appearChance = Mathf.Max(0f, zone.appearChance),
+                    levelPlacement = (LayoutZoneLevels)(int)zone.levelPlacement,
+                    allowOverlap = zone.allowOverlap,
+                    allowLevelChange = zone.allowLevelChange,
+                    minDistance = Mathf.Max(0, zone.minDistanceFromStart),
+                    maxDistance = Mathf.Max(0, zone.maxDistanceFromStart),
+                    attachOrder = Mathf.Max(0, zone.attachOrder),
+                    minTilesApart = Mathf.Max(0, zone.minTilesApart),
                 };
                 source.zones.Add(zone);
                 spec.zones.Add(zoneSpec);
+                int oldFormat = 0;
 
                 for (int t = 0; t < zone.tiles.Count; t++)
                 {
@@ -100,11 +113,48 @@ namespace DungeonProto.DungeonGen
                         edgeOnly = tile.edgeOnly,
                         mainWeight = Mathf.Max(0f, entry.mainWeight),
                         branchWeight = Mathf.Max(0f, entry.branchWeight),
+                        levels = Mathf.Max(1, tile.levels),
+                        chance = Mathf.Max(0f, tile.chance),
+                        minCount = Mathf.Max(0, tile.minCount),
+                        maxCount = Mathf.Max(0, tile.maxCount),
+                        levelRule = (LayoutLevelRule)(int)tile.levelRule,
+                        needEmptyAbove = tile.needEmptyAbove,
+                        needEmptyBelow = tile.needEmptyBelow,
+                        minDistance = Mathf.Max(0, tile.minDistanceFromStart),
+                        maxDistance = Mathf.Max(0, tile.maxDistanceFromStart),
+                        noRepeatSelf = tile.noRepeatSelf,
+                        noRepeatTag = tile.noRepeatTag,
+                        minOpen = Mathf.Max(0, tile.minOpenSockets),
+                        maxOpen = Mathf.Max(0, tile.maxOpenSockets),
+                        minEntranceLinks = Mathf.Max(0, tile.minEntranceLinks),
+                        maxEntranceLinks = Mathf.Max(0, tile.maxEntranceLinks),
                     };
+                    if (tile.tags != null)
+                        for (int k = 0; k < tile.tags.Count; k++)
+                            if (!string.IsNullOrEmpty(tile.tags[k])) tileSpec.tags.Add(tile.tags[k]);
                     source.ReadSockets(tile, tileSpec, socketTypes);
+                    // 층 수는 가장 높은 소켓까지는 되어야 한다. 옛 형식의 조각은 층 수를 적지 않았으므로 소켓 높이로 어림한다
+                    int topSocket = 0;
+                    for (int k = 0; k < tileSpec.sockets.Count; k++) topSocket = Mathf.Max(topSocket, tileSpec.sockets[k].level);
+                    if (tileSpec.levels < topSocket + 1) tileSpec.levels = topSocket + 1;
+                    if (tile.IsOldFormat) oldFormat++;
                     source.tilePrefabs.Add(tile);
                     zoneSpec.tiles.Add(tileSpec);
                 }
+                if (oldFormat > 0)
+                {
+                    oldFormatTotal += oldFormat;
+                    oldFormatZones.Add($"{zone.Label} {oldFormat}개");
+                }
+            }
+            // 구역마다 한 줄씩 적으면 결과 칸이 알림으로 가득 찬다. 한 줄로 모은다
+            if (oldFormatTotal > 0)
+                source.notes.Add($"옛 형식의 조각이 {oldFormatTotal}개 있어 층 수를 소켓 높이로 어림했습니다 ({string.Join(", ", oldFormatZones)}). 구역의 조각 표 위 \"조각 형식 갱신\"을 누르세요.");
+
+            for (int i = 0; i < socketTypes.Count; i++)
+            {
+                SocketType type = socketTypes[i];
+                spec.socketTypes.Add(new SocketTypeSpec { id = i, name = type.Label, minLinks = Mathf.Max(0, type.minLinks), maxLinks = Mathf.Max(0, type.maxLinks) });
             }
 
             // 연관 구역은 구역 번호로 바꿔 적는다
@@ -116,6 +166,38 @@ namespace DungeonProto.DungeonGen
                 {
                     int other = source.zones.IndexOf(zone.relatedZones[r]);
                     if (other >= 0 && other != z && !spec.zones[z].related.Contains(other)) spec.zones[z].related.Add(other);
+                }
+            }
+            // 떨어뜨릴 구역도 구역 번호로 바꿔 적는다
+            for (int z = 0; z < source.zones.Count; z++)
+            {
+                ZoneDefinition zone = source.zones[z];
+                if (zone.apartZones == null) continue;
+                for (int r = 0; r < zone.apartZones.Count; r++)
+                {
+                    int other = source.zones.IndexOf(zone.apartZones[r]);
+                    if (other >= 0 && other != z && !spec.zones[z].apart.Contains(other)) spec.zones[z].apart.Add(other);
+                }
+            }
+            // 등장 풀
+            if (dungeon.pools != null)
+            {
+                for (int p = 0; p < dungeon.pools.Count; p++)
+                {
+                    ZonePool pool = dungeon.pools[p];
+                    if (pool == null || pool.zones == null) continue;
+                    var poolSpec = new PoolSpec
+                    {
+                        name = string.IsNullOrEmpty(pool.name) ? $"풀 {p + 1}" : pool.name,
+                        min = Mathf.Max(0, pool.min),
+                        max = Mathf.Max(Mathf.Max(0, pool.min), pool.max),
+                    };
+                    for (int i = 0; i < pool.zones.Count; i++)
+                    {
+                        int id = source.zones.IndexOf(pool.zones[i]);
+                        if (id >= 0 && !poolSpec.zones.Contains(id)) poolSpec.zones.Add(id);
+                    }
+                    if (poolSpec.zones.Count > 0) spec.pools.Add(poolSpec);
                 }
             }
             return source;
@@ -155,7 +237,8 @@ namespace DungeonProto.DungeonGen
                 tileSpec.sockets.Add(new SocketSpec
                 {
                     hx = hx, hz = hz, dx = dx, dz = dz, level = level,
-                    typeId = typeId, entrance = socket.type.kind == SocketKind.Entrance, sourceIndex = i,
+                    typeId = typeId, entrance = socket.type.IsEntrance, dual = socket.type.IsDual, sourceIndex = i,
+                    chance = socket.Chance, required = socket.required, use = (LayoutSocketUse)(int)socket.use,
                 });
             }
         }

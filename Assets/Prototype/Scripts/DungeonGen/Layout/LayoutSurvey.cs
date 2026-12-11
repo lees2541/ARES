@@ -30,6 +30,12 @@ namespace DungeonProto.DungeonGen.Layout
         public int[] zoneSeeds = new int[0];
         /// <summary>구역 번호마다: 놓인 조각 수의 합.</summary>
         public int[] zonePlacements = new int[0];
+        /// <summary>구역 번호마다: 그 구역이 나온 시드에서 놓인 조각 수의 가장 적은 값과 가장 많은 값. 한 번도 안 나왔으면 둘 다 0.</summary>
+        public int[] zoneTilesMin = new int[0], zoneTilesMax = new int[0];
+        /// <summary>다른 구역과 위아래로 겹친 칸이 하나라도 있는 시드의 수.</summary>
+        public int stackedSeeds;
+        /// <summary>조각이 차지한 층의 가장 낮은 값과 가장 높은 값 (모든 시드에 걸쳐).</summary>
+        public int levelMin, levelMax;
 
         /// <summary>규칙을 지키지 못한 시드 (앞에서부터 몇 개만).</summary>
         public readonly List<int> failedSeeds = new List<int>();
@@ -62,12 +68,14 @@ namespace DungeonProto.DungeonGen.Layout
                 firstSeed = firstSeed,
                 tileSeeds = new int[tileIds], tilePlacements = new int[tileIds],
                 zoneSeeds = new int[zoneIds], zonePlacements = new int[zoneIds],
+                zoneTilesMin = new int[zoneIds], zoneTilesMax = new int[zoneIds],
                 tilesMin = int.MaxValue, loopsMin = int.MaxValue,
             };
             var problemCounts = new Dictionary<string, int>();
             var problemExamples = new Dictionary<string, string>();
             var seenTile = new bool[tileIds];
             var seenZone = new bool[zoneIds];
+            var zoneNow = new int[zoneIds];
             long tiles = 0, loops = 0, bridges = 0, width = 0, depth = 0;
             int placed = 0; // 조각이 놓인 시드의 수 (평균의 분모)
 
@@ -111,8 +119,17 @@ namespace DungeonProto.DungeonGen.Layout
                     survey.widthMax = Math.Max(survey.widthMax, w);
                     survey.depthMax = Math.Max(survey.depthMax, d);
 
+                    if (result.stackedCells > 0) survey.stackedSeeds++;
+                    if (placed == 1) { survey.levelMin = result.minLevel; survey.levelMax = result.maxLevel; }
+                    else
+                    {
+                        survey.levelMin = Math.Min(survey.levelMin, result.minLevel);
+                        survey.levelMax = Math.Max(survey.levelMax, result.maxLevel);
+                    }
+
                     Array.Clear(seenTile, 0, seenTile.Length);
                     Array.Clear(seenZone, 0, seenZone.Length);
+                    Array.Clear(zoneNow, 0, zoneNow.Length);
                     for (int t = 0; t < result.tiles.Count; t++)
                     {
                         PlacedTile tile = result.tiles[t];
@@ -126,8 +143,15 @@ namespace DungeonProto.DungeonGen.Layout
                         if (zone >= 0 && zone < zoneIds)
                         {
                             survey.zonePlacements[zone]++;
+                            zoneNow[zone]++;
                             if (!seenZone[zone]) { seenZone[zone] = true; survey.zoneSeeds[zone]++; }
                         }
+                    }
+                    for (int z = 0; z < zoneIds; z++)
+                    {
+                        if (zoneNow[z] == 0) continue;
+                        if (survey.zoneSeeds[z] == 1 || zoneNow[z] < survey.zoneTilesMin[z]) survey.zoneTilesMin[z] = zoneNow[z];
+                        if (zoneNow[z] > survey.zoneTilesMax[z]) survey.zoneTilesMax[z] = zoneNow[z];
                     }
                 }
 
