@@ -48,7 +48,8 @@ namespace DungeonProto.DungeonGen.Layout
                 if (maxCount > 0 && placed + 1 == maxCount + 1)
                     problems.Add($"{Name(tile)}: 최대 {maxCount}개까지 놓는 조각이 더 놓였습니다.");
                 if (!spec.useLevelChangingEntrances && tile.zoneId != baseId
-                    && (tile.spec.kind == LayoutTileKind.ZoneEntrance || tile.spec.kind == LayoutTileKind.Special) && ChangesLevel(tile.spec))
+                    && (tile.spec.kind == LayoutTileKind.ZoneEntrance || tile.spec.kind == LayoutTileKind.Special || tile.spec.kind == LayoutTileKind.Antechamber)
+                    && ChangesLevel(tile.spec))
                     problems.Add($"{Name(tile)}: 층을 바꾸는 구역 입구를 쓰지 않는 던전인데 놓였습니다.");
                 if (!spec.useLevelChangingEntrances && tile.zoneId == baseId && tile.spec.kind == LayoutTileKind.ZoneEntrance && ChangesLevel(tile.spec))
                     problems.Add($"{Name(tile)}: 층을 바꾸는 구역 입구를 쓰지 않는 던전인데 놓였습니다.");
@@ -100,7 +101,9 @@ namespace DungeonProto.DungeonGen.Layout
             }
 
             // 2. 이어진 소켓은 같은 종류, 같은 자리, 같은 층에서 마주 본다.
-            // 같은 구역끼리는 연결 소켓(겸용 포함)으로, 기본 구역과 다른 구역 사이는 출입 소켓(겸용 포함)으로 이어진다
+            // 같은 구역끼리는 연결 소켓(겸용 포함)으로, 기본 구역과 다른 구역 사이는 출입 소켓(겸용 포함)으로 이어진다.
+            // 중개 방은 다르다: 기본 구역 쪽 소켓(연결 소켓)으로 기본 구역 조각의 연결 소켓과, 구역 쪽 소켓(출입 소켓)으로 자기 구역 입구 조각의 출입 소켓과 이어진다
+            var countedRooms = new HashSet<int>();
             var adjacency = new List<int>[tiles.Count];
             for (int i = 0; i < tiles.Count; i++) adjacency[i] = new List<int>();
             var entranceCount = new Dictionary<int, int>();
@@ -125,9 +128,16 @@ namespace DungeonProto.DungeonGen.Layout
 
                 bool crossing = a.zoneId != b.zoneId;
                 if (c.entrance != crossing) problems.Add($"{where}: 출입구인지의 기록이 어긋났습니다.");
+                bool aRoom = a.spec.kind == LayoutTileKind.Antechamber, bRoom = b.spec.kind == LayoutTileKind.Antechamber;
                 if (!crossing)
                 {
-                    if (!sa.IsConnect || !sb.IsConnect) problems.Add($"{where}: 같은 구역의 조각이 출입 소켓으로 이어졌습니다.");
+                    // 중개 방과 그 구역의 입구 조각은 출입 소켓끼리 이어진다
+                    bool threshold = aRoom != bRoom && sa.entrance && sb.entrance;
+                    if (!threshold && (!sa.IsConnect || !sb.IsConnect))
+                        problems.Add(sa.baseSide || sb.baseSide
+                            ? $"{where}: 중개 방의 기본 구역 쪽 소켓이 같은 구역의 조각과 이어졌습니다."
+                            : $"{where}: 같은 구역의 조각이 출입 소켓으로 이어졌습니다.");
+                    if (threshold && (aRoom ? b : a).spec.kind == LayoutTileKind.Start) problems.Add($"{where}: 중개 방이 시작 조각과 이어졌습니다.");
                     if (!MayNeighbor(a.spec, b.spec)) problems.Add($"{where}: 연달아 놓이지 않아야 하는 조각이 이어졌습니다.");
                     if (!c.loop && (sa.use == LayoutSocketUse.LoopOnly || sb.use == LayoutSocketUse.LoopOnly))
                         problems.Add($"{where}: 고리 전용 소켓이 고리가 아닌 곳에 쓰였습니다.");
@@ -136,14 +146,24 @@ namespace DungeonProto.DungeonGen.Layout
                 }
                 else
                 {
-                    if (!sa.entrance || !sb.entrance) problems.Add($"{where}: 서로 다른 구역이 연결 소켓으로 이어졌습니다.");
+                    if (aRoom || bRoom)
+                    {
+                        SocketSpec roomSocket = aRoom ? sa : sb, baseSocket = aRoom ? sb : sa;
+                        if (!roomSocket.baseSide || !baseSocket.IsConnect)
+                            problems.Add($"{where}: 중개 방은 기본 구역 쪽 소켓으로 기본 구역의 연결 소켓과 이어져야 합니다.");
+                    }
+                    else if (!sa.entrance || !sb.entrance) problems.Add($"{where}: 서로 다른 구역이 연결 소켓으로 이어졌습니다.");
                     bool aBase = a.zoneId == baseId, bBase = b.zoneId == baseId;
                     if (aBase == bBase) problems.Add($"{where}: 출입구는 기본 구역과 다른 구역 사이에만 낼 수 있습니다.");
                     else
                     {
                         int zone = aBase ? b.zoneId : a.zoneId;
-                        entranceCount.TryGetValue(zone, out int n);
-                        entranceCount[zone] = n + 1;
+                        // 출입구의 수: 중개 방은 기본 구역 쪽 소켓이 여럿 열려도 출입구 하나로 센다
+                        if (!(aRoom || bRoom) || countedRooms.Add(aRoom ? a.index : b.index))
+                        {
+                            entranceCount.TryGetValue(zone, out int n);
+                            entranceCount[zone] = n + 1;
+                        }
                         PlacedTile other = aBase ? b : a;
                         int otherSocket = aBase ? c.socketB : c.socketA;
                         if (!other.showsFrame[otherSocket]) problems.Add($"{where}: 출입구의 문틀을 기본 구역 쪽이 켰습니다.");
@@ -229,7 +249,8 @@ namespace DungeonProto.DungeonGen.Layout
             {
                 PlacedTile tile = tiles[i];
                 ZoneSpec zone = zoneById[tile.zoneId];
-                bool edge = tile.spec.edgeOnly || (zone.type == LayoutZoneType.Special && zone.edgeOnly);
+                // 가장자리 전용 특수 구역의 중개 방은 가장자리 조건에서 뺀다 (그 뒤에 특수 조각이 놓인다)
+                bool edge = tile.spec.edgeOnly || (zone.type == LayoutZoneType.Special && zone.edgeOnly && tile.spec.kind != LayoutTileKind.Antechamber);
                 if (!edge) continue;
                 if (tile.edgeDX == 0 && tile.edgeDZ == 0) { problems.Add($"{Name(tile)}: 가장자리 전용인데 뒤쪽 방향이 없습니다."); continue; }
                 bool blocked = false;
@@ -264,8 +285,12 @@ namespace DungeonProto.DungeonGen.Layout
                     problems.Add($"구역 \"{zone.name}\": 출입구가 {entrances}곳입니다 (설정 {min}~{max}).");
 
                 // 조각 수의 최소: 안쪽에 놓을 조각(통로, 방)이 있는 테마 구역만 따진다
-                if (zone.type == LayoutZoneType.Theme && zoneCount < zone.tileCountMin && HasInterior(zone))
-                    problems.Add($"구역 \"{zone.name}\": 조각이 {zoneCount}개입니다 (최소 {zone.tileCountMin}).");
+                // 중개 방은 구역의 조각 수에 세지 않는다 (구역 앞에 놓이는 방이다)
+                int counted = zoneCount;
+                for (int i = 0; i < tiles.Count; i++)
+                    if (tiles[i].zoneId == zone.id && tiles[i].spec.kind == LayoutTileKind.Antechamber) counted--;
+                if (zone.type == LayoutZoneType.Theme && counted < zone.tileCountMin && HasInterior(zone))
+                    problems.Add($"구역 \"{zone.name}\": 조각이 {counted}개입니다 (최소 {zone.tileCountMin}).");
 
                 string levelProblem = ZoneLevelProblem(zone, tiles, baseId);
                 if (levelProblem != null) problems.Add($"구역 \"{zone.name}\": {levelProblem}");
@@ -403,7 +428,7 @@ namespace DungeonProto.DungeonGen.Layout
                 for (int i = 0; i < tiles.Count; i++)
                 {
                     PlacedTile tile = tiles[i];
-                    if (tile.zoneId != zone.id || tile.spec.kind == LayoutTileKind.ZoneEntrance) continue;
+                    if (tile.zoneId != zone.id || tile.spec.kind == LayoutTileKind.ZoneEntrance || tile.spec.kind == LayoutTileKind.Antechamber) continue;
                     if (level == int.MinValue) level = tile.level;
                     else if (tile.level != level) return "층이 바뀌지 않는 구역인데 조각이 여러 층에 놓였습니다.";
                 }
@@ -431,7 +456,7 @@ namespace DungeonProto.DungeonGen.Layout
                     {
                         PlacedTile tile = tiles[t];
                         if (tile.zoneId != zone.id) continue;
-                        bool entry = tile.spec.kind == LayoutTileKind.ZoneEntrance;
+                        bool entry = tile.spec.kind == LayoutTileKind.ZoneEntrance || tile.spec.kind == LayoutTileKind.Antechamber;
                         if (rule == LayoutZoneLevels.SameAsBase) ok = tile.level == hostLevel;
                         else if (rule == LayoutZoneLevels.AboveBase) ok = entry || tile.level > hostLevel;
                         else ok = entry || tile.level < hostLevel;

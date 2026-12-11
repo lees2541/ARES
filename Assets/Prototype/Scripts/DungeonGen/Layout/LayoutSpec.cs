@@ -9,7 +9,7 @@ namespace DungeonProto.DungeonGen.Layout
     public enum LayoutZoneType { Base, Theme, Special }
 
     /// <summary>조각의 종류. 값의 순서는 <c>TileKind</c> 와 같다.</summary>
-    public enum LayoutTileKind { Start, Corridor, Room, DeadEnd, ZoneEntrance, Special, LevelChange }
+    public enum LayoutTileKind { Start, Corridor, Room, DeadEnd, ZoneEntrance, Special, LevelChange, Antechamber }
 
     /// <summary>조각이 놓일 수 있는 층의 조건. 값의 순서는 <c>TileLevelRule</c> 과 같다.</summary>
     public enum LayoutLevelRule { Any, TopOnly, BottomOnly }
@@ -59,9 +59,14 @@ namespace DungeonProto.DungeonGen.Layout
         public LayoutSocketUse use = LayoutSocketUse.Any;
         /// <summary>조각 프리팹 안에서 몇 번째 소켓인지. 씬에 놓을 때 실제 소켓을 찾는 데 쓴다.</summary>
         public int sourceIndex;
+        /// <summary>
+        /// 중개 방의 기본 구역 쪽 소켓인지: 중개 방에 놓인 연결 소켓이 참이다. 기본 구역 조각의 같은 연결 소켓과만 이어지고,
+        /// 자기 구역의 조각과는 이어지지 않는다. 중개 방의 출입 소켓(겸용 포함)은 구역 쪽이고 그 구역의 입구 조각과 이어진다.
+        /// </summary>
+        public bool baseSide;
 
-        /// <summary>같은 구역의 조각과 잇는 연결 소켓으로 쓰이는지 (연결 소켓과 겸용 소켓).</summary>
-        public bool IsConnect => !entrance || dual;
+        /// <summary>같은 구역의 조각과 잇는 연결 소켓으로 쓰이는지 (연결 소켓과 겸용 소켓). 중개 방의 기본 구역 쪽 소켓은 아니다.</summary>
+        public bool IsConnect => (!entrance || dual) && !baseSide;
     }
 
     /// <summary>소켓 유형 하나에 거는 값. 번호는 <see cref="SocketSpec.typeId"/> 와 같다.</summary>

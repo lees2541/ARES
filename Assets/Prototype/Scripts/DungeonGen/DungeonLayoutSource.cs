@@ -238,6 +238,8 @@ namespace DungeonProto.DungeonGen
                 {
                     hx = hx, hz = hz, dx = dx, dz = dz, level = level,
                     typeId = typeId, entrance = socket.type.IsEntrance, dual = socket.type.IsDual, sourceIndex = i,
+                    // 중개 방의 연결 소켓은 기본 구역 쪽이다
+                    baseSide = tile.kind == TileKind.Antechamber && !socket.type.IsEntrance,
                     chance = socket.Chance, required = socket.required, use = (LayoutSocketUse)(int)socket.use,
                 });
             }

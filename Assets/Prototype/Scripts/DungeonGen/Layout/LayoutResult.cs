@@ -24,6 +24,8 @@ namespace DungeonProto.DungeonGen.Layout
         DeadEnd,
         /// <summary>이음 통로.</summary>
         Bridge,
+        /// <summary>중개 방: 기본 구역과 구역의 입구 조각 사이에 놓이는 그 구역의 작은 방.</summary>
+        Antechamber,
     }
 
     /// <summary>놓인 조각 하나.</summary>
@@ -175,11 +177,12 @@ namespace DungeonProto.DungeonGen.Layout
 
             if (goal != null)
             {
-                // 목표는 기본 구역의 "구역 입구" 조각에 붙어 있다
+                // 목표는 기본 구역의 "구역 입구" 조각이나 자기 구역의 중개 방에 붙어 있다
                 for (int s = 0; s < goal.linkTile.Length; s++)
                 {
                     int other = goal.linkTile[s];
-                    if (other < 0 || other >= tiles.Count || tiles[other].role != TileRole.BaseEntrance) continue;
+                    if (other < 0 || other >= tiles.Count) continue;
+                    if (tiles[other].role != TileRole.BaseEntrance && tiles[other].role != TileRole.Antechamber) continue;
                     if (tiles[other].SocketTo(last) >= 0) into.Add(tiles[other]);
                     break;
                 }

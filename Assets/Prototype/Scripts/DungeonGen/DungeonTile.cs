@@ -20,6 +20,11 @@ namespace DungeonProto.DungeonGen
         Special,
         /// <summary>층 이동: 아래층 소켓과 위층 소켓을 함께 가진 조각.</summary>
         LevelChange,
+        /// <summary>
+        /// 중개 방: 기본 구역과 구역의 입구 조각 사이에 놓이는 1x1칸의 작은 방. 겉모습은 기본 구역이지만 그 구역에 속한다.
+        /// 연결 소켓은 기본 구역 쪽(기본 구역 조각의 같은 소켓과 이어진다), 출입 소켓은 구역 쪽(그 구역의 입구 조각과 이어진다)이다.
+        /// </summary>
+        Antechamber,
     }
 
     /// <summary>조각이 놓일 수 있는 층의 조건.</summary>
