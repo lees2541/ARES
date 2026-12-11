@@ -22,6 +22,8 @@ namespace DungeonProto.DungeonGen
     /// 이 오브젝트의 위치가 소켓 아래쪽 가운데이고, 앞쪽(파란 화살표, +Z)이 조각의 바깥이다.
     /// 자리의 규칙은 둘이다: 조각의 테두리(벽) 위에 있을 것, 높이가 층 높이의 배수일 것. 벽을 따라서는 어디에나 둘 수 있다
     /// (관리 창의 조각 미리보기에서 끌어 옮기면 자리 단위에 맞춰 붙는다).
+    /// 바닥·천장 소켓(<see cref="SocketType.IsVertical"/>)은 다르다: 위치가 칸의 가운데이고 높이는 조각의 바닥(0)이나 맨 위(층 수 × 층 높이)이며,
+    /// 앞쪽(+Z)이 아래(바닥 소켓)나 위(천장 소켓)를 본다. 툴로만 놓는다.
     /// </summary>
     public class TileSocket : MonoBehaviour
     {
@@ -46,6 +48,9 @@ namespace DungeonProto.DungeonGen
         [Tooltip("이 소켓이 쓰일 수 있는 곳")]
         public SocketUse use = SocketUse.Any;
 
+        [Tooltip("바닥·천장 소켓에서만 뜻이 있다. 켜면 위에서 아래로만 지나간다 (떨어지는 구멍). 끄면 오갈 수 있다 (사다리나 계단은 조각이 갖춘다). 만나는 두 소켓 가운데 한쪽만 켜도 한 방향이 된다.")]
+        public bool oneWay;
+
         [Header("상태에 따라 켤 것")]
         [Tooltip("이웃과 이어졌을 때 켜고, 막혔을 때 끄는 물체 (조각 안의 물체).")]
         public List<GameObject> showWhenLinked = new List<GameObject>();
@@ -61,6 +66,9 @@ namespace DungeonProto.DungeonGen
 
         /// <summary>겸용 소켓인지: 연결 소켓이면서 출입구로도 쓰인다. 소켓 유형에서 정한다 (소켓 탭의 "역할").</summary>
         public bool IsDual => type != null && type.IsDual;
+
+        /// <summary>바닥·천장 소켓인지 (소켓 유형의 붙는 면).</summary>
+        public bool IsVertical => type != null && type.IsVertical;
 
         /// <summary>출입구로 쓰일 때의 유형. 붙는 구역의 입구에 있는 같은 소켓과 만난다. 출입구로 쓰이지 않으면 null.</summary>
         public SocketType EntranceType => ActsAsEntrance ? type : null;
@@ -90,7 +98,7 @@ namespace DungeonProto.DungeonGen
             Gizmos.DrawLine(to, to - transform.forward * 0.3f + transform.right * 0.2f);
             Gizmos.DrawLine(to, to - transform.forward * 0.3f - transform.right * 0.2f);
 #if UNITY_EDITOR
-            float h = type != null ? type.height : 2f;
+            float h = type != null ? (type.IsVertical ? 0.4f : type.height) : 2f;
             Handles.Label(transform.position + Vector3.up * (h + 0.3f), type != null ? type.Label : "소켓 유형 없음");
 #endif
         }

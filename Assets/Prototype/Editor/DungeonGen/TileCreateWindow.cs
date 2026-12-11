@@ -7,7 +7,7 @@ namespace DungeonProto.DungeonGen.EditorTools
     /// <summary>화면에 쓰는 한글 이름.</summary>
     public static class DungeonGenLabels
     {
-        public static readonly string[] KindNames = { "시작", "통로", "방", "막다른 방", "구역 입구", "특수", "층 이동" };
+        public static readonly string[] KindNames = { "시작", "통로", "방", "막다른 방", "구역 입구", "특수", "층 이동", "중개 방" };
         public static readonly string[] ZoneTypeNames = { "기본 구역", "테마 구역", "특수 구역" };
         public static readonly string[] EdgeNames = { "남쪽 벽", "동쪽 벽", "북쪽 벽", "서쪽 벽" };
         public static readonly string[] AlignNames = { "가운데에 맞춤", "모서리에 맞춤", "원본 원점 유지" };
@@ -265,15 +265,18 @@ namespace DungeonProto.DungeonGen.EditorTools
         void LoadSockets(ZoneDefinition zone)
         {
             DungeonGenSettings s = DungeonGenProject.Settings;
-            sockets = DungeonGenProject.SocketsFor(zone);
+            // 처음 소켓 배치는 벽 소켓으로만 한다. 바닥·천장 소켓은 만든 뒤 관리 창의 조각 그림에서 놓는다
+            sockets = DungeonGenProject.SocketsFor(zone).FindAll(t => t != null && !t.IsVertical);
             sockets.RemoveAll(t => t.socketPrefab == null || t.width > s.cellSize);
             connectTypes = sockets.FindAll(t => t.kind == SocketKind.Connect);
             connectIndex = Mathf.Clamp(connectIndex, 0, Mathf.Max(0, connectTypes.Count - 1));
         }
 
-        Vector2Int Footprint => customSize ? custom : sizes[Mathf.Clamp(sizeIndex, 0, sizes.Count - 1)];
+        // 중개 방은 1 x 1칸으로 정해져 있다
+        Vector2Int Footprint => kind == TileKind.Antechamber ? Vector2Int.one : customSize ? custom : sizes[Mathf.Clamp(sizeIndex, 0, sizes.Count - 1)];
         SocketType Connect => connectTypes.Count > 0 ? connectTypes[Mathf.Clamp(connectIndex, 0, connectTypes.Count - 1)] : null;
-        SocketType Entrance => sockets.Find(t => t.kind == SocketKind.Entrance);
+        // 이 구역 그룹의 출입 소켓이 있으면 그것을 먼저 쓴다 (중개 방과 입구 조각을 잇는 소켓)
+        SocketType Entrance => sockets.Find(t => t.kind == SocketKind.Entrance && DungeonGenProject.SocketZone(t) != null) ?? sockets.Find(t => t.kind == SocketKind.Entrance);
 
         void ResetSlots() => slotEditor.Reset(kind, Footprint, Connect, Entrance);
 
@@ -301,7 +304,10 @@ namespace DungeonProto.DungeonGen.EditorTools
 
             EditorGUI.BeginChangeCheck();
             kind = (TileKind)EditorGUILayout.Popup("종류", (int)kind, DungeonGenLabels.KindNames);
-            int picked = EditorGUILayout.Popup(new GUIContent("겉 크기", "자주 쓰는 크기에서 고르거나 \"직접 입력…\"으로 가로와 세로 칸 수를 넣습니다. 한 칸은 규격의 칸 한 변입니다."),
+            bool fixedSize = kind == TileKind.Antechamber;
+            if (fixedSize) EditorGUILayout.LabelField("겉 크기", $"1 x 1칸 ({s.cellSize:0.#} x {s.cellSize:0.#} m) · 중개 방은 한 칸입니다");
+            int picked = fixedSize ? (customSize ? sizes.Count : Mathf.Clamp(sizeIndex, 0, sizes.Count - 1))
+                : EditorGUILayout.Popup(new GUIContent("겉 크기", "자주 쓰는 크기에서 고르거나 \"직접 입력…\"으로 가로와 세로 칸 수를 넣습니다. 한 칸은 규격의 칸 한 변입니다."),
                 customSize ? sizes.Count : Mathf.Clamp(sizeIndex, 0, sizes.Count - 1), sizeNames);
             if (picked >= sizes.Count)
             {
@@ -313,7 +319,7 @@ namespace DungeonProto.DungeonGen.EditorTools
                 customSize = false;
                 sizeIndex = picked;
             }
-            if (customSize)
+            if (customSize && !fixedSize)
             {
                 custom = EditorGUILayout.Vector2IntField("가로 x 세로 (칸)", custom);
                 custom = new Vector2Int(Mathf.Clamp(custom.x, 1, TileFactory.MaxFootprint), Mathf.Clamp(custom.y, 1, TileFactory.MaxFootprint));
@@ -323,7 +329,8 @@ namespace DungeonProto.DungeonGen.EditorTools
             {
                 var names = new string[connectTypes.Count];
                 for (int i = 0; i < names.Length; i++) names[i] = connectTypes[i].Label;
-                connectIndex = EditorGUILayout.Popup("기본 소켓", Mathf.Clamp(connectIndex, 0, names.Length - 1), names);
+                connectIndex = EditorGUILayout.Popup(new GUIContent("기본 소켓", fixedSize ? "중개 방에서는 기본 구역 쪽 소켓입니다. 기본 구역의 조각이 쓰는 연결 소켓을 고르세요." : "처음에 놓일 연결 소켓입니다."),
+                    Mathf.Clamp(connectIndex, 0, names.Length - 1), names);
             }
             if (EditorGUI.EndChangeCheck())
             {
@@ -344,8 +351,15 @@ namespace DungeonProto.DungeonGen.EditorTools
             SocketSlotEditor.DrawLegend(sockets);
             if (GUILayout.Button("기본 배치로", GUILayout.Width(100f))) ResetSlots();
 
-            if (kind == TileKind.ZoneEntrance && Entrance == null)
+            if ((kind == TileKind.ZoneEntrance || kind == TileKind.Antechamber) && Entrance == null)
                 EditorGUILayout.HelpBox("출입 소켓이 없습니다. 소켓 탭에서 출입 소켓을 먼저 만드세요.", MessageType.Error);
+            if (kind == TileKind.Antechamber)
+            {
+                if (zone != null && zone.zoneType == ZoneType.Base)
+                    EditorGUILayout.HelpBox("중개 방은 기본 구역에 둘 수 없습니다. 기본 구역과 이어 줄 구역을 고르세요.", MessageType.Error);
+                else
+                    EditorGUILayout.HelpBox("기본 구역과 이 구역의 입구 조각 사이에 놓이는 작은 방입니다.\n연결 소켓은 기본 구역 쪽, 출입 소켓은 구역 쪽입니다. 이 구역의 입구 조각에 같은 출입 소켓을 두세요.", MessageType.None);
+            }
             if (kind == TileKind.LevelChange)
                 EditorGUILayout.HelpBox("위층 소켓 앞에는 발판만 만들어집니다. 계단이나 경사는 직접 만드세요.", MessageType.None);
 
@@ -428,7 +442,8 @@ namespace DungeonProto.DungeonGen.EditorTools
         /// <summary>고른 구역에서 쓸 수 있는 소켓만 싣는다: 공통 소켓과 그 구역 그룹의 소켓.</summary>
         void LoadSockets(ZoneDefinition zone)
         {
-            sockets = DungeonGenProject.SocketsFor(zone);
+            // 처음 소켓 배치는 벽 소켓으로만 한다. 바닥·천장 소켓은 만든 뒤 관리 창의 조각 그림에서 놓는다
+            sockets = DungeonGenProject.SocketsFor(zone).FindAll(t => t != null && !t.IsVertical);
             sockets.RemoveAll(t => t.socketPrefab == null);
         }
 

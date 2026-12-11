@@ -24,6 +24,8 @@ namespace DungeonProto.DungeonGen.Layout
         DeadEnd,
         /// <summary>이음 통로.</summary>
         Bridge,
+        /// <summary>중개 방: 기본 구역과 구역의 입구 조각 사이에 놓이는 그 구역의 작은 방.</summary>
+        Antechamber,
     }
 
     /// <summary>놓인 조각 하나.</summary>
@@ -105,6 +107,12 @@ namespace DungeonProto.DungeonGen.Layout
         public bool entrance;
         /// <summary>나중에 고리로 이어진 것인지 (처음 뻗을 때 이어진 것이 아니다).</summary>
         public bool loop;
+        /// <summary>바닥·천장 소켓으로 위아래 조각이 이어진 것인지.</summary>
+        public bool vertical;
+        /// <summary>한 방향(내려가기만)인지. 참이면 위 조각(<see cref="upperTile"/>)에서 아래 조각으로만 지날 수 있다.</summary>
+        public bool oneWay;
+        /// <summary>위아래로 이어진 곳에서 위에 놓인 조각의 번호. 벽 소켓으로 이어졌으면 -1.</summary>
+        public int upperTile = -1;
     }
 
     /// <summary>배치 계산의 결과. 이것만 있으면 씬에 조각을 놓을 수 있다.</summary>
@@ -175,11 +183,12 @@ namespace DungeonProto.DungeonGen.Layout
 
             if (goal != null)
             {
-                // 목표는 기본 구역의 "구역 입구" 조각에 붙어 있다
+                // 목표는 기본 구역의 "구역 입구" 조각이나 자기 구역의 중개 방에 붙어 있다
                 for (int s = 0; s < goal.linkTile.Length; s++)
                 {
                     int other = goal.linkTile[s];
-                    if (other < 0 || other >= tiles.Count || tiles[other].role != TileRole.BaseEntrance) continue;
+                    if (other < 0 || other >= tiles.Count) continue;
+                    if (tiles[other].role != TileRole.BaseEntrance && tiles[other].role != TileRole.Antechamber) continue;
                     if (tiles[other].SocketTo(last) >= 0) into.Add(tiles[other]);
                     break;
                 }
@@ -225,6 +234,8 @@ namespace DungeonProto.DungeonGen.Layout
                 {
                     int next = at.linkTile[s];
                     if (next < 0 || next >= count || distance[next] >= 0) continue;
+                    // 한 방향 소켓은 위에서 아래로만 지난다
+                    if (!LayoutMath.CanPass(tiles, at, s)) continue;
                     distance[next] = distance[at.index] + 1;
                     queue.Add(next);
                 }
@@ -253,7 +264,7 @@ namespace DungeonProto.DungeonGen.Layout
                 for (int s = 0; s < at.linkTile.Length; s++)
                 {
                     int next = at.linkTile[s];
-                    if (next < 0 || next >= count) continue;
+                    if (next < 0 || next >= count || !LayoutMath.CanPass(tiles, at, s)) continue;
                     PlacedTile other = tiles[next];
                     if (other.zoneId != at.zoneId || other.zoneDepth >= 0) continue;
                     other.zoneDepth = at.zoneDepth + 1;
@@ -331,10 +342,28 @@ namespace DungeonProto.DungeonGen.Layout
         public static long CellKey(int x, int z) => ((long)(x + 100000) << 32) | (uint)(z + 100000);
 
         /// <summary>소켓 자리의 열쇠 (자리, 방향, 층). 맞은편 소켓을 찾을 때는 방향을 뒤집어 만든다.</summary>
-        public static long SocketKey(int x, int z, int dx, int dz, int level)
+        public static long SocketKey(int x, int z, int dx, int dz, int level) => SocketKey(x, z, dx, dz, 0, level);
+
+        /// <summary>바닥·천장 소켓까지 다루는 열쇠. dy 가 0이 아니면 위(+1)나 아래(-1)를 보는 소켓이고 level 은 그 면의 높이다.</summary>
+        public static long SocketKey(int x, int z, int dx, int dz, int dy, int level)
         {
-            int dir = dx > 0 ? 0 : dx < 0 ? 1 : dz > 0 ? 2 : 3;
-            return ((long)(x + 100000) << 40) | ((long)(z + 100000) << 16) | ((long)((level + 512) & 0x3FFF) << 2) | (uint)dir;
+            int dir = dy > 0 ? 4 : dy < 0 ? 5 : dx > 0 ? 0 : dx < 0 ? 1 : dz > 0 ? 2 : 3;
+            return ((long)(x + 100000) << 40) | ((long)(z + 100000) << 16) | ((long)((level + 512) & 0x1FFF) << 3) | (uint)dir;
+        }
+
+        /// <summary>
+        /// from 조각의 소켓 socket 으로 이어진 조각으로 건너갈 수 있는지. 이어져 있지 않으면 거짓이다.
+        /// 한 방향(내려가기만) 소켓으로 이어진 곳은 위에서 아래로만 지난다: 아래 조각의 천장 소켓에서 위로는 가지 못한다.
+        /// </summary>
+        public static bool CanPass(List<PlacedTile> tiles, PlacedTile from, int socket)
+        {
+            int other = from.linkTile[socket];
+            if (other < 0 || other >= tiles.Count) return false;
+            SocketSpec mine = from.spec.sockets[socket];
+            if (mine.dy <= 0) return true;
+            int otherSocket = from.linkSocket[socket];
+            List<SocketSpec> theirs = tiles[other].spec.sockets;
+            return !(mine.oneWay || (otherSocket >= 0 && otherSocket < theirs.Count && theirs[otherSocket].oneWay));
         }
 
         /// <summary>

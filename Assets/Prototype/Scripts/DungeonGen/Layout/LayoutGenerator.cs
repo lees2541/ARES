@@ -111,6 +111,8 @@ namespace DungeonProto.DungeonGen.Layout
         bool IsEdge(TileSpec tile)
         {
             if (tile.edgeOnly) return true;
+            // 가장자리 전용 특수 구역의 중개 방은 가장자리 조건에서 뺀다 (그 뒤에 특수 조각이 놓인다)
+            if (tile.kind == LayoutTileKind.Antechamber) return false;
             ZoneSpec zone = ZoneOf(tile);
             return zone.type == LayoutZoneType.Special && zone.edgeOnly;
         }
@@ -329,7 +331,7 @@ namespace DungeonProto.DungeonGen.Layout
                 for (int s = 0; s < t.sockets.Count; s++)
                 {
                     SocketSpec first = t.sockets[s];
-                    if (!first.IsConnect || first.level != 0 || !AtCellCenter(first.hx, first.hz, first.dx)) continue;
+                    if (!first.IsConnect || first.IsVertical || first.level != 0 || !AtCellCenter(first.hx, first.hz, first.dx)) continue;
                     var bridge = new BridgeTile { tile = t, typeId = first.typeId };
                     bool all = true;
                     for (int d = 0; d < 4 && all; d++)
@@ -338,7 +340,7 @@ namespace DungeonProto.DungeonGen.Layout
                         for (int k = 0; k < t.sockets.Count; k++)
                         {
                             SocketSpec c = t.sockets[k];
-                            if (!c.IsConnect || c.level != 0 || c.typeId != first.typeId || !AtCellCenter(c.hx, c.hz, c.dx)) continue;
+                            if (!c.IsConnect || c.IsVertical || c.level != 0 || c.typeId != first.typeId || !AtCellCenter(c.hx, c.hz, c.dx)) continue;
                             if (c.dx == DirX[d] && c.dz == DirZ[d]) { bridge.socketByDir[d] = k; break; }
                         }
                         if (bridge.socketByDir[d] < 0) all = false;
@@ -357,12 +359,45 @@ namespace DungeonProto.DungeonGen.Layout
         /// <summary>층을 바꾸는 구역 입구인지: 소켓이 바닥(0층)이 아닌 높이에 있는 구역 입구나 특수 조각.</summary>
         static bool ChangesLevel(TileSpec tile)
         {
-            for (int s = 0; s < tile.sockets.Count; s++) if (tile.sockets[s].level != 0) return true;
+            // 바닥·천장 소켓은 따로 본다 (던전 설정의 "바닥·천장 소켓")
+            for (int s = 0; s < tile.sockets.Count; s++) if (!tile.sockets[s].IsVertical && tile.sockets[s].level != 0) return true;
             return false;
         }
 
+        /// <summary>이 소켓을 쓸 수 있는지. 던전 설정에서 "바닥·천장 소켓"을 끄면 그런 소켓은 이어지지 않는다.</summary>
+        bool Usable(SocketSpec socket) => !socket.IsVertical || spec.useVerticalSockets;
+
         /// <summary>구역 입구로 쓸 수 있는지. 던전 설정에서 "층을 바꾸는 구역 입구"를 끄면 그런 조각은 쓰지 않는다.</summary>
         bool EntranceAllowed(TileSpec tile) => spec.useLevelChangingEntrances || !ChangesLevel(tile);
+
+        readonly Dictionary<int, List<TileSpec>> antechambers = new Dictionary<int, List<TileSpec>>();
+
+        /// <summary>
+        /// 구역의 중개 방 조각. 중개 방이 있는 구역은 기본 구역의 "구역 입구" 조각 없이, 기본 구역 조각의 열린 연결 소켓에 중개 방을 놓아 붙인다.
+        /// 기본 구역 쪽 소켓(연결 소켓)과 구역 쪽 소켓(출입 소켓)이 모두 있어야 쓴다.
+        /// </summary>
+        List<TileSpec> Antechambers(ZoneSpec zone)
+        {
+            if (antechambers.TryGetValue(zone.id, out List<TileSpec> list)) return list;
+            list = new List<TileSpec>();
+            for (int t = 0; zone != baseZone && t < zone.tiles.Count; t++)
+            {
+                TileSpec tile = zone.tiles[t];
+                if (tile.kind != LayoutTileKind.Antechamber || tile.chance <= 0.0 || !EntranceAllowed(tile)) continue;
+                bool baseSide = false, zoneSide = false;
+                for (int k = 0; k < tile.sockets.Count; k++)
+                {
+                    if (!Usable(tile.sockets[k])) continue;
+                    if (tile.sockets[k].baseSide) baseSide = true;
+                    else if (tile.sockets[k].entrance) zoneSide = true;
+                }
+                if (baseSide && zoneSide) list.Add(tile);
+            }
+            antechambers[zone.id] = list;
+            return list;
+        }
+
+        static bool IsAntechamber(TileSpec tile) => tile.kind == LayoutTileKind.Antechamber;
 
         bool IsTopOnly(TileSpec tile, ZoneSpec zone) => tile.levelRule == LayoutLevelRule.TopOnly || zone.levelPlacement == LayoutZoneLevels.Top;
         bool IsBottomOnly(TileSpec tile, ZoneSpec zone) => tile.levelRule == LayoutLevelRule.BottomOnly || zone.levelPlacement == LayoutZoneLevels.Bottom;
@@ -429,16 +464,19 @@ namespace DungeonProto.DungeonGen.Layout
             if (baseTile.spec.kind == LayoutTileKind.ZoneEntrance)
             {
                 for (int s = 0; s < baseTile.linkTile.Length; s++)
-                    if (baseTile.linkTile[s] >= 0 && tiles[baseTile.linkTile[s]].zoneId == baseTile.zoneId) return baseTile.socketLevel[s];
+                    if (baseTile.linkTile[s] >= 0 && tiles[baseTile.linkTile[s]].zoneId == baseTile.zoneId) return FloorLevel(baseTile, s);
             }
-            return baseTile.socketLevel[viaSocket];
+            return FloorLevel(baseTile, viaSocket);
         }
+
+        /// <summary>놓인 조각의 소켓이 있는 바닥의 층. 천장 소켓은 그 면의 아래 층이다.</summary>
+        static int FloorLevel(PlacedTile tile, int socket) => tile.socketLevel[socket] - (tile.spec.sockets[socket].dy > 0 ? 1 : 0);
 
         /// <summary>구역의 층 조건: 층 배치(기본 구역과 같은 층, 위, 아래)와 구역 안의 층 변화.</summary>
         bool ZoneLevelOk(TileSpec tile, ZoneSpec zone, int level, PlacedTile from, int fromSocket)
         {
             if (zone == baseZone) return true;
-            bool entry = tile.kind == LayoutTileKind.ZoneEntrance;
+            bool entry = tile.kind == LayoutTileKind.ZoneEntrance || tile.kind == LayoutTileKind.Antechamber;
             if (!zoneHostLevel.TryGetValue(zone.id, out int host))
             {
                 if (from.zoneId != baseZone.id) return true;
@@ -517,16 +555,21 @@ namespace DungeonProto.DungeonGen.Layout
             return true;
         }
 
-        /// <summary>기본 구역의 "구역 입구" 조각을 놓고 그 출입 소켓에 목표 조각을 붙인다. 목표의 뒤쪽은 맵 끝까지 비어 있어야 한다.</summary>
+        /// <summary>
+        /// 기본 구역의 "구역 입구" 조각을 놓고 그 출입 소켓에 목표 조각을 붙인다. 목표의 뒤쪽은 맵 끝까지 비어 있어야 한다.
+        /// 목표 구역에 중개 방이 있으면 "구역 입구" 조각 대신 그 중개 방을 놓고, 중개 방의 구역 쪽 소켓에 목표 조각을 붙인다.
+        /// </summary>
         bool PlaceGoal(PlacedTile last, ZoneSpec goal, int filter, int filterX, int filterZ, int prefX, int prefZ, int pathIndex, int depth)
         {
-            if (baseEntrances.Count == 0) return false;
-            List<Cand> cands = BuildCandidates(last, baseEntrances, true, prefX, prefZ, spec.straightness, filter, filterX, filterZ, 8);
+            List<TileSpec> rooms = Antechambers(goal);
+            bool viaRoom = rooms.Count > 0;
+            if (!viaRoom && baseEntrances.Count == 0) return false;
+            List<Cand> cands = BuildCandidates(last, viaRoom ? rooms : baseEntrances, true, prefX, prefZ, spec.straightness, filter, filterX, filterZ, 8);
             var fits = new List<Cand>();
             for (int i = 0; i < cands.Count; i++)
             {
                 Mark mark = Snapshot();
-                PlacedTile entrance = PlaceCandidate(last, cands[i], TileRole.BaseEntrance, pathIndex, depth);
+                PlacedTile entrance = PlaceCandidate(last, cands[i], viaRoom ? TileRole.Antechamber : TileRole.BaseEntrance, pathIndex, depth);
                 // 경로의 방향을 보는 출입 소켓부터 본다
                 for (int pass = 0; pass < 2; pass++)
                 {
@@ -537,7 +580,8 @@ namespace DungeonProto.DungeonGen.Layout
                         if (forward != (pass == 0)) continue;
                         if (filter == FilterNot && entrance.socketDX[s] == filterX && entrance.socketDZ[s] == filterZ) continue;
                         fits.Clear();
-                        for (int t = 0; t < goal.tiles.Count; t++) CollectFits(entrance, s, goal.tiles[t], fits);
+                        for (int t = 0; t < goal.tiles.Count; t++)
+                            if (!IsAntechamber(goal.tiles[t])) CollectFits(entrance, s, goal.tiles[t], fits);
                         if (fits.Count == 0) continue;
                         PlaceCandidate(entrance, PickFit(fits), TileRole.Goal, pathIndex, depth + 1);
                         return true;
@@ -555,8 +599,22 @@ namespace DungeonProto.DungeonGen.Layout
             if (zones.Count == 0) return;
             if (baseEntrances.Count == 0)
             {
-                problems.Add($"기본 구역 \"{baseZone.name}\"에 \"구역 입구\" 조각이 없어 다른 구역을 붙이지 못했습니다.");
-                return;
+                // 중개 방이 있는 구역은 기본 구역의 "구역 입구" 조각 없이 붙는다. 나머지는 붙일 수 없다
+                var left = new List<ZoneSpec>();
+                var dropped = new List<string>();
+                for (int i = 0; i < zones.Count; i++)
+                {
+                    if (Antechambers(zones[i]).Count > 0) left.Add(zones[i]);
+                    else dropped.Add(zones[i].name);
+                }
+                if (left.Count == 0)
+                {
+                    problems.Add($"기본 구역 \"{baseZone.name}\"에 \"구역 입구\" 조각이 없어 다른 구역을 붙이지 못했습니다.");
+                    return;
+                }
+                if (dropped.Count > 0)
+                    problems.Add($"기본 구역 \"{baseZone.name}\"에 \"구역 입구\" 조각이 없어 중개 방이 없는 구역({string.Join(", ", dropped)})을 붙이지 못했습니다.");
+                zones = left;
             }
 
             // 연관 구역끼리 묶는다
@@ -707,9 +765,25 @@ namespace DungeonProto.DungeonGen.Layout
             hosts.InsertRange(0, needing);
 
             int tries = 0;
+            List<TileSpec> rooms = Antechambers(zone);
             for (int h = 0; h < hosts.Count; h++)
             {
                 PlacedTile host = hosts[h];
+                if (rooms.Count > 0)
+                {
+                    // 중개 방이 있는 구역: 기본 구역 조각의 열린 연결 소켓에 중개 방을 놓고, 그 구역 쪽 소켓에서 구역을 키운다
+                    if (strict && !ZoneDistanceOk(zone, host.startDistance + 1)) continue;
+                    List<Cand> roomCands = RoomCandidates(zone, host, rooms);
+                    for (int c = 0; c < roomCands.Count; c++)
+                    {
+                        Mark mark = Snapshot();
+                        PlacedTile room = PlaceCandidate(host, roomCands[c], TileRole.Antechamber, host.pathIndex, host.depth);
+                        if (GrowFromAntechamber(zone, room, strict) && (!strict || ApartOk(zone))) return true;
+                        Rollback(mark);
+                        if (++tries >= 30) return false;
+                    }
+                    continue;
+                }
                 // 겸용 소켓이 있는 조각에는 "구역 입구" 조각 없이 구역을 바로 붙인다
                 for (int s = 0; s < host.spec.sockets.Count; s++)
                 {
@@ -745,13 +819,97 @@ namespace DungeonProto.DungeonGen.Layout
             return false;
         }
 
-        /// <summary>기본 구역 쪽 구역 입구의 출입 소켓에서 구역을 키운다.</summary>
+        /// <summary>
+        /// host 에 붙일 중개 방의 후보. 중개 방마다 구역이 놓일 층이 다르면(옆으로, 아래로 떨어지는, 위로 올라가는 중개 방)
+        /// 그 층이 host 둘레에서 덜 붐비고 다른 구역이 덜 놓인 것부터 본다. 그래서 옆이 붐비면 위아래로 붙고, 구역이 층마다 고르게 나뉜다.
+        /// 모든 중개 방이 같은 층으로 이어지면 전과 같이 확률대로 고른다.
+        /// </summary>
+        List<Cand> RoomCandidates(ZoneSpec zone, PlacedTile host, List<TileSpec> rooms)
+        {
+            bool differ = false;
+            for (int i = 1; i < rooms.Count && !differ; i++) differ = LandingDelta(rooms[i]) != LandingDelta(rooms[0]);
+            if (!differ) return BuildCandidates(host, rooms, false, 0, 0, 0.5, FilterAny, 0, 0, 4);
+
+            var weights = new List<double>(rooms.Count);
+            for (int i = 0; i < rooms.Count; i++) weights.Add(Weight(rooms[i], false) * LevelRoom(host, host.level + LandingDelta(rooms[i])));
+            List<TileSpec> order = rng.WeightedOrder(rooms, weights);
+            var result = new List<Cand>();
+            var one = new List<TileSpec>(1);
+            for (int i = 0; i < order.Count && result.Count < 4; i++)
+            {
+                one.Clear();
+                one.Add(order[i]);
+                result.AddRange(BuildCandidates(host, one, false, 0, 0, 0.5, FilterAny, 0, 0, 2));
+            }
+            return result;
+        }
+
+        /// <summary>
+        /// 이 중개 방으로 붙은 구역이 기본 구역의 바닥보다 몇 층 위(아래면 음수)에 놓이는지의 어림.
+        /// 첫 구역 쪽 소켓과 첫 기본 구역 쪽 소켓으로 센다: 바닥 소켓은 한 층 아래로, 천장 소켓은 한 층 위로 이어진다.
+        /// </summary>
+        int LandingDelta(TileSpec room)
+        {
+            int zoneSide = 0, baseSide = 0;
+            bool haveZone = false, haveBase = false;
+            for (int s = 0; s < room.sockets.Count; s++)
+            {
+                SocketSpec socket = room.sockets[s];
+                if (!Usable(socket)) continue;
+                // 소켓 너머의 바닥이 이 조각의 바닥에서 몇 층 위인지
+                int beyond = socket.dy < 0 ? socket.level - 1 : socket.level;
+                if (socket.baseSide) { if (!haveBase) { baseSide = beyond; haveBase = true; } }
+                else if (socket.entrance && !haveZone) { zoneSide = beyond; haveZone = true; }
+            }
+            return zoneSide - baseSide;
+        }
+
+        /// <summary>
+        /// host 둘레의 층 level 이 얼마나 비어 있는지 (0~1.1). 층의 범위 밖이면 0이다.
+        /// host 에서 3칸 안의 빈칸 비율에, 이미 그 층에 놓인 다른 구역의 수만큼 나눈다.
+        /// </summary>
+        double LevelRoom(PlacedTile host, int level)
+        {
+            if (level < spec.levelMin || level > spec.levelMax) return 0.0;
+            const int reach = 3;
+            int total = 0, used = 0;
+            for (int x = host.cellX - reach; x <= host.cellX + host.Width - 1 + reach; x++)
+            {
+                for (int z = host.cellZ - reach; z <= host.cellZ + host.Depth - 1 + reach; z++)
+                {
+                    total++;
+                    if (!occupied.TryGetValue(LayoutMath.CellKey(x, z), out List<int> list)) continue;
+                    for (int i = 0; i < list.Count; i++)
+                        if (tiles[list[i]].level <= level && tiles[list[i]].TopLevel >= level) { used++; break; }
+                }
+            }
+            int zonesHere = 0;
+            foreach (KeyValuePair<int, int> pair in zoneFirstInterior)
+                if (tiles[pair.Value].level <= level && tiles[pair.Value].TopLevel >= level) zonesHere++;
+            return (0.1 + (double)(total - used) / total) / (1 + zonesHere);
+        }
+
+        /// <summary>놓인 중개 방의 구역 쪽 소켓(출입 소켓) 가운데 하나에서 구역을 키운다. 소켓은 무작위 순서로 본다.</summary>
+        bool GrowFromAntechamber(ZoneSpec zone, PlacedTile room, bool strict)
+        {
+            var sockets = new List<int>();
+            for (int s = 0; s < room.spec.sockets.Count; s++)
+                if (room.spec.sockets[s].entrance && room.linkTile[s] < 0 && Usable(room.spec.sockets[s])) sockets.Add(s);
+            rng.Shuffle(sockets);
+            for (int i = 0; i < sockets.Count; i++)
+                if (GrowZone(zone, room, sockets[i], strict)) return true;
+            return false;
+        }
+
+        /// <summary>기본 구역 쪽 구역 입구의 출입 소켓, 또는 중개 방의 구역 쪽 소켓에서 구역을 키운다.</summary>
         bool GrowZone(ZoneSpec zone, PlacedTile baseEntrance, int entranceSocket, bool strict)
         {
             var fits = new List<Cand>();
+            bool viaRoom = IsAntechamber(baseEntrance.spec);
             if (zone.type == LayoutZoneType.Special)
             {
-                for (int t = 0; t < zone.tiles.Count; t++) CollectFits(baseEntrance, entranceSocket, zone.tiles[t], fits);
+                for (int t = 0; t < zone.tiles.Count; t++)
+                    if (!IsAntechamber(zone.tiles[t])) CollectFits(baseEntrance, entranceSocket, zone.tiles[t], fits);
                 if (fits.Count == 0) return false;
                 PlaceCandidate(baseEntrance, PickFit(fits), TileRole.Special, baseEntrance.pathIndex, baseEntrance.depth);
                 return true;
@@ -770,8 +928,8 @@ namespace DungeonProto.DungeonGen.Layout
                     case LayoutTileKind.LevelChange: if (UseLevels && zone.allowLevelChange) interior.Add(tile); break;
                     case LayoutTileKind.DeadEnd: dead.Add(tile); break;
                 }
-                // 구역의 입구가 될 수 있는 조각: "구역 입구" 조각과, 겸용 소켓이 있는 다른 조각
-                if (tile.kind != LayoutTileKind.Special && tile.kind != LayoutTileKind.Start && HasEntranceSocket(tile)) entries.Add(tile);
+                // 구역의 입구가 될 수 있는 조각: "구역 입구" 조각과, 겸용 소켓이 있는 다른 조각 (중개 방은 그 앞에 놓이는 방이라 뺀다)
+                if (tile.kind != LayoutTileKind.Special && tile.kind != LayoutTileKind.Start && !IsAntechamber(tile) && HasEntranceSocket(tile)) entries.Add(tile);
             }
             for (int t = 0; t < entries.Count; t++) CollectFits(baseEntrance, entranceSocket, entries[t], fits);
             if (fits.Count == 0) return false;
@@ -791,7 +949,7 @@ namespace DungeonProto.DungeonGen.Layout
                 // 출입구가 여럿인 구역
                 int wanted = rng.Range(Math.Max(1, zone.minEntrances), Math.Max(1, zone.maxEntrances)) - 1;
                 for (int e = 0; e < wanted; e++)
-                    if (!AddExtraEntrance(zone, zoneTiles, entries)) break;
+                    if (!(viaRoom ? AddExtraAntechamber(zone, zoneTiles, entries) : AddExtraEntrance(zone, zoneTiles, entries))) break;
                 return true;
             }
             return false;
@@ -932,6 +1090,67 @@ namespace DungeonProto.DungeonGen.Layout
             return false;
         }
 
+        /// <summary>
+        /// 중개 방이 있는 구역에 출입구를 하나 더 낸다: 구역에 가까운 기본 구역 조각에 중개 방을 놓고, 그 구역 쪽 소켓에 구역의 입구 조각을 붙인 뒤,
+        /// 그 입구 조각이 이미 놓인 구역 안쪽과 이어지게 한다 (맞닿아 있거나 짧은 통로로).
+        /// </summary>
+        bool AddExtraAntechamber(ZoneSpec zone, List<PlacedTile> zoneTiles, List<TileSpec> entries)
+        {
+            List<TileSpec> rooms = Antechambers(zone);
+            if (rooms.Count == 0 || zoneTiles.Count == 0) return false;
+            // 구역의 가운데에서 가까운 기본 구역 조각부터 본다
+            long sumX = 0, sumZ = 0;
+            for (int i = 0; i < zoneTiles.Count; i++)
+            {
+                sumX += zoneTiles[i].cellX * 2 + zoneTiles[i].Width;
+                sumZ += zoneTiles[i].cellZ * 2 + zoneTiles[i].Depth;
+            }
+            long centerX = sumX / zoneTiles.Count, centerZ = sumZ / zoneTiles.Count;
+            var hosts = new List<PlacedTile>();
+            for (int i = 0; i < tiles.Count; i++)
+                if (tiles[i].zoneId == baseZone.id && !tiles[i].removed) hosts.Add(tiles[i]);
+            hosts.Sort((a, b) =>
+            {
+                long ax = a.cellX * 2 + a.Width - centerX, az = a.cellZ * 2 + a.Depth - centerZ;
+                long bx = b.cellX * 2 + b.Width - centerX, bz = b.cellZ * 2 + b.Depth - centerZ;
+                long da = ax * ax + az * az, db = bx * bx + bz * bz;
+                return da != db ? da.CompareTo(db) : a.index.CompareTo(b.index);
+            });
+            var fits = new List<Cand>();
+            int tries = 0;
+            for (int h = 0; h < hosts.Count && h < 24; h++)
+            {
+                List<Cand> cands = BuildCandidates(hosts[h], rooms, false, 0, 0, 0.5, FilterAny, 0, 0, 3);
+                for (int c = 0; c < cands.Count; c++)
+                {
+                    Mark mark = Snapshot();
+                    PlacedTile room = PlaceCandidate(hosts[h], cands[c], TileRole.Antechamber, hosts[h].pathIndex, hosts[h].depth);
+                    for (int s = 0; s < room.spec.sockets.Count; s++)
+                    {
+                        if (!room.spec.sockets[s].entrance || room.linkTile[s] >= 0) continue;
+                        fits.Clear();
+                        for (int t = 0; t < entries.Count; t++) CollectFits(room, s, entries[t], fits);
+                        rng.Shuffle(fits);
+                        for (int f = 0; f < fits.Count && f < 4; f++)
+                        {
+                            Mark inner = Snapshot();
+                            PlacedTile entry = PlaceCandidate(room, fits[f], TileRole.ZoneEntrance, hosts[h].pathIndex, hosts[h].depth);
+                            if (LinkToBase(entry))
+                            {
+                                zoneTiles.Add(entry);
+                                return true;
+                            }
+                            Rollback(inner);
+                        }
+                    }
+                    Rollback(mark);
+                    if (++tries >= 16) return false;
+                }
+            }
+            return false;
+        }
+
+        /// <summary>조각의 열린 연결 소켓을 같은 구역의 이미 놓인 조각과 잇는다: 맞닿아 있으면 바로, 아니면 짧은 이음 통로로.</summary>
         bool LinkToBase(PlacedTile tile)
         {
             for (int s = 0; s < tile.spec.sockets.Count; s++)
@@ -972,7 +1191,11 @@ namespace DungeonProto.DungeonGen.Layout
         {
             var sources = new List<PlacedTile>();
             for (int i = 0; i < tiles.Count; i++)
+            {
                 if (tiles[i].role == TileRole.MainPath || tiles[i].role == TileRole.Start) sources.Add(tiles[i]);
+                // 중개 방의 남은 기본 구역 쪽 소켓에서도 기본 구역의 가지가 뻗을 수 있다 (소켓의 확률이 0이면 뻗지 않는다)
+                else if (tiles[i].role == TileRole.Antechamber && FreeBaseSide(tiles[i]) >= 0) sources.Add(tiles[i]);
+            }
             rng.Shuffle(sources);
             return sources;
         }
@@ -1029,7 +1252,10 @@ namespace DungeonProto.DungeonGen.Layout
                 PlacedTile tile = tiles[t];
                 for (int s = 0; s < tile.spec.sockets.Count; s++)
                 {
-                    if (tile.linkTile[s] >= 0 || !tile.spec.sockets[s].IsConnect) continue;
+                    if (tile.linkTile[s] >= 0) continue;
+                    // 중개 방의 남은 기본 구역 쪽 소켓: 기본 구역 조각의 소켓과 맞닿아 있으면 기본 구역의 고리 확률로 연다
+                    if (tile.spec.sockets[s].baseSide) { OpenBaseSide(tile, s, false); continue; }
+                    if (!tile.spec.sockets[s].IsConnect) continue;
                     if (!FindFacing(tile, s, out PlacedTile other, out int otherSocket)) continue;
                     if (other.index < tile.index || !CanLink(tile, s, other, otherSocket)) continue;
                     ZoneSpec zone = zoneById[tile.zoneId];
@@ -1039,6 +1265,34 @@ namespace DungeonProto.DungeonGen.Layout
                     if (rng.Chance(chance)) Connect(tile, s, other, otherSocket, true);
                 }
             }
+        }
+
+        /// <summary>중개 방의 아직 열리지 않은 기본 구역 쪽 소켓. 없으면 -1.</summary>
+        static int FreeBaseSide(PlacedTile tile)
+        {
+            for (int s = 0; s < tile.spec.sockets.Count; s++)
+                if (tile.spec.sockets[s].baseSide && tile.linkTile[s] < 0 && tile.spec.sockets[s].chance > 0.0) return s;
+            return -1;
+        }
+
+        /// <summary>
+        /// 중개 방의 기본 구역 쪽 소켓을 맞닿은 기본 구역 조각의 연결 소켓과 잇는다. force 가 거짓이면 기본 구역의 고리 확률에 소켓의 확률을 곱해 정한다.
+        /// </summary>
+        bool OpenBaseSide(PlacedTile room, int socket, bool force)
+        {
+            if (!FindFacing(room, socket, out PlacedTile other, out int otherSocket)) return false;
+            SocketSpec mine = room.spec.sockets[socket], theirs = other.spec.sockets[otherSocket];
+            if (other.zoneId != baseZone.id || !theirs.IsConnect || other.linkTile[otherSocket] >= 0) return false;
+            if (!HasRoom(room, socket) || !HasRoom(other, otherSocket)) return false;
+            if (room.spec.maxEntranceLinks > 0 && EntranceLinks(room, tiles) >= room.spec.maxEntranceLinks) return false;
+            if (other.spec.maxEntranceLinks > 0 && EntranceLinks(other, tiles) >= other.spec.maxEntranceLinks) return false;
+            if (!force)
+            {
+                double chance = spec.loopChance * Math.Min(1.0, Math.Max(0.0, mine.chance)) * Math.Min(1.0, Math.Max(0.0, theirs.chance));
+                if (!rng.Chance(chance)) return false;
+            }
+            Connect(room, socket, other, otherSocket, true);
+            return true;
         }
 
         void MakeBridges()
@@ -1058,7 +1312,7 @@ namespace DungeonProto.DungeonGen.Layout
                     for (int s = 0; s < tile.spec.sockets.Count; s++)
                     {
                         SocketSpec socket = tile.spec.sockets[s];
-                        if (tile.linkTile[s] >= 0 || !socket.IsConnect || socket.typeId != bridge.typeId || socket.chance <= 0.0) continue;
+                        if (tile.linkTile[s] >= 0 || !socket.IsConnect || socket.IsVertical || socket.typeId != bridge.typeId || socket.chance <= 0.0) continue;
                         open.Add(((long)t << 16) | (uint)s);
                     }
                 }
@@ -1084,7 +1338,7 @@ namespace DungeonProto.DungeonGen.Layout
         {
             if (!bridgeTiles.TryGetValue(from.zoneId, out BridgeTile bridge)) return false;
             SocketSpec fromSocket = from.spec.sockets[socket];
-            if (!fromSocket.IsConnect || fromSocket.typeId != bridge.typeId || maxCells <= 0) return false;
+            if (!fromSocket.IsConnect || fromSocket.IsVertical || fromSocket.typeId != bridge.typeId || maxCells <= 0) return false;
             if (from.linkTile[socket] >= 0 || !HasRoom(from, socket) || !MayNeighbor(from.spec, bridge.tile)) return false;
             int level = from.socketLevel[socket];
             if (level < spec.levelMin || level > spec.levelMax) return false;
@@ -1185,7 +1439,9 @@ namespace DungeonProto.DungeonGen.Layout
         bool FindFacing(PlacedTile tile, int socket, out PlacedTile other, out int otherSocket)
         {
             other = null; otherSocket = -1;
-            long key = LayoutMath.SocketKey(tile.socketX[socket], tile.socketZ[socket], -tile.socketDX[socket], -tile.socketDZ[socket], tile.socketLevel[socket]);
+            SocketSpec mine = tile.spec.sockets[socket];
+            if (!Usable(mine)) return false;
+            long key = LayoutMath.SocketKey(tile.socketX[socket], tile.socketZ[socket], -tile.socketDX[socket], -tile.socketDZ[socket], -mine.dy, tile.socketLevel[socket]);
             if (!openSockets.TryGetValue(key, out long packed)) return false;
             other = tiles[(int)(packed >> 16)];
             otherSocket = (int)(packed & 0xFFFF);
@@ -1243,8 +1499,24 @@ namespace DungeonProto.DungeonGen.Layout
                     TileSpec tile = zone.tiles[t];
                     if (tile.minCount <= 0 || tile.chance <= 0.0) continue;
                     if (tile.kind == LayoutTileKind.Start || tile.kind == LayoutTileKind.ZoneEntrance || tile.kind == LayoutTileKind.Special) continue;
+                    if (tile.kind == LayoutTileKind.Antechamber) continue;
                     for (int guard = 0; Count(tile) < tile.minCount && guard < 8; guard++)
                         if (!ForcePlace(tile, fits)) break;
+                }
+            }
+
+            // 1-1. 중개 방: 반드시 이어져야 하는 기본 구역 쪽 소켓과 "출입구로 열리는 수의 최소"를 채운다 (기본 구역 쪽 소켓을 더 연다)
+            int roomLimit = tiles.Count;
+            for (int i = 0; i < roomLimit; i++)
+            {
+                PlacedTile room = tiles[i];
+                if (room.removed || !IsAntechamber(room.spec)) continue;
+                for (int s = 0; s < room.spec.sockets.Count; s++)
+                {
+                    SocketSpec socket = room.spec.sockets[s];
+                    if (!socket.baseSide || room.linkTile[s] >= 0) continue;
+                    if (!socket.required && EntranceLinks(room, tiles) >= room.spec.minEntranceLinks) continue;
+                    FillBaseSide(room, s, fits);
                 }
             }
 
@@ -1300,6 +1572,26 @@ namespace DungeonProto.DungeonGen.Layout
                     PlaceCandidate(source, fits[rng.Next(fits.Count)], GrowRole(tile), source.pathIndex, source.depth);
                     return true;
                 }
+            }
+            return false;
+        }
+
+        /// <summary>중개 방의 기본 구역 쪽 소켓 하나를 연다: 맞닿은 기본 구역 조각이 있으면 그것과, 없으면 기본 구역의 막다른 방이나 방을 붙인다.</summary>
+        bool FillBaseSide(PlacedTile room, int socket, List<Cand> fits)
+        {
+            if (OpenBaseSide(room, socket, true)) return true;
+            if (room.spec.sockets[socket].use == LayoutSocketUse.LoopOnly) return false;
+            List<TileSpec>[] pools = GrowPools(baseZone);
+            for (int pass = 0; pass < 2; pass++)
+            {
+                fits.Clear();
+                List<TileSpec> pool = pools[pass == 0 ? 1 : 0];
+                for (int t = 0; t < pool.Count; t++)
+                    if (pass == 0 || pool[t].kind != LayoutTileKind.Corridor) CollectFits(room, socket, pool[t], fits);
+                if (fits.Count == 0) continue;
+                Cand pick = PickFit(fits);
+                PlaceCandidate(room, pick, GrowRole(pick.tile), room.pathIndex, room.depth);
+                return true;
             }
             return false;
         }
@@ -1427,8 +1719,10 @@ namespace DungeonProto.DungeonGen.Layout
             for (int s = 0; s < from.spec.sockets.Count; s++)
             {
                 SocketSpec socket = from.spec.sockets[s];
-                if (from.linkTile[s] >= 0 || !socket.IsConnect || socket.use == LayoutSocketUse.LoopOnly) continue;
+                // 중개 방의 기본 구역 쪽 소켓에서는 기본 구역의 조각이 뻗는다 (어떤 조각이 붙는지는 CollectFits 가 가린다)
+                if (from.linkTile[s] >= 0 || !(socket.IsConnect || socket.baseSide) || socket.use == LayoutSocketUse.LoopOnly) continue;
                 if (growingMain && socket.use == LayoutSocketUse.NotOnMainPath) continue;
+                if (!Usable(socket)) continue;
                 int dx = from.socketDX[s], dz = from.socketDZ[s];
                 if (filter == FilterNot && dx == filterX && dz == filterZ) continue;
                 if (filter == FilterOnly && (dx != filterX || dz != filterZ)) continue;
@@ -1459,6 +1753,7 @@ namespace DungeonProto.DungeonGen.Layout
         /// <summary>
         /// from 의 소켓 하나에 조각 하나를 붙일 수 있는 모든 방법(회전, 맞댈 소켓)을 모은다.
         /// 같은 구역의 조각이면 연결 소켓으로, 다른 구역의 조각이면 출입구로 붙인다 (겸용 소켓은 둘 다 된다).
+        /// 중개 방은 다르다: 기본 구역 쪽 소켓(연결 소켓)은 기본 구역 조각의 같은 연결 소켓과, 구역 쪽 소켓(출입 소켓)은 자기 구역의 입구 조각의 출입 소켓과 붙는다.
         /// 조각과 소켓에 건 조건(개수, 거리, 이웃, 열리는 수, 층)을 지키는 것만 넣는다.
         /// </summary>
         void CollectFits(PlacedTile from, int fromSocket, TileSpec tile, List<Cand> into)
@@ -1467,19 +1762,48 @@ namespace DungeonProto.DungeonGen.Layout
             int maxCount = tile.MaxCount;
             if (maxCount > 0 && Count(tile) >= maxCount) return;
             SocketSpec target = from.spec.sockets[fromSocket];
+            if (!Usable(target)) return;
+            // 주 경로는 한 방향(내려가기만) 소켓을 지나지 않는다. 돌아올 길이 끊기기 쉽다
+            if (growingMain && target.IsVertical && target.oneWay) return;
             bool sameZone = tile.zoneId == from.zoneId;
+            bool fromRoom = IsAntechamber(from.spec), tileRoom = IsAntechamber(tile);
+            int link;
             if (sameZone)
             {
-                if (!target.IsConnect || target.use == LayoutSocketUse.LoopOnly) return;
-                if (growingMain && target.use == LayoutSocketUse.NotOnMainPath) return;
+                if (fromRoom != tileRoom && target.entrance)
+                {
+                    // 중개 방의 구역 쪽 소켓과 그 구역의 입구 조각 ("구역 입구", 특수, 겸용 소켓이 있는 조각)
+                    if ((fromRoom ? tile.kind : from.spec.kind) == LayoutTileKind.Start) return;
+                    if (!EntranceAllowed(tile)) return;
+                    link = LinkThreshold;
+                }
+                else
+                {
+                    if (!target.IsConnect || target.use == LayoutSocketUse.LoopOnly) return;
+                    if (growingMain && target.use == LayoutSocketUse.NotOnMainPath) return;
+                    link = LinkConnect;
+                }
                 if (!MayNeighbor(from.spec, tile)) return;
             }
             else
             {
-                if (!target.entrance) return;
                 // 구역끼리는 직접 이어지지 않는다. 한쪽은 기본 구역이어야 한다
                 if (from.zoneId != baseZone.id && tile.zoneId != baseZone.id) return;
-                if (!EntranceAllowed(tile)) return;
+                if (fromRoom || tileRoom)
+                {
+                    // 중개 방은 기본 구역 쪽 소켓으로만 기본 구역과 이어진다. 기본 구역 쪽에서는 보통의 연결 소켓이다
+                    if (fromRoom ? !target.baseSide : !target.IsConnect) return;
+                    if (target.use == LayoutSocketUse.LoopOnly) return;
+                    if (growingMain && target.use == LayoutSocketUse.NotOnMainPath) return;
+                    if (tileRoom && !EntranceAllowed(tile)) return;
+                    link = LinkRoomToBase;
+                }
+                else
+                {
+                    if (!target.entrance) return;
+                    if (!EntranceAllowed(tile)) return;
+                    link = LinkEntrance;
+                }
                 if (from.spec.maxEntranceLinks > 0 && EntranceLinks(from, tiles) >= from.spec.maxEntranceLinks) return;
             }
             if (!HasRoom(from, fromSocket)) return;
@@ -1492,6 +1816,8 @@ namespace DungeonProto.DungeonGen.Layout
             int tdx = from.socketDX[fromSocket], tdz = from.socketDZ[fromSocket];
             int absLevel = from.socketLevel[fromSocket];
             bool edge = IsEdge(tile);
+            // 가장자리 전용 조각은 뒤쪽 방향이 있어야 하므로 바닥·천장 소켓으로는 붙이지 않는다
+            if (edge && target.IsVertical) return;
             int rotations = tile.allowRotation ? 4 : 1;
             for (int rot = 0; rot < rotations; rot++)
             {
@@ -1499,10 +1825,20 @@ namespace DungeonProto.DungeonGen.Layout
                 {
                     SocketSpec socket = tile.sockets[s];
                     if (socket.typeId != target.typeId) continue;
-                    if (sameZone)
+                    // 바닥 소켓은 천장 소켓과, 벽 소켓은 벽 소켓과 만난다
+                    if (socket.dy != -target.dy) continue;
+                    if (growingMain && socket.IsVertical && socket.oneWay) continue;
+                    if (link == LinkConnect)
                     {
                         if (!socket.IsConnect || socket.use == LayoutSocketUse.LoopOnly) continue;
                         if (growingMain && socket.use == LayoutSocketUse.NotOnMainPath) continue;
+                    }
+                    else if (link == LinkRoomToBase)
+                    {
+                        if (tileRoom ? !socket.baseSide : !socket.IsConnect) continue;
+                        if (socket.use == LayoutSocketUse.LoopOnly) continue;
+                        // 확률이 0인 기본 구역 쪽 소켓은 열리지 않는다 (구역을 붙일 때도 쓰지 않는다)
+                        if (tileRoom && socket.chance <= 0.0) continue;
                     }
                     else if (!socket.entrance) continue;
                     LayoutMath.Rotate(socket.dx, socket.dz, rot, out int rdx, out int rdz);
@@ -1521,6 +1857,12 @@ namespace DungeonProto.DungeonGen.Layout
                 }
             }
         }
+
+        // 두 소켓을 잇는 방식. CollectFits 가 정한다
+        const int LinkConnect = 0;    // 같은 구역: 연결 소켓끼리
+        const int LinkThreshold = 1;  // 같은 구역: 중개 방의 구역 쪽 소켓과 그 구역 입구 조각의 출입 소켓
+        const int LinkEntrance = 2;   // 기본 구역과 다른 구역: 출입 소켓끼리
+        const int LinkRoomToBase = 3; // 기본 구역 조각의 연결 소켓과 중개 방의 기본 구역 쪽 소켓
 
         /// <summary>
         /// 조각을 이 자리, 이 층에 놓을 수 있는지. 같은 구역의 조각과는 위에서 보아 같은 칸을 차지할 수 없다 (층이 달라도).
@@ -1557,11 +1899,16 @@ namespace DungeonProto.DungeonGen.Layout
         /// <summary>새 조각이 이미 놓인 조각 other 와 같은 칸을 (다른 층에서) 함께 쓸 수 있는지.</summary>
         bool CanShareCell(TileSpec tile, ZoneSpec zone, int level, int top, bool topOnly, bool bottomOnly, PlacedTile other)
         {
-            if (other.zoneId == tile.zoneId) return false;
-            ZoneSpec otherZone = zoneById[other.zoneId];
-            if (!zone.allowOverlap || !otherZone.allowOverlap) return false;
             int otherTop = other.TopLevel;
             if (level <= otherTop && top >= other.level) return false; // 차지하는 층이 겹친다
+            bool room = IsAntechamber(tile) || IsAntechamber(other.spec);
+            // 같은 구역의 조각은 층이 달라도 위에서 보아 겹치지 않는다. 중개 방만 예외다: 자기 구역의 조각 위아래에 놓일 수 있다
+            // (중개 방에서 아래로 떨어지거나 위로 올라가 구역에 들어가는 입구)
+            if (other.zoneId == tile.zoneId) return room;
+            ZoneSpec otherZone = zoneById[other.zoneId];
+            // 겹침을 끈 구역의 것이어도 중개 방은 기본 구역의 조각 위아래에 놓일 수 있다 (구역의 문간이다)
+            bool gateway = room && (other.zoneId == baseZone.id || tile.zoneId == baseZone.id);
+            if (!gateway && (!zone.allowOverlap || !otherZone.allowOverlap)) return false;
             if (level > otherTop)
             {
                 // 새 조각이 위에 놓인다
@@ -1664,7 +2011,8 @@ namespace DungeonProto.DungeonGen.Layout
                 }
             }
             placedCount[tile.id] = Count(tile) + 1;
-            if (tile.kind != LayoutTileKind.ZoneEntrance && !zoneFirstInterior.ContainsKey(tile.zoneId)) zoneFirstInterior[tile.zoneId] = placed.index;
+            if (tile.kind != LayoutTileKind.ZoneEntrance && tile.kind != LayoutTileKind.Antechamber && !zoneFirstInterior.ContainsKey(tile.zoneId))
+                zoneFirstInterior[tile.zoneId] = placed.index;
             if (edgeX != 0 || edgeZ != 0)
             {
                 EdgeFree(tile, minX, minZ, rot, level, edgeX, edgeZ, out Strip strip);
@@ -1676,7 +2024,7 @@ namespace DungeonProto.DungeonGen.Layout
         }
 
         static long SocketKeyOf(PlacedTile tile, int s) =>
-            LayoutMath.SocketKey(tile.socketX[s], tile.socketZ[s], tile.socketDX[s], tile.socketDZ[s], tile.socketLevel[s]);
+            LayoutMath.SocketKey(tile.socketX[s], tile.socketZ[s], tile.socketDX[s], tile.socketDZ[s], tile.spec.sockets[s].dy, tile.socketLevel[s]);
 
         void Connect(PlacedTile a, int socketA, PlacedTile b, int socketB, bool loop)
         {
@@ -1692,7 +2040,15 @@ namespace DungeonProto.DungeonGen.Layout
             b.showsFrame[socketB] = !frameOnA;
             openSockets.Remove(SocketKeyOf(a, socketA));
             openSockets.Remove(SocketKeyOf(b, socketB));
-            connections.Add(new LayoutConnection { tileA = a.index, socketA = socketA, tileB = b.index, socketB = socketB, entrance = entrance, loop = loop });
+            SocketSpec specA = a.spec.sockets[socketA], specB = b.spec.sockets[socketB];
+            bool vertical = specA.IsVertical;
+            connections.Add(new LayoutConnection
+            {
+                tileA = a.index, socketA = socketA, tileB = b.index, socketB = socketB, entrance = entrance, loop = loop,
+                vertical = vertical, oneWay = vertical && (specA.oneWay || specB.oneWay),
+                // 바닥 소켓을 가진 쪽이 위에 놓인 조각이다
+                upperTile = !vertical ? -1 : specA.dy < 0 ? a.index : b.index,
+            });
         }
 
         Mark Snapshot() => new Mark { tiles = tiles.Count, connections = connections.Count, strips = strips.Count, bridges = bridgeCount };

@@ -46,6 +46,7 @@ namespace DungeonProto.DungeonGen
             spec.maxAttempts = Mathf.Max(1, dungeon.maxAttempts);
             spec.useBaseLevelChange = dungeon.useBaseLevelChange;
             spec.useLevelChangingEntrances = dungeon.useLevelChangingEntrances;
+            spec.useVerticalSockets = dungeon.useVerticalSockets;
 
             // 조각에 적힌 규격을 쓴다 (넘겨받은 것이 없을 때)
             for (int z = 0; z < dungeon.zones.Count && source.settings == null; z++)
@@ -135,7 +136,7 @@ namespace DungeonProto.DungeonGen
                     source.ReadSockets(tile, tileSpec, socketTypes);
                     // 층 수는 가장 높은 소켓까지는 되어야 한다. 옛 형식의 조각은 층 수를 적지 않았으므로 소켓 높이로 어림한다
                     int topSocket = 0;
-                    for (int k = 0; k < tileSpec.sockets.Count; k++) topSocket = Mathf.Max(topSocket, tileSpec.sockets[k].level);
+                    for (int k = 0; k < tileSpec.sockets.Count; k++) topSocket = Mathf.Max(topSocket, tileSpec.sockets[k].FloorLevel);
                     if (tileSpec.levels < topSocket + 1) tileSpec.levels = topSocket + 1;
                     if (tile.IsOldFormat) oldFormat++;
                     source.tilePrefabs.Add(tile);
@@ -206,6 +207,7 @@ namespace DungeonProto.DungeonGen
         /// <summary>
         /// 조각 프리팹의 소켓을 눈금 단위의 자리로 읽는다. 테두리(벽) 위에 있지 않거나, 자리 단위나 층 높이에 맞지 않거나,
         /// 바깥을 보지 않는 소켓은 빼고 알린다 (그런 소켓은 관리 툴의 조각 검사에서도 잡힌다).
+        /// 바닥·천장 소켓은 칸의 가운데, 층 높이의 배수 높이에서 아래나 위를 보는 것만 읽는다.
         /// </summary>
         void ReadSockets(DungeonTile tile, TileSpec tileSpec, List<SocketType> socketTypes)
         {
@@ -219,6 +221,11 @@ namespace DungeonProto.DungeonGen
                 if (socket.type == null || !IsActiveUnder(socket.transform, tile.transform)) continue;
                 Vector3 p = tile.transform.InverseTransformPoint(socket.transform.position);
                 Vector3 f = tile.transform.InverseTransformDirection(socket.transform.forward);
+                if (Mathf.Abs(f.y) > 0.5f || socket.type.IsVertical)
+                {
+                    ReadVerticalSocket(tile, tileSpec, socket, i, p, f, socketTypes);
+                    continue;
+                }
                 int dx = 0, dz = 0;
                 if (Mathf.Abs(f.x) > Mathf.Abs(f.z)) dx = f.x > 0f ? 1 : -1; else dz = f.z > 0f ? 1 : -1;
                 int hx = Mathf.RoundToInt(p.x / unit), hz = Mathf.RoundToInt(p.z / unit);
@@ -238,9 +245,40 @@ namespace DungeonProto.DungeonGen
                 {
                     hx = hx, hz = hz, dx = dx, dz = dz, level = level,
                     typeId = typeId, entrance = socket.type.IsEntrance, dual = socket.type.IsDual, sourceIndex = i,
+                    // 중개 방의 연결 소켓은 기본 구역 쪽이다
+                    baseSide = tile.kind == TileKind.Antechamber && !socket.type.IsEntrance,
                     chance = socket.Chance, required = socket.required, use = (LayoutSocketUse)(int)socket.use,
                 });
             }
+        }
+
+        /// <summary>바닥·천장 소켓 하나를 읽는다. 자리는 칸의 가운데(눈금), 층은 소켓이 놓인 면(바닥이 0, 한 층 위의 면이 1).</summary>
+        void ReadVerticalSocket(DungeonTile tile, TileSpec tileSpec, TileSocket socket, int index, Vector3 p, Vector3 f, List<SocketType> socketTypes)
+        {
+            int units = UnitsPerCell;
+            float unit = CellSize / units;
+            int dy = f.y > 0f ? 1 : -1;
+            int hx = Mathf.RoundToInt(p.x / unit), hz = Mathf.RoundToInt(p.z / unit);
+            int plane = Mathf.RoundToInt(p.y / LevelHeight);
+            bool straight = Mathf.Abs(f.y) > 0.999f && socket.type.IsVertical;
+            bool onGrid = Mathf.Abs(p.x - hx * unit) < 0.05f && Mathf.Abs(p.z - hz * unit) < 0.05f && Mathf.Abs(p.y - plane * LevelHeight) < 0.05f;
+            bool centre = hx % units == units / 2 && hz % units == units / 2
+                && hx > 0 && hx < tileSpec.width * units && hz > 0 && hz < tileSpec.depth * units;
+            bool onPlane = dy < 0 ? plane >= 0 : plane >= 1;
+            if (!straight || !onGrid || !centre || !onPlane)
+            {
+                notes.Add($"{tile.name}: 바닥·천장 소켓 \"{socket.name}\"의 자리가 규격에 맞지 않아 뺐습니다. 조각 검사에서 확인하세요.");
+                return;
+            }
+            int typeId = socketTypes.IndexOf(socket.type);
+            if (typeId < 0) { typeId = socketTypes.Count; socketTypes.Add(socket.type); }
+            tileSpec.sockets.Add(new SocketSpec
+            {
+                hx = hx, hz = hz, dx = 0, dz = 0, dy = dy, level = plane, oneWay = socket.oneWay,
+                typeId = typeId, entrance = socket.type.IsEntrance, dual = socket.type.IsDual, sourceIndex = index,
+                baseSide = tile.kind == TileKind.Antechamber && !socket.type.IsEntrance,
+                chance = socket.Chance, required = socket.required, use = (LayoutSocketUse)(int)socket.use,
+            });
         }
 
         static bool IsActiveUnder(Transform t, Transform root)

@@ -54,6 +54,12 @@ namespace DungeonProto.DungeonGen
             }
         }
 
+        /// <summary>
+        /// 조각의 맨 윗면(층 수 × 층 높이)에서 툴이 만드는 천장 판의 윗면까지 내려간 거리(m).
+        /// 위에 쌓이는 조각의 바닥 판이 그 사이에 온다. 천장 소켓의 막음은 이만큼 내려 놓아 천장 판의 구멍을 메운다.
+        /// </summary>
+        public float CeilingDrop => Mathf.Max(0f, levelHeight - Mathf.Min(wallHeight, levelHeight)) + floorThickness;
+
         /// <summary>실제로 쓰는 소켓 자리 단위(m). <see cref="socketStep"/> 을 칸에 맞게 다듬은 값이다.</summary>
         public float SocketUnit => cellSize / UnitsPerCell;
 

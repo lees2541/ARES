@@ -137,6 +137,9 @@ namespace DungeonProto.DungeonGen.EditorTools
             DungeonGenWindow.Open();
             window = EditorWindow.GetWindow<DungeonGenWindow>();
             window.position = WindowRect;
+            // 사람이 없는 실행이다. 저장하지 않은 소켓 변경을 두고 떠나도 묻는 창을 띄우지 않고 버리게 한다
+            window.Unattended = true;
+            saveChecked = false;
             var so = new SerializedObject(window);
             so.FindProperty("dungeon").objectReferenceValue = dungeon;
             so.FindProperty("zone").objectReferenceValue = baseZone;
@@ -180,7 +183,7 @@ namespace DungeonProto.DungeonGen.EditorTools
                     case -1: WarmUp(); break;
                     case 0: Shot(window, "window_1_zones.png", 0); BeginDrag(); break;
                     case 1: Shot(window, "window_7_drag.png", 0); EndDrag(); break;
-                    case 2: Shot(window, "window_8_dragged.png", 0); SetTab(1); break;
+                    case 2: Shot(window, "window_8_dragged.png", 0); SaveDragged(); SetTab(1); break;
                     case 3: Shot(window, "window_2_sockets.png", 1); ShowSocketGroup(); break;
                     case 4: Shot(window, "window_13_socket_groups.png", 1); GroupCheck(); SetTab(4); break;
                     case 5: Shot(window, "window_6_import.png", 4); ShowTempPreview(); break;
@@ -197,7 +200,21 @@ namespace DungeonProto.DungeonGen.EditorTools
                     case 12: Shot(popup, "window_3_create.png"); popup.Close(); ShowMall(); break;
                     case 13: if (mallShown) Shot(window, "window_4_mall.png", 0); ShowTempTile(3); break;
                     case 14: ClickCheck(); break;
-                    case 15: Shot(window, "window_12_socket_edit.png", 0); DoubleClickCheck(); break;
+                    case 15:
+                        // 두 번에 나눠 한다: 그림을 찍고 저장과 되돌리기를 본 뒤, 다음 차례에 다른 조각으로 떠난 결과를 본다
+                        if (!saveChecked)
+                        {
+                            Shot(window, "window_12_socket_edit.png", 0);
+                            SaveCheck();
+                            saveChecked = true;
+                            step--;
+                        }
+                        else
+                        {
+                            LeaveCheck();
+                            DoubleClickCheck();
+                        }
+                        break;
                     case 16: ShowProperties(false); break;
                     case 17: Shot(window, "window_14_tile_properties.png", 0); ShowLowerProperties(); break;
                     case 18: Shot(window, "window_16_tile_properties_lower.png", 0); ShowProperties(true); break;
@@ -214,7 +231,12 @@ namespace DungeonProto.DungeonGen.EditorTools
                     case 29: Spread3DCheck(); Shot(window, "window_24_preview_3d_spread.png", 3); ZoneMap3DView(); break;
                     case 30: ZoneMap3DCheck(); Shot(window, "window_25_preview_3d_zone_map.png", 3); Top3DView(); break;
                     case 31: Top3DCheck(); Shot(window, "window_26_preview_3d_top.png", 3); Sample3DView(); break;
-                    case 32: Sample3DCheck(); Shot(window, "window_27_preview_3d_sample.png", 3); break;
+                    case 32: Sample3DCheck(); Shot(window, "window_27_preview_3d_sample.png", 3); ShowVertical(); break;
+                    case 33: VerticalClickCheck(); break;
+                    case 34: Shot(window, "window_28_vertical_floor.png", 0); ShowVerticalCeiling(); break;
+                    case 35: VerticalDragCheck(); break;
+                    case 36: Shot(window, "window_29_vertical_ceiling.png", 0); ShowVerticalType(); break;
+                    case 37: Shot(window, "window_30_socket_face.png", 1); break;
                     default:
                         EditorApplication.update -= Tick;
                         File.WriteAllText("Logs/DungeonGen/capturecheck.txt",
@@ -473,7 +495,8 @@ namespace DungeonProto.DungeonGen.EditorTools
                     window.SetGroupOpen("tile.advanced", false);
                     // "자리" 는 접어서 "등장", "상태에 따라 켤 것" 이 한 그림에 들어오게 한다
                     window.SetGroupOpen("socket.place", false);
-                    window.ScrollRightPane(0f);
+                    // 그림 아래에 저장 줄과 소켓 정보 칸이 생겨 오른쪽 칸이 길어졌다. 조각 그림만큼 내려서 두 묶음이 그림에 들어오게 한다
+                    window.ScrollRightPane(230f);
                     window.SetGroupOpen("socket.appear", true);
                     window.SetGroupOpen("socket.toggles", true);
                     lines.AppendLine((window.IsGroupOpen("socket.toggles", false) && !window.IsGroupOpen("tile.basic", true) ? "OK    " : "FAIL  ")
@@ -536,27 +559,54 @@ namespace DungeonProto.DungeonGen.EditorTools
                         ("right click on an empty place adds the last socket type", 1, last, before + 1),
                         ("left click on the last type removes the socket", 0, "없음", before),
                     };
+                    // 그림에서 고친 것은 편집본에 들어간다. 창이 보여 주는 조각(ShownTile)에서 읽고, 프리팹 파일은 그대로인지 따로 본다
+                    bool fileKept = true;
                     foreach (var step in steps)
                     {
                         Click(at, step.button);
-                        string got = TypeAt(tile, edge, along);
-                        int count = tile.Sockets.Length;
+                        DungeonTile shown = window.ShownTile;
+                        string got = TypeAt(shown, edge, along);
+                        int count = shown.Sockets.Length;
                         bool ok = got == step.expect && count == step.count;
+                        fileKept &= tile.Sockets.Length == before && TypeAt(tile, edge, along) == "없음";
                         lines.AppendLine((ok ? "OK    " : "FAIL  ") + step.what + $"  ({edge} {along:0.##} m: {got}, sockets {count})");
                     }
+                    lines.AppendLine((fileKept ? "OK    " : "FAIL  ") + "clicks in the tile picture do not change the prefab file (Save was not pressed)");
 
-                    // 선택하지 않은 소켓은 처음 누를 때 선택만 한다 (유형이 바뀌지 않는다)
+                    // 선택하지 않은 소켓은 끌어도 옮겨지지 않고, 처음 누를 때 선택만 하며 그 소켓의 정보가 나온다
                     if (window.SocketPointsInWindow.Length > 0)
                     {
-                        string was = tile.Sockets[0].type.Label;
+                        window.SelectSocket(tile, -1);
+                        DungeonTile shown = window.ShownTile;
+                        string placeWas = PlaceOf(shown, 0);
+                        Vector2 from = window.SocketPointsInWindow[0];
+                        Send(EventType.MouseDown, from);
+                        Send(EventType.MouseDrag, from + new Vector2(18f, 0f));
+                        Send(EventType.MouseUp, from + new Vector2(18f, 0f));
+                        bool stayed = PlaceOf(window.ShownTile, 0) == placeWas;
+                        lines.AppendLine((stayed ? "OK    " : "FAIL  ") + "dragging a socket that is not selected does not move it (it only selects it)");
+
+                        window.SelectSocket(tile, -1);
+                        shown = window.ShownTile;
+                        string was = shown.Sockets[0].type.Label;
                         Click(window.SocketPointsInWindow[0], 0);
-                        bool kept = tile.Sockets.Length == before && tile.Sockets[0].type.Label == was;
+                        shown = window.ShownTile;
+                        bool kept = shown.Sockets.Length == before && shown.Sockets[0].type.Label == was;
                         lines.AppendLine((kept ? "OK    " : "FAIL  ") + "the first click on an unselected socket only selects it");
+                        string info = window.SocketInfoPlace ?? "";
+                        bool described = info.Contains("변의") && info.Contains("%");
+                        lines.AppendLine((described ? "OK    " : "FAIL  ") + "the clicked socket's information shows its place and the ratio along the side"
+                            + $"  (\"{info}\")");
                     }
 
-                    // 화면 그림에 담을 모습: 빈 자리에 소켓 하나를 더해 선택해 둔다
+                    // 화면 그림에 담을 모습: 빈 자리에 소켓 하나를 더해 선택해 둔다 (저장 전)
                     Click(at, 0);
-                    lines.AppendLine($"      left for the picture: {TypeAt(tile, edge, along)} at {edge} {along:0.##} m, sockets {tile.Sockets.Length}");
+                    clickEdge = edge;
+                    clickAlong = along;
+                    clickAt = at;
+                    clickBefore = before;
+                    lines.AppendLine($"      left for the picture: {TypeAt(window.ShownTile, edge, along)} at {edge} {along:0.##} m, sockets {window.ShownTile.Sockets.Length}"
+                        + $", unsaved {window.HasUnsavedSocketEdits}, in the file {tile.Sockets.Length}");
                 }
             }
             catch (System.Exception e)
@@ -565,6 +615,79 @@ namespace DungeonProto.DungeonGen.EditorTools
             }
             File.WriteAllText("Logs/DungeonGen/clickcheck.txt", lines.ToString());
             window.Repaint();
+        }
+
+        static bool saveChecked;
+        static TileEdge clickEdge;
+        static float clickAlong;
+        static Vector2 clickAt;
+        static int clickBefore;
+
+        /// <summary>
+        /// 저장 줄: "저장"을 눌러야 프리팹 파일에 적히고, "되돌리기"는 저장하지 않은 것을 버린다.
+        /// 끝에 저장하지 않은 변경을 둔 채 다른 조각을 골라 둔다. 그 결과는 다음 차례에 <see cref="LeaveCheck"/> 가 본다.
+        /// </summary>
+        static void SaveCheck()
+        {
+            var lines = new System.Text.StringBuilder();
+            try
+            {
+                DungeonTile tile = baseZone.tiles[3].tile;
+                string path = AssetDatabase.GetAssetPath(tile);
+                bool waiting = window.HasUnsavedSocketEdits && tile.Sockets.Length == clickBefore;
+                bool saved = window.SaveSocketEdits();
+                tile = AssetDatabase.LoadAssetAtPath<DungeonTile>(path);
+                string added = TypeAt(tile, clickEdge, clickAlong);
+                bool written = waiting && saved && !window.HasUnsavedSocketEdits && tile.Sockets.Length == clickBefore + 1 && added != "없음";
+                lines.AppendLine((written ? "OK    " : "FAIL  ") + "the added socket is written to the prefab file only when Save is pressed"
+                    + $"  (unsaved before {waiting}, saved {saved}, in the file {tile.Sockets.Length}: {added})");
+
+                // 저장한 소켓(선택된 채다)을 눌러 다음 소켓으로 바꾼 뒤 되돌린다
+                Click(clickAt, 0);
+                string changed = TypeAt(window.ShownTile, clickEdge, clickAlong);
+                bool dirty = window.HasUnsavedSocketEdits && changed != added;
+                window.DiscardSocketEdits();
+                bool reverted = dirty && !window.HasUnsavedSocketEdits && TypeAt(window.ShownTile, clickEdge, clickAlong) == added
+                    && TypeAt(AssetDatabase.LoadAssetAtPath<DungeonTile>(path), clickEdge, clickAlong) == added;
+                lines.AppendLine((reverted ? "OK    " : "FAIL  ") + "Revert discards the unsaved socket change and shows the saved tile again"
+                    + $"  (changed to {changed}, back to {TypeAt(window.ShownTile, clickEdge, clickAlong)})");
+
+                // 저장하지 않은 변경을 둔 채 다른 조각을 고른다. 사람이 있으면 저장할지 묻고, 이 실행(Unattended)에서는 버린다.
+                // 되돌린 뒤에도 그 소켓이 선택된 채라서, 한 번 더 누르면 다음 소켓으로 바뀐다
+                Click(clickAt, 0);
+                leaveDirty = window.HasUnsavedSocketEdits;
+                leaveType = added;
+                ShowTempTile(2);
+            }
+            catch (System.Exception e)
+            {
+                lines.AppendLine("FAIL  the save check stopped: " + e.GetType().Name + ": " + e.Message);
+            }
+            File.AppendAllText("Logs/DungeonGen/clickcheck.txt", lines.ToString());
+            window.Repaint();
+        }
+
+        static bool leaveDirty;
+        static string leaveType;
+
+        /// <summary>저장하지 않은 소켓 변경을 둔 채 다른 조각으로 갔을 때: 편집본이 닫히고(이 실행에서는 버림) 프리팹 파일은 저장한 모습 그대로다.</summary>
+        static void LeaveCheck()
+        {
+            string line;
+            try
+            {
+                DungeonTile tile = baseZone.tiles[3].tile;
+                string now = TypeAt(tile, clickEdge, clickAlong);
+                bool closed = leaveDirty && !window.HasUnsavedSocketEdits && TileFactory.DraftRoot == null && now == leaveType;
+                line = (closed ? "OK    " : "FAIL  ") + "leaving a tile with unsaved socket changes closes the draft (unattended: discarded, the file keeps the saved socket)"
+                    + $"  (unsaved before leaving {leaveDirty}, after {window.HasUnsavedSocketEdits}, in the file {now})\n";
+            }
+            catch (System.Exception e)
+            {
+                line = "FAIL  the leave check stopped: " + e.GetType().Name + ": " + e.Message + "\n";
+            }
+            File.AppendAllText("Logs/DungeonGen/clickcheck.txt", line);
+            ShowTempTile(3);
         }
 
         static void DoubleClickCheck()
@@ -605,20 +728,47 @@ namespace DungeonProto.DungeonGen.EditorTools
             dragFrom = window.SocketPointsInWindow[0];
             Send(EventType.MouseDown, dragFrom);
             Send(EventType.MouseDrag, dragFrom + new Vector2(18f, 0f));
+            string first = window.DiagramCaption ?? "";
             Send(EventType.MouseDrag, dragFrom + new Vector2(36f, 3f));
+            dragCaption = window.DiagramCaption ?? "";
+            dragCaptionMoved = first != dragCaption;
             window.Repaint();
         }
+
+        static string dragCaption = "";
+        static bool dragCaptionMoved;
 
         static void EndDrag()
         {
             if (dragBefore == null || window.SocketPointsInWindow.Length == 0) return;
             Send(EventType.MouseUp, dragFrom + new Vector2(36f, 3f));
             DungeonTile tile = baseZone.tiles[2].tile;
-            string after = PlaceOf(tile, 0);
+            // 끈 것은 편집본에 들어간다. 창이 보여 주는 조각에서 읽고, 프리팹 파일은 "저장" 전까지 그대로인지 본다
+            string after = PlaceOf(window.ShownTile, 0);
             bool moved = after != dragBefore && after.Contains("South") && !after.Contains("not on a wall");
+            string line = dragCaption.Split('\n')[0];
+            bool ratio = line.Contains("변의") && line.Contains("%") && dragCaptionMoved;
+            bool fileKept = window.HasUnsavedSocketEdits && PlaceOf(tile, 0) == dragBefore;
+            dragAfter = after;
             File.WriteAllText("Logs/DungeonGen/dragcheck.txt",
-                (moved ? "OK    " : "FAIL  ") + "dragging a socket in the preview moves it along the wall\n  before: " + dragBefore + "\n  after:  " + after + "\n");
+                (moved ? "OK    " : "FAIL  ") + "dragging the selected socket in the tile picture moves it along the wall\n  before: " + dragBefore + "\n  after:  " + after + "\n"
+                + (ratio ? "OK    " : "FAIL  ") + "while dragging, the caption follows the mouse with the place and the ratio along the side\n  caption: " + line + "\n"
+                + (fileKept ? "OK    " : "FAIL  ") + "the prefab file is not changed until Save is pressed\n  in the file: " + PlaceOf(tile, 0) + "\n");
             window.Repaint();
+        }
+
+        static string dragAfter;
+
+        /// <summary>끌어 옮긴 소켓을 "저장"으로 프리팹 파일에 적는다 (저장 전의 모습을 그림으로 찍은 뒤에 부른다).</summary>
+        static void SaveDragged()
+        {
+            if (dragAfter == null) return;
+            bool saved = window.SaveSocketEdits();
+            DungeonTile tile = baseZone.tiles[2].tile;
+            string inFile = PlaceOf(tile, 0);
+            bool written = saved && !window.HasUnsavedSocketEdits && inFile == dragAfter;
+            File.AppendAllText("Logs/DungeonGen/dragcheck.txt",
+                (written ? "OK    " : "FAIL  ") + "Save writes the moved socket to the prefab file\n  in the file: " + inFile + "\n");
         }
 
         /// <summary>실제 데이터(복합 쇼핑몰)가 있으면 그것을 고른 모습도 찍는다.</summary>
@@ -1335,8 +1485,229 @@ namespace DungeonProto.DungeonGen.EditorTools
         }
 
 
+        // ── 바닥·천장 소켓: 떨어지는 중개 방(바닥에 출입 소켓)과 천장에 같은 소켓을 둔 입구 조각을 조각 그림에서 만든다.
+        //    결과는 Logs/DungeonGen/verticalcheck.txt
+
+        static SocketType hatchSocket;
+        static DungeonTile dropRoom, dropEntry;
+        const string HatchSocketName = "낙하구 (예시)";
+
+        static void VerticalLine(bool ok, string what)
+            => File.AppendAllText("Logs/DungeonGen/verticalcheck.txt", (ok ? "OK    " : "FAIL  ") + what + "\n");
+
+        /// <summary>그 칸의 그 면(up 이 true 면 천장)에 놓인 바닥·천장 소켓이 몇 번째인지. 없으면 -1.</summary>
+        static int VerticalIndex(DungeonTile tile, Vector2Int cell, bool up)
+        {
+            DungeonGenSettings s = DungeonGenProject.Settings;
+            TileSocket[] sockets = tile.Sockets;
+            for (int i = 0; i < sockets.Length; i++)
+            {
+                if (sockets[i].type == null || !TileFactory.IsVertical(tile, sockets[i])) continue;
+                if (TileFactory.TryReadVertical(tile, sockets[i], s, out Vector2Int c, out bool u, out _) && c == cell && u == up) return i;
+            }
+            return -1;
+        }
+
+        static int EmptyVerticalSlot(Vector2Int cell, bool up)
+        {
+            for (int i = 0; i < window.EmptySlotPointsInWindow.Length; i++)
+                if (window.TryGetEmptyVerticalSlot(i, out Vector2Int c, out bool u) && c == cell && u == up) return i;
+            return -1;
+        }
+
+        static void ShowTile(ZoneDefinition zone, DungeonTile tile, int socket)
+        {
+            window.SelectDungeon(dungeon);
+            var so = new SerializedObject(window);
+            so.FindProperty("zone").objectReferenceValue = zone;
+            so.FindProperty("tileAsset").objectReferenceValue = tile;
+            so.FindProperty("tab").intValue = 0;
+            so.ApplyModifiedPropertiesWithoutUndo();
+            window.OnTileAdded(zone, tile);
+            window.SelectSocket(tile, socket);
+            window.ScrollRightPane(0f);
+            window.Focus();
+            window.Repaint();
+        }
+
+        /// <summary>마트 (예시) 구역에 구역 그룹의 바닥·천장 출입 소켓과 중개 방(벽 소켓만)을 만들고, 그 중개 방을 고른 모습으로 둔다.</summary>
+        static void ShowVertical()
+        {
+            File.WriteAllText("Logs/DungeonGen/verticalcheck.txt", "");
+            try
+            {
+                SocketType door = AssetDatabase.LoadAssetAtPath<SocketType>(DungeonGenProject.SocketsFolder + "/Door.asset");
+                hatchSocket = DungeonGenProject.CreateSocket(HatchSocketName, "DemoHatch", SocketKind.Entrance, 3f, 3f, new Color(1f, 0.45f, 0.2f, 0.45f), themeZone, false, SocketFace.FloorCeiling);
+                var one = new Vector2Int(1, 1);
+                dropRoom = TileFactory.Create(new TileCreateOptions
+                {
+                    zone = themeZone, kind = TileKind.Antechamber, footprint = one, displayName = "낙하 대기실",
+                    description = "기본 구역에서 들어와 바닥의 구멍으로 마트에 떨어지는 작은 방 (화면 확인용 예시 설명)",
+                    sockets = TileFactory.DefaultSlots(TileKind.Antechamber, one, door, null),
+                });
+                dropEntry = themeZone.tiles[0].tile;
+                VerticalLine(hatchSocket != null && hatchSocket.IsVertical && dropRoom != null && dropEntry != null,
+                    "a floor and ceiling entrance socket was made in the zone group, and an antechamber with wall sockets only");
+                if (dropRoom != null) ShowTile(themeZone, dropRoom, -1);
+            }
+            catch (System.Exception e)
+            {
+                VerticalLine(false, "the floor and ceiling socket sample could not be made: " + e.GetType().Name + ": " + e.Message);
+            }
+        }
+
+        /// <summary>조각 그림에서 칸 안의 빈 자리를 눌러 바닥 소켓을 더하고, Shift+클릭으로 천장으로 바꾸고, 되돌린 뒤 다시 더해 저장한다.</summary>
+        static void VerticalClickCheck()
+        {
+            try
+            {
+                DungeonTile tile = dropRoom;
+                string path = AssetDatabase.GetAssetPath(tile);
+                int before = tile.Sockets.Length;
+                int slot = EmptyVerticalSlot(Vector2Int.zero, false);
+                int ceilingSlot = EmptyVerticalSlot(Vector2Int.zero, true);
+                VerticalLine(slot >= 0 && ceilingSlot >= 0, $"the tile picture shows an empty floor place and an empty ceiling place in the cell ({window.EmptySlotPointsInWindow.Length} empty places)");
+                if (slot < 0) return;
+                Vector2 at = window.EmptySlotPointsInWindow[slot];
+
+                Click(at, 0);
+                DungeonTile shown = window.ShownTile;
+                int floor = VerticalIndex(shown, Vector2Int.zero, false);
+                VerticalLine(floor >= 0 && shown.Sockets[floor].type == hatchSocket && shown.Sockets.Length == before + 1 && window.HasUnsavedSocketEdits && tile.Sockets.Length == before,
+                    $"left click on the empty floor place adds the floor socket to the draft, not to the file (sockets {shown.Sockets.Length}, in the file {tile.Sockets.Length})");
+
+                // 선택된 소켓을 Shift+클릭하면 면이 바뀐다 (바닥에서 천장으로)
+                var shiftDown = new Event { type = EventType.MouseDown, mousePosition = at, button = 0, clickCount = 1, modifiers = EventModifiers.Shift };
+                try { window.SendEvent(shiftDown); } catch (ExitGUIException) { }
+                var shiftUp = new Event { type = EventType.MouseUp, mousePosition = at, button = 0, clickCount = 1, modifiers = EventModifiers.Shift };
+                try { window.SendEvent(shiftUp); } catch (ExitGUIException) { }
+                shown = window.ShownTile;
+                VerticalLine(VerticalIndex(shown, Vector2Int.zero, true) >= 0 && VerticalIndex(shown, Vector2Int.zero, false) < 0 && shown.Sockets.Length == before + 1,
+                    "shift click on the floor socket moves it to the ceiling of the same cell");
+
+                window.DiscardSocketEdits();
+                shown = window.ShownTile;
+                VerticalLine(!window.HasUnsavedSocketEdits && shown.Sockets.Length == before, "Revert discards the floor and ceiling socket that was not saved");
+
+                Click(at, 0);
+                bool saved = window.SaveSocketEdits();
+                tile = AssetDatabase.LoadAssetAtPath<DungeonTile>(path);
+                floor = VerticalIndex(tile, Vector2Int.zero, false);
+                VerticalLine(saved && floor >= 0 && tile.Sockets[floor].name == "Socket_F0_0" && tile.Sockets.Length == before + 1,
+                    $"the floor socket is written to the prefab file when Save is pressed ({(floor >= 0 ? tile.Sockets[floor].name : "none")})");
+
+                // 그림에 담을 모습: 바닥에 구멍을 내고(벽 다시 만들기) 바닥 소켓을 선택해 둔다
+                bool rebuilt = TileFactory.RebuildWalls(tile);
+                tile = AssetDatabase.LoadAssetAtPath<DungeonTile>(path);
+                dropRoom = tile;
+                int floorPieces = 0;
+                Transform geometry = tile.transform.Find(TileFactory.GeometryName);
+                if (geometry != null)
+                    foreach (Transform child in geometry)
+                        if (child.name == "Floor") floorPieces++;
+                List<TileIssue> issues = TileValidator.Validate(tile);
+                VerticalLine(rebuilt && floorPieces == 4 && !issues.Exists(i => i.level != IssueLevel.Info),
+                    $"rebuilding the walls cuts the hole in the floor and the antechamber passes the tile check (floor pieces {floorPieces}, issues {issues.FindAll(i => i.level != IssueLevel.Info).Count})");
+                ShowTile(themeZone, tile, floor);
+            }
+            catch (System.Exception e)
+            {
+                VerticalLine(false, "the floor and ceiling click check stopped: " + e.GetType().Name + ": " + e.Message);
+            }
+            window.Repaint();
+        }
+
+        /// <summary>마트 입구(2 x 3칸)의 천장에 같은 소켓을 더해 선택한 모습으로 둔다. 다음 차례에 <see cref="VerticalDragCheck"/> 가 끌어 옮긴다.</summary>
+        static void ShowVerticalCeiling()
+        {
+            try
+            {
+                string info = window.SocketInfoPlace ?? "";
+                VerticalLine(info.Contains("바닥") && info.Contains("칸"), $"the selected floor socket's information shows its side and cell (\"{info}\")");
+                string path = AssetDatabase.GetAssetPath(dropEntry);
+                int added = TileFactory.AddVerticalSocket(dropEntry, hatchSocket, new Vector2Int(0, 1), true);
+                dropEntry = AssetDatabase.LoadAssetAtPath<DungeonTile>(path);
+                int ceiling = VerticalIndex(dropEntry, new Vector2Int(0, 1), true);
+                VerticalLine(added >= 0 && ceiling >= 0, "a ceiling socket was added to the zone entrance tile");
+                ShowTile(themeZone, dropEntry, ceiling);
+            }
+            catch (System.Exception e)
+            {
+                VerticalLine(false, "the ceiling socket sample could not be made: " + e.GetType().Name + ": " + e.Message);
+            }
+        }
+
+        /// <summary>선택한 천장 소켓을 옆 칸으로 끌어 옮기고 저장한다. 구역 검사도 본다 (중개 방과 입구 조각이 같은 출입 소켓으로 이어지는지).</summary>
+        static void VerticalDragCheck()
+        {
+            try
+            {
+                string path = AssetDatabase.GetAssetPath(dropEntry);
+                var fromCell = new Vector2Int(0, 1);
+                var toCell = new Vector2Int(1, 1);
+                int index = VerticalIndex(window.ShownTile, fromCell, true);
+                int target = EmptyVerticalSlot(toCell, true);
+                bool ready = index >= 0 && index < window.SocketPointsInWindow.Length && target >= 0;
+                VerticalLine(ready, "the tile picture shows the ceiling socket and the empty ceiling place of the next cell");
+                if (ready)
+                {
+                    Vector2 from = window.SocketPointsInWindow[index], to = window.EmptySlotPointsInWindow[target];
+                    Send(EventType.MouseDown, from);
+                    Send(EventType.MouseDrag, Vector2.Lerp(from, to, 0.5f));
+                    Send(EventType.MouseDrag, to);
+                    Send(EventType.MouseUp, to);
+                    DungeonTile shown = window.ShownTile;
+                    bool movedInDraft = VerticalIndex(shown, toCell, true) >= 0 && VerticalIndex(shown, fromCell, true) < 0 && window.HasUnsavedSocketEdits;
+                    VerticalLine(movedInDraft, "dragging the selected ceiling socket moves it to the ceiling of the next cell (unsaved)");
+                    bool saved = window.SaveSocketEdits();
+                    dropEntry = AssetDatabase.LoadAssetAtPath<DungeonTile>(path);
+                    int moved = VerticalIndex(dropEntry, toCell, true);
+                    VerticalLine(saved && moved >= 0 && dropEntry.Sockets[moved].name == "Socket_C1_1", $"the moved ceiling socket is saved with its new name ({(moved >= 0 ? dropEntry.Sockets[moved].name : "none")})");
+                    TileFactory.RebuildWalls(dropEntry);
+                    dropEntry = AssetDatabase.LoadAssetAtPath<DungeonTile>(path);
+                    moved = VerticalIndex(dropEntry, toCell, true);
+                    List<TileIssue> zoneIssues = TileValidator.ValidateZone(dungeon, themeZone);
+                    bool matched = !zoneIssues.Exists(i => i.message.Contains("중개 방"));
+                    VerticalLine(matched, "the zone check finds the entrance tile that matches the antechamber's floor socket"
+                        + (matched ? "" : "  (" + zoneIssues.Find(i => i.message.Contains("중개 방")).message + ")"));
+                    ShowTile(themeZone, dropEntry, moved);
+                }
+            }
+            catch (System.Exception e)
+            {
+                VerticalLine(false, "the floor and ceiling drag check stopped: " + e.GetType().Name + ": " + e.Message);
+            }
+            window.Repaint();
+        }
+
+        /// <summary>소켓 탭에서 바닥·천장 소켓을 고른 모습을 보여 준다 (붙는 면, 구멍 한 변, 위에서 본 그림).</summary>
+        static void ShowVerticalType()
+        {
+            try
+            {
+                string info = window.SocketInfoPlace ?? "";
+                VerticalLine(info.Contains("천장"), $"the selected ceiling socket's information shows the ceiling (\"{info}\")");
+                var so = new SerializedObject(window);
+                so.FindProperty("zone").objectReferenceValue = themeZone;
+                so.FindProperty("socket").objectReferenceValue = hatchSocket;
+                so.FindProperty("tab").intValue = 1;
+                so.ApplyModifiedPropertiesWithoutUndo();
+                window.SetGroupOpen("sockettype.basic", true);
+                VerticalLine(window.SelectedSocketName == HatchSocketName, $"the floor and ceiling socket is selected on the sockets tab ({window.SelectedSocketName})");
+            }
+            catch (System.Exception e)
+            {
+                VerticalLine(false, "the sockets tab could not show the floor and ceiling socket: " + e.GetType().Name + ": " + e.Message);
+            }
+            window.Focus();
+            window.Repaint();
+        }
+
         static void Cleanup()
         {
+            hatchSocket = null;
+            dropRoom = null;
+            dropEntry = null;
             string folder = DungeonGenProject.DungeonsFolder + "/" + TempCode;
             if (AssetDatabase.IsValidFolder(folder)) AssetDatabase.DeleteAsset(folder);
             string folder3D = DungeonGenProject.DungeonsFolder + "/" + TempCode3D;

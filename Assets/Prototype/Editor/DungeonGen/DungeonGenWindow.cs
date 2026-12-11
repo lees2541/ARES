@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.IO;
 using UnityEditor;
 #if UNITY_2021_2_OR_NEWER
 using UnityEditor.SceneManagement;
@@ -13,6 +14,7 @@ namespace DungeonProto.DungeonGen.EditorTools
     /// 맵 생성기 관리 창. 메뉴 Tools > Dungeon Prototype > Map Generator Manager.
     /// 구역과 조각, 소켓을 여기서 만들고 고치고 검사하고 지운다. 파일이 놓이는 폴더와 이름은 창이 정한다.
     /// 오른쪽의 조각 미리보기에서 소켓을 끌어 벽을 따라 옮긴다 (손으로 옮기면 규격에서 벗어나기 쉬워서, PM 2026-12-10).
+    /// 그림에서 소켓을 누르면 그 소켓의 정보가 나오고, 표에서 고른 조각의 소켓을 고친 것은 "저장"을 눌러야 프리팹에 적힌다 (PM 2026-12-12).
     /// 창의 글은 문서 말투가 아니라 UI 문구로 쓴다: 짧은 합니다체, 버튼은 하는 일, 확인 창의 제목은 물음 (PM 2026-12-10).
     /// "던전 설정" 탭에서 생성 설정을 고치고, "씬에 가져오기" 탭에서 고른 씬에 던전을 만들어 Play 로 걸어 본다.
     /// "미리보기" 탭은 씬에 놓지 않고 배치만 계산해 미니맵처럼 보여 준다 (그리는 코드는 DungeonGenWindowPreview.cs).
@@ -47,6 +49,7 @@ namespace DungeonProto.DungeonGen.EditorTools
         string newSocketName = "", newSocketCode = "";
         /// <summary>새 소켓의 역할. 둘 다 켜면 겸용 소켓이다.</summary>
         bool newSocketConnect = true, newSocketEntrance;
+        bool newSocketVertical;
         float newSocketWidth = 2f, newSocketHeight = 2.6f;
         Color newSocketColor = new Color(0.95f, 0.75f, 0.3f, 0.4f);
         /// <summary>새 소켓을 넣을 그룹: 0 이 공통, 1 부터는 던전의 구역 순서.</summary>
@@ -65,6 +68,10 @@ namespace DungeonProto.DungeonGen.EditorTools
         [SerializeField] int selectedSocket = -1;
         DungeonTile socketOwner;
         int dragSocket = -1, dragLevel;
+        // 바닥·천장 소켓을 끌 때: 놓으려는 칸과 면(천장이면 true)
+        bool dragVertical, dragUp;
+        Vector2Int dragCell;
+        int addVerticalType, addCellX = 1, addCellZ = 1, addFace;
         TileEdge dragEdge;
         float dragAlong;
         bool dragMoved, dragBlocked;
@@ -76,11 +83,32 @@ namespace DungeonProto.DungeonGen.EditorTools
             public TileEdge edge;
             public float along;
             public Rect rect;
+            // 바닥·천장 소켓의 빈 자리: 칸과 면(천장이면 up)
+            public bool vertical, up;
+            public Vector2Int cell;
         }
+
+        static readonly string[] FaceNames = { "벽", "바닥·천장" };
+        static readonly string[] VerticalSideNames = { "바닥", "천장" };
 
         /// <summary>조각 그림에서 소켓이 없는 칸 변의 가운데. 누르면 그 자리에 소켓이 생긴다.</summary>
         readonly List<EmptySlot> emptySlots = new List<EmptySlot>();
         string paneMessage = "";
+
+        // 소켓 편집본: 표에서 고른 조각(프리팹 파일)의 소켓을 고치면 편집본에 먼저 반영하고, "저장"을 눌러야 파일에 적는다 (PM 2026-12-12).
+        // 스크립트를 다시 읽어도 이어지도록 창과 함께 기억한다
+        [SerializeField] DungeonTile draftOwner;
+        [SerializeField] GameObject draftRoot;
+        [SerializeField] bool draftDirty;
+        [SerializeField] long draftStamp;
+        /// <summary>화면 확인처럼 사람이 없는 실행에서 켠다. 저장하지 않은 소켓 변경을 두고 떠날 때 묻지 않고 버린다.</summary>
+        [System.NonSerialized] public bool Unattended;
+        /// <summary>조각 그림 아래에 지금 보이는 글 (끄는 동안에는 자리와 변 기준 비율). 화면 확인에서 읽는다.</summary>
+        [System.NonSerialized] public string DiagramCaption = "";
+        /// <summary>조각 그림 아래 "선택한 소켓" 정보 칸의 자리 줄. 선택한 소켓이 없으면 빈 글. 화면 확인에서 읽는다.</summary>
+        [System.NonSerialized] public string SocketInfoPlace = "";
+        GUIStyle dragLabel;
+        static readonly Color UnsavedColor = new Color(1f, 0.72f, 0.3f);
 
         // 속성 묶음: 사용자가 펴거나 접은 것만 적어 둔다 (나머지는 묶음마다 정한 처음 상태). 창과 함께 저장된다
         [SerializeField] List<string> openedGroups = new List<string>();
@@ -90,7 +118,8 @@ namespace DungeonProto.DungeonGen.EditorTools
         GUIStyle foldTitle, foldSummary;
         static readonly Color ChangedDot = new Color(0.35f, 0.62f, 1f);
         // "선택한 조각"에서 적는 중인 값 (파일 이름, 겉 크기). 다른 조각을 고르면 그 조각의 값으로 다시 채운다
-        DungeonTile editOwner;
+        // 스크립트를 다시 읽으면 아래 목록(resizeSizes)이 비므로, 그때 다시 채우도록 이 값도 남기지 않는다
+        [System.NonSerialized] DungeonTile editOwner;
         string renameText = "";
         Vector2Int resizeTo;
         bool resizeCustom;
@@ -122,6 +151,17 @@ namespace DungeonProto.DungeonGen.EditorTools
             return true;
         }
 
+        /// <summary>조각 그림의 i 번째 빈 자리가 바닥·천장 소켓의 자리면 어느 칸의 어느 면(up 이 true 면 천장)인지.</summary>
+        public bool TryGetEmptyVerticalSlot(int i, out Vector2Int cell, out bool up)
+        {
+            cell = Vector2Int.zero;
+            up = false;
+            if (i < 0 || i >= emptySlots.Count || !emptySlots[i].vertical) return false;
+            cell = emptySlots[i].cell;
+            up = emptySlots[i].up;
+            return true;
+        }
+
         List<DungeonDefinition> dungeons = new List<DungeonDefinition>();
         List<ZoneDefinition> zones = new List<ZoneDefinition>();
         List<SocketType> sockets = new List<SocketType>();
@@ -131,7 +171,8 @@ namespace DungeonProto.DungeonGen.EditorTools
         readonly Dictionary<DungeonTile, int> tileStatus = new Dictionary<DungeonTile, int>();
         List<TileIssue> issues = new List<TileIssue>();
         string issuesTitle = "";
-        bool issuesRan;
+        // 스크립트를 다시 읽으면 검사 결과 목록(issues)은 비므로 "검사했다"는 표시도 남기지 않는다 (빈 목록이 "문제가 없습니다"로 보이지 않게)
+        [System.NonSerialized] bool issuesRan;
         SerializedObject zoneSO, socketSO, dungeonSO;
 
         GUIStyle wrapMini, rowButton, paneTitle, wrapArea;
@@ -149,12 +190,23 @@ namespace DungeonProto.DungeonGen.EditorTools
         void OnEnable()
         {
             wantsMouseMove = true; // 던전 미리보기에서 마우스를 올린 조각을 알려 주려고
+            // 스크립트를 다시 읽은 뒤: 남아 있는 소켓 편집본을 다시 잡는다
+            if (draftRoot != null) TileFactory.AdoptDraft(draftRoot);
+            hasUnsavedChanges = HasUnsavedSocketEdits;
+            if (hasUnsavedChanges) saveChangesMessage = UnsavedText() + "\n저장할까요?";
+            EditorApplication.playModeStateChanged += OnPlayModeChanged;
             Reload();
         }
 
         void OnFocus() { ZoneTileLinkRepair.RepairNow(); Reload(); }
         void OnLostFocus() => CommitDescription();
-        void OnDisable() => CommitDescription();
+        void OnDisable()
+        {
+            EditorApplication.playModeStateChanged -= OnPlayModeChanged;
+            CommitDescription();
+        }
+        /// <summary>창을 닫을 때. 저장할지는 Unity 가 닫기 전에 이미 물었다 (<see cref="SaveChanges"/>). 남은 편집본을 닫는다.</summary>
+        void OnDestroy() => DropDraft();
         void OnProjectChange() { ZoneTileLinkRepair.RepairNow(); Reload(); Repaint(); }
         /// <summary>받은 조각을 다시 읽힌 뒤(<see cref="ZoneTileLinkRepair"/>) 목록과 검사 표시를 새로 읽는다.</summary>
         internal void ReloadAfterRepair() { Reload(); Repaint(); }
@@ -266,12 +318,231 @@ namespace DungeonProto.DungeonGen.EditorTools
             return tileAsset;
         }
 
+        // ───────── 소켓 편집본 ─────────
+
+        DungeonTile DraftTile => draftRoot != null ? draftRoot.GetComponent<DungeonTile>() : null;
+
+        /// <summary>저장하지 않은 소켓 변경이 있는지.</summary>
+        public bool HasUnsavedSocketEdits => draftDirty && draftRoot != null;
+
+        /// <summary>오른쪽 칸이 보여 주는 조각: 저장하지 않은 소켓 변경이 있으면 그 편집본, 없으면 표에서 고른 조각 프리팹.</summary>
+        public DungeonTile ShownTile => Shown(tileAsset, false);
+
+        DungeonTile Shown(DungeonTile current, bool live)
+        {
+            if (live || current == null || current != draftOwner || draftRoot == null) return current;
+            DungeonTile draft = DraftTile;
+            return draft != null ? draft : current;
+        }
+
+        string UnsavedText() => $"\"{(draftOwner != null ? draftOwner.name : "")}\" 조각에 저장하지 않은 소켓 변경이 있습니다.";
+
+        static long StampOf(DungeonTile asset)
+        {
+            string path = asset != null ? AssetDatabase.GetAssetPath(asset) : "";
+            return string.IsNullOrEmpty(path) || !File.Exists(path) ? 0L : File.GetLastWriteTimeUtc(path).Ticks;
+        }
+
+        /// <summary>
+        /// 소켓을 고칠 대상. 열어 둔 조각(씬, 프리팹 편집 화면)은 그대로 돌려주고, 프리팹 파일이면 편집본을 열어 돌려준다.
+        /// 편집본을 고친 것은 "저장"을 눌러야 파일에 적힌다.
+        /// </summary>
+        DungeonTile ForEdit(DungeonTile tile)
+        {
+            if (tile == null || !EditorUtility.IsPersistent(tile)) return tile;
+            if (draftOwner == tile && draftRoot != null && DraftTile != null) return DraftTile;
+            CommitDescription(); // 적던 설명이 있으면 먼저 파일에 적는다. 편집본은 그 뒤의 내용으로 연다
+            // 다른 조각의 저장하지 않은 변경이 아직 남아 있으면(떠난 것을 묻기 전) 여기서 먼저 묻는다
+            if (HasUnsavedSocketEdits) LeaveDraft(); else DropDraft();
+            DungeonTile draft = TileFactory.BeginDraft(tile);
+            if (draft == null) return tile;
+            draftOwner = tile;
+            draftRoot = TileFactory.DraftRoot;
+            draftDirty = false;
+            draftStamp = StampOf(tile);
+            return draft;
+        }
+
+        /// <summary>편집본을 검사한 결과의 제목 끝에 붙는 말.</summary>
+        const string DraftSuffix = " · 저장 전";
+
+        void MarkDraftDirty()
+        {
+            draftDirty = true;
+            // 창을 닫을 때 Unity 가 저장할지 묻게 한다. 사람이 없는 실행에서는 묻는 창이 뜨면 멈추므로 켜지 않는다
+            hasUnsavedChanges = !Unattended;
+            saveChangesMessage = UnsavedText() + "\n저장할까요?";
+        }
+
+        void ForgetDraft()
+        {
+            draftRoot = null;
+            draftOwner = null;
+            draftDirty = false;
+            draftStamp = 0L;
+            hasUnsavedChanges = false;
+        }
+
+        void DropDraft()
+        {
+            if (draftRoot != null)
+            {
+                TileFactory.AdoptDraft(draftRoot);
+                TileFactory.DropDraft();
+            }
+            ForgetDraft();
+        }
+
+        /// <summary>저장하지 않은 소켓 변경을 조각 프리팹에 적는다 ("저장" 버튼). 적었으면 true.</summary>
+        public bool SaveSocketEdits()
+        {
+            if (draftRoot == null) { ForgetDraft(); return false; }
+            DungeonTile owner = draftOwner;
+            if (owner == null || string.IsNullOrEmpty(AssetDatabase.GetAssetPath(owner)))
+            {
+                DropDraft();
+                paneMessage = "조각 파일이 없어져 소켓 변경을 저장하지 못했습니다.";
+                return false;
+            }
+            if (StampOf(owner) != draftStamp && !Unattended && !EditorUtility.DisplayDialog("바뀐 파일에 덮어쓸까요?",
+                $"소켓을 고치는 동안 \"{owner.name}\" 프리팹 파일이 다른 곳에서 바뀌었습니다.\n저장하면 그 변경이 지금 보이는 내용으로 덮어써집니다.", "덮어쓰기", "취소"))
+                return false;
+            TileFactory.AdoptDraft(draftRoot);
+            if (!TileFactory.SaveDraft(owner))
+            {
+                paneMessage = "소켓 변경을 저장하지 못했습니다.";
+                return false;
+            }
+            ForgetDraft();
+            paneMessage = "소켓 변경을 저장했습니다." + (TileFactory.CanRebuildWalls(owner) ? " 벽의 구멍은 \"벽 다시 만들기\"로 맞출 수 있습니다." : "");
+            ShowIssues(TileValidator.Validate(owner), owner.name);
+            RefreshTileStatus();
+            previewEpoch++;
+            Repaint();
+            return true;
+        }
+
+        /// <summary>저장하지 않은 소켓 변경을 버린다 ("되돌리기" 버튼).</summary>
+        public void DiscardSocketEdits()
+        {
+            bool had = HasUnsavedSocketEdits;
+            DungeonTile owner = draftOwner;
+            DropDraft();
+            if (had)
+            {
+                paneMessage = "소켓 변경을 되돌렸습니다.";
+                if (owner != null) ShowIssues(TileValidator.Validate(owner), owner.name);
+            }
+            Repaint();
+        }
+
+        /// <summary>창을 닫을 때 Unity 가 묻는 "저장"의 답.</summary>
+        public override void SaveChanges()
+        {
+            if (!HasUnsavedSocketEdits || SaveSocketEdits()) base.SaveChanges();
+        }
+
+#if UNITY_6000_0_OR_NEWER
+        /// <summary>창을 닫을 때 Unity 가 묻는 "저장 안 함"의 답. 편집본은 창이 닫힐 때(<see cref="OnDestroy"/>)도 닫히므로 여기서는 미리 닫아 둘 뿐이다.</summary>
+        public override void DiscardChanges()
+        {
+            DropDraft();
+            base.DiscardChanges();
+        }
+#endif
+
+        /// <summary>편집본을 연 조각이 프리팹 편집 화면에 열려 있는지. 열려 있으면 오른쪽 칸은 열린 쪽을 고친다.</summary>
+        static bool OpenInPrefabStage(DungeonTile asset)
+        {
+            PrefabStage stage = PrefabStageUtility.GetCurrentPrefabStage();
+            return stage != null && asset != null && stage.assetPath == AssetDatabase.GetAssetPath(asset);
+        }
+
+        /// <summary>
+        /// 그리기 전에 편집본을 살핀다. 바뀐 것이 없는 편집본은 닫고(다음에 고칠 때 파일에서 새로 연다),
+        /// 저장하지 않은 변경을 둔 채 다른 조각으로 가거나 그 조각을 프리팹 편집 화면에 열었으면 저장할지 묻는다.
+        /// </summary>
+        void CheckDraft()
+        {
+            if (draftRoot == null)
+            {
+                if (draftDirty) paneMessage = "저장하지 않은 소켓 변경이 사라졌습니다. 편집본이 닫혔습니다.";
+                if (draftDirty || draftOwner != null) ForgetDraft();
+                return;
+            }
+            TileFactory.AdoptDraft(draftRoot);
+            if (!draftDirty) { DropDraft(); return; }
+            if (draftOwner == null)
+            {
+                DropDraft();
+                paneMessage = "조각이 지워져 저장하지 않은 소켓 변경을 버렸습니다.";
+                return;
+            }
+            if (tileAsset == draftOwner && !OpenInPrefabStage(draftOwner)) return;
+            // 묻는 것은 창을 다 그린 뒤에 한다. 그리는 도중(Layout)에 묻고 빠져나가면 이어지는 Repaint 가 자리를 찾지 못해 GUI 오류가 난다
+            if (leaveQueued) return;
+            leaveQueued = true;
+            EditorApplication.delayCall += LeaveDraftLater;
+        }
+
+        [System.NonSerialized] bool leaveQueued;
+
+        void LeaveDraftLater()
+        {
+            leaveQueued = false;
+            if (this == null) return; // 그 사이 창이 닫혔다 (닫을 때 편집본도 닫혔다)
+            if (!HasUnsavedSocketEdits) return;
+            if (draftOwner != null && tileAsset == draftOwner && !OpenInPrefabStage(draftOwner)) return; // 그 조각으로 돌아왔다
+            LeaveDraft();
+        }
+
+        /// <summary>
+        /// 저장하지 않은 소켓 변경을 두고 떠날 때: 저장할지 묻고 편집본을 닫는다.
+        /// 다른 조각으로 갔으면 지금 보이는 검사 결과와 알림(새 조각의 것)을 그대로 두고,
+        /// 같은 조각이 계속 보이면(Play 에 들어갈 때 등) 그 조각의 저장된 모습으로 검사 결과와 알림을 바꾼다.
+        /// </summary>
+        void LeaveDraft()
+        {
+            DungeonTile owner = draftOwner;
+            bool stillShown = owner != null && tileAsset == owner;
+            List<TileIssue> keptIssues = issues;
+            string keptTitle = issuesTitle, keptMessage = paneMessage;
+            bool keptRan = issuesRan;
+            bool save = !Unattended && EditorUtility.DisplayDialog("소켓 변경을 저장할까요?",
+                UnsavedText() + "\n저장하지 않으면 고친 소켓이 사라집니다.", "저장", "버리기");
+            bool saved = save && SaveSocketEdits();
+            if (!saved) DropDraft();
+            if (!stillShown)
+            {
+                issues = keptIssues;
+                issuesTitle = keptTitle;
+                // 보이던 것이 방금 닫은 편집본의 검사 결과였으면(고른 조각 없이 떠났을 때) 남기지 않는다
+                issuesRan = keptRan && !(keptTitle ?? "").EndsWith(DraftSuffix);
+                paneMessage = keptMessage;
+            }
+            else if (!saved)
+            {
+                paneMessage = "저장하지 않은 소켓 변경을 버렸습니다.";
+                ShowIssues(TileValidator.Validate(owner), owner.name);
+            }
+            Repaint();
+        }
+
+        void OnPlayModeChanged(PlayModeStateChange change)
+        {
+            // Play 에 들어가면 편집본을 둔 임시 씬이 남는다는 보장이 없다. 들어가기 전에 정리한다
+            if (change != PlayModeStateChange.ExitingEditMode || draftRoot == null) return;
+            if (draftDirty) LeaveDraft(); else DropDraft();
+        }
+
         // ───────── 그리기 ─────────
 
         void EnsureStyles()
         {
             if (wrapMini != null) return;
             wrapMini = new GUIStyle(EditorStyles.miniLabel) { wordWrap = true };
+            dragLabel = new GUIStyle(EditorStyles.miniBoldLabel) { alignment = TextAnchor.MiddleCenter };
+            dragLabel.normal.textColor = Color.white;
             rowButton = new GUIStyle(EditorStyles.label) { alignment = TextAnchor.MiddleLeft, richText = true, clipping = TextClipping.Clip };
             wrapArea = new GUIStyle(EditorStyles.textArea) { wordWrap = true };
             paneTitle = new GUIStyle(EditorStyles.boldLabel);
@@ -318,6 +589,7 @@ namespace DungeonProto.DungeonGen.EditorTools
             }
 
             HandleDescriptionEvents();
+            if (Event.current.type == EventType.Layout) CheckDraft();
 
             int tabBefore = tab;
             tab = GUILayout.Toolbar(Mathf.Clamp(tab, 0, TabNames.Length - 1), TabNames, GUILayout.Height(24f));
@@ -1096,20 +1368,23 @@ namespace DungeonProto.DungeonGen.EditorTools
             newSocketName = EditorGUILayout.TextField("이름", newSocketName);
             newSocketCode = EditorGUILayout.TextField("영문 이름", newSocketCode);
             DrawSocketRole(ref newSocketConnect, ref newSocketEntrance);
-            // 그룹: 처음에는 고른 구역. 출입구로 쓰이는 소켓(출입, 겸용)은 두 구역이 함께 쓰므로 공통으로만 만든다
+            // 그룹: 처음에는 고른 구역. 출입구로 쓰이는 소켓(출입, 겸용)도 구역 그룹에 둘 수 있다 (그 구역의 중개 방과 입구 조각을 잇는다)
             if (newSocketGroup < 0 || newSocketGroup > zones.Count) newSocketGroup = zone != null ? zones.IndexOf(zone) + 1 : 0;
             bool entrance = newSocketEntrance;
-            using (new EditorGUI.DisabledScope(entrance))
+            newSocketGroup = EditorGUILayout.Popup(new GUIContent("그룹",
+                entrance ? "공통: 기본 구역의 \"구역 입구\" 조각과 함께 쓰는 출입 소켓입니다. 구역: 그 구역의 중개 방과 입구 조각을 잇는 출입 소켓입니다."
+                         : "공통: 모든 구역에서 고릅니다. 구역: 그 구역의 조각에서만 고릅니다."), newSocketGroup, SocketGroupNames());
+            ZoneDefinition group = newSocketGroup <= 0 ? null : zones[newSocketGroup - 1];
+            newSocketVertical = EditorGUILayout.Popup(new GUIContent("붙는 면",
+                "벽: 옆 조각과 만납니다. 바닥·천장: 칸의 가운데에서 바로 아래나 위의 조각과 만납니다. 만든 뒤에는 바꿀 수 없습니다."),
+                newSocketVertical ? 1 : 0, FaceNames) == 1;
+            if (newSocketVertical)
+                newSocketWidth = Mathf.Max(0.1f, EditorGUILayout.FloatField(new GUIContent("구멍 한 변 (m)", "정사각형 구멍의 한 변입니다."), newSocketWidth));
+            else
             {
-                int shownGroup = entrance ? 0 : newSocketGroup;
-                int pickedGroup = EditorGUILayout.Popup(new GUIContent("그룹",
-                    entrance ? "출입구로 쓰이는 소켓은 서로 다른 구역이 함께 쓰므로 공통에만 둡니다."
-                             : "공통: 모든 구역에서 고릅니다. 구역: 그 구역의 조각에서만 고릅니다."), shownGroup, SocketGroupNames());
-                if (!entrance) newSocketGroup = pickedGroup;
+                newSocketWidth = Mathf.Max(0.1f, EditorGUILayout.FloatField("너비 (m)", newSocketWidth));
+                newSocketHeight = Mathf.Max(0.1f, EditorGUILayout.FloatField("높이 (m)", newSocketHeight));
             }
-            ZoneDefinition group = entrance || newSocketGroup <= 0 ? null : zones[newSocketGroup - 1];
-            newSocketWidth = Mathf.Max(0.1f, EditorGUILayout.FloatField("너비 (m)", newSocketWidth));
-            newSocketHeight = Mathf.Max(0.1f, EditorGUILayout.FloatField("높이 (m)", newSocketHeight));
             newSocketColor = EditorGUILayout.ColorField("색", newSocketColor);
             string code = DungeonGenProject.CodeName(newSocketCode, "");
             EditorGUILayout.LabelField(code.Length > 0
@@ -1120,7 +1395,8 @@ namespace DungeonProto.DungeonGen.EditorTools
                 if (GUILayout.Button("소켓 만들기"))
                 {
                     SocketKind madeKind = newSocketConnect ? SocketKind.Connect : SocketKind.Entrance;
-                    SocketType made = DungeonGenProject.CreateSocket(newSocketName, code, madeKind, newSocketWidth, newSocketHeight, newSocketColor, group, newSocketConnect && newSocketEntrance);
+                    SocketType made = DungeonGenProject.CreateSocket(newSocketName, code, madeKind, newSocketWidth, newSocketHeight, newSocketColor, group, newSocketConnect && newSocketEntrance,
+                        newSocketVertical ? SocketFace.FloorCeiling : SocketFace.Wall);
                     if (made != null)
                     {
                         socket = made;
@@ -1144,7 +1420,8 @@ namespace DungeonProto.DungeonGen.EditorTools
             ZoneDefinition group = GroupOf(socket);
             SerializedProperty also = socketSO.FindProperty("alsoEntrance");
             string basicSummary = DungeonGenLabels.Role(socket) + " 소켓"
-                + $" · {socket.width:0.##} x {socket.height:0.##} m · {(group != null ? group.Label : "공통")}";
+                + (socket.IsVertical ? $" · 바닥·천장 · 한 변 {socket.width:0.##} m" : $" · {socket.width:0.##} x {socket.height:0.##} m")
+                + $" · {(group != null ? group.Label : "공통")}";
             if (Group("sockettype.basic", "기본", basicSummary, false, true))
             {
                 EditorGUILayout.PropertyField(socketSO.FindProperty("displayName"), new GUIContent("이름"));
@@ -1154,19 +1431,23 @@ namespace DungeonProto.DungeonGen.EditorTools
                 DrawSocketRole(ref isConnect, ref isEntrance);
                 if (isConnect != wasConnect || isEntrance != wasEntrance)
                 {
-                    if (group != null && isEntrance)
-                        socketMessage = "출입구로 쓰이는 소켓은 공통에만 둘 수 있습니다. 먼저 그룹을 \"공통\"으로 바꾸세요.";
-                    else
-                    {
-                        kind.enumValueIndex = (int)(isConnect ? SocketKind.Connect : SocketKind.Entrance);
-                        also.boolValue = isConnect && isEntrance;
-                        socketMessage = "";
-                    }
+                    kind.enumValueIndex = (int)(isConnect ? SocketKind.Connect : SocketKind.Entrance);
+                    also.boolValue = isConnect && isEntrance;
+                    socketMessage = "";
                 }
                 DrawSocketGroupField(group);
+                EditorGUILayout.LabelField(new GUIContent("붙는 면", "소켓을 만들 때 정합니다. 바꾸려면 새 소켓을 만드세요."), new GUIContent(FaceNames[socket.IsVertical ? 1 : 0]));
                 SerializedProperty width = socketSO.FindProperty("width"), height = socketSO.FindProperty("height");
-                width.floatValue = Mathf.Max(0.1f, EditorGUILayout.FloatField("너비 (m)", width.floatValue));
-                height.floatValue = Mathf.Max(0.1f, EditorGUILayout.FloatField("높이 (m)", height.floatValue));
+                if (socket.IsVertical)
+                {
+                    width.floatValue = Mathf.Max(0.1f, EditorGUILayout.FloatField(new GUIContent("구멍 한 변 (m)", "정사각형 구멍의 한 변입니다."), width.floatValue));
+                    height.floatValue = width.floatValue;
+                }
+                else
+                {
+                    width.floatValue = Mathf.Max(0.1f, EditorGUILayout.FloatField("너비 (m)", width.floatValue));
+                    height.floatValue = Mathf.Max(0.1f, EditorGUILayout.FloatField("높이 (m)", height.floatValue));
+                }
                 EditorGUILayout.PropertyField(socketSO.FindProperty("color"), new GUIContent("색"));
                 EditorGUILayout.Space(2f);
             }
@@ -1246,10 +1527,9 @@ namespace DungeonProto.DungeonGen.EditorTools
                 EditorGUILayout.LabelField("그룹", group != null ? group.Label : "공통");
                 return;
             }
-            using (new EditorGUI.DisabledScope(entrance))
             {
                 int picked = EditorGUILayout.Popup(new GUIContent("그룹",
-                    entrance ? "출입구로 쓰이는 소켓은 서로 다른 구역이 함께 쓰므로 공통에만 둡니다."
+                    entrance ? "공통: 기본 구역의 \"구역 입구\" 조각과 함께 쓰는 출입 소켓입니다. 구역: 그 구역의 중개 방과 입구 조각을 잇는 출입 소켓입니다. 바꾸면 소켓 파일이 그 그룹의 폴더로 옮겨집니다."
                              : "공통: 모든 구역에서 고릅니다. 구역: 그 구역의 조각에서만 고릅니다. 바꾸면 소켓 파일이 그 그룹의 폴더로 옮겨집니다."), at, SocketGroupNames());
                 if (picked != at)
                 {
@@ -1275,7 +1555,7 @@ namespace DungeonProto.DungeonGen.EditorTools
         {
             if (socketUsage.Count > 0 && !EditorUtility.DisplayDialog("변경을 적용할까요?",
                 $"\"{socket.Label}\" 소켓을 쓰는 조각 {socketUsage.Count}개가 함께 바뀝니다.\n" +
-                "벽에 뚫린 구멍은 바뀌지 않습니다. 적용한 뒤 조각마다 \"벽 다시 만들기\"로 맞추세요.", "적용", "취소"))
+                "벽과 바닥에 뚫린 구멍은 바뀌지 않습니다. 적용한 뒤 조각마다 \"벽 다시 만들기\"로 맞추세요.", "적용", "취소"))
                 return;
             DungeonGenProject.RebuildSocketAssets(socket);
             AssetDatabase.SaveAssets();
@@ -1293,6 +1573,21 @@ namespace DungeonProto.DungeonGen.EditorTools
         void DrawSocketFront()
         {
             DungeonGenSettings s = DungeonGenProject.Settings;
+            if (socket.IsVertical)
+            {
+                // 바닥·천장 소켓은 위에서 본 모습: 칸 하나와 그 가운데의 구멍
+                Rect top = GUILayoutUtility.GetRect(320f, 170f, GUILayout.ExpandWidth(false));
+                float scale = (top.height - 20f) / s.cellSize;
+                var cellRect = new Rect(top.x + 10f, top.y + 10f, s.cellSize * scale, s.cellSize * scale);
+                EditorGUI.DrawRect(cellRect, new Color(0.3f, 0.31f, 0.33f, 1f));
+                Color hole = socket.color; hole.a = 1f;
+                float side = Mathf.Min(socket.width, s.cellSize) * scale;
+                EditorGUI.DrawRect(new Rect(cellRect.center.x - side * 0.5f, cellRect.center.y - side * 0.5f, side, side), hole);
+                // 사람 (위에서 본 어깨 너비)
+                EditorGUI.DrawRect(new Rect(cellRect.center.x + side * 0.5f + 0.4f * scale, cellRect.center.y - 0.15f * scale, 0.5f * scale, 0.3f * scale), new Color(0.9f, 0.9f, 0.9f, 1f));
+                GUILayout.Label($"위에서 본 모습 · 회색: 칸 하나 ({s.cellSize:0.#} m) · 색: 구멍 (한 변 {socket.width:0.##} m) · 흰 막대: 사람 (어깨 0.5 m)", wrapMini);
+                return;
+            }
             float wallW = s.cellSize, wallH = Mathf.Max(s.wallHeight, socket.height);
             Rect area = GUILayoutUtility.GetRect(320f, 170f, GUILayout.ExpandWidth(false));
             float ppm = Mathf.Min((area.width - 20f) / wallW, (area.height - 20f) / wallH);
@@ -1346,9 +1641,15 @@ namespace DungeonProto.DungeonGen.EditorTools
 
                 bool oneLevel = dungeon.levelMin == dungeon.levelMax;
                 string levelSummary = oneLevel ? "한 층" : $"층 {dungeon.levelMin}~{dungeon.levelMax}";
-                if (!oneLevel) levelSummary += dungeon.useBaseLevelChange && dungeon.useLevelChangingEntrances ? " · 층 이동 조각과 구역 입구로"
-                    : dungeon.useBaseLevelChange ? " · 층 이동 조각으로" : dungeon.useLevelChangingEntrances ? " · 구역 입구로" : " · 층을 바꾸는 방법 없음";
-                if (Group("dungeon.levels", "층", levelSummary, !dungeon.useBaseLevelChange || !dungeon.useLevelChangingEntrances, true))
+                if (!oneLevel)
+                {
+                    var ways = new List<string>();
+                    if (dungeon.useBaseLevelChange) ways.Add("층 이동 조각");
+                    if (dungeon.useLevelChangingEntrances) ways.Add("구역 입구");
+                    if (dungeon.useVerticalSockets) ways.Add("바닥·천장 소켓");
+                    levelSummary += ways.Count > 0 ? " · " + string.Join(", ", ways) : " · 층을 바꾸는 방법 없음";
+                }
+                if (Group("dungeon.levels", "층", levelSummary, !dungeon.useBaseLevelChange || !dungeon.useLevelChangingEntrances || !dungeon.useVerticalSockets, true))
                 {
                     MinMaxInt("층 범위 (0 = 시작 층)", dungeonSO.FindProperty("levelMin"), dungeonSO.FindProperty("levelMax"), -8);
                     GUILayout.Label("조각의 바닥이 놓이는 층의 범위입니다. 최소와 최대가 같으면 한 층짜리 던전이 됩니다.", wrapMini);
@@ -1362,9 +1663,13 @@ namespace DungeonProto.DungeonGen.EditorTools
                         Bold(!entranceChange.boolValue);
                         entranceChange.boolValue = EditorGUILayout.Toggle(
                             new GUIContent("층을 바꾸는 구역 입구", "출입 소켓과 안쪽 소켓이 다른 층에 있는 \"구역 입구\" 조각을 씁니다. 구역이 기본 구역의 위나 아래에 놓일 수 있습니다."), entranceChange.boolValue);
+                        SerializedProperty verticalSockets = dungeonSO.FindProperty("useVerticalSockets");
+                        Bold(!verticalSockets.boolValue);
+                        verticalSockets.boolValue = EditorGUILayout.Toggle(
+                            new GUIContent("바닥·천장 소켓", "바닥·천장 소켓으로 바로 위아래의 조각을 잇습니다. 중개 방에서 아래로 떨어지거나 위로 올라가는 구역 입구에 씁니다. 끄면 그 소켓은 모두 막힙니다."), verticalSockets.boolValue);
                         Bold(false);
                     }
-                    GUILayout.Label("같은 구역의 조각은 위에서 보아 겹치지 않습니다. 다른 구역끼리는 층이 다르면 같은 칸에 놓일 수 있습니다.", wrapMini);
+                    GUILayout.Label("같은 구역의 조각은 위에서 보아 겹치지 않습니다 (중개 방은 예외). 다른 구역끼리는 층이 다르면 같은 칸에 놓일 수 있습니다.", wrapMini);
                     EditorGUILayout.Space(2f);
                 }
 
@@ -1779,36 +2084,42 @@ namespace DungeonProto.DungeonGen.EditorTools
                     GUILayout.Label("조각 표에서 조각을 누르거나, 씬이나 프리팹 편집 화면에서 조각을 선택하세요.", wrapMini);
                 else
                 {
-                    GUILayout.Label(current.name + (live ? "  (편집 중)" : ""), EditorStyles.boldLabel);
-                    DrawTileDiagram(current, live);
-                    Vector2 size = current.SizeMeters;
-                    DungeonGenSettings rules = current.settings != null ? current.settings : DungeonGenProject.Settings;
-                    int levelCount = TileFactory.LevelsOf(current, rules);
+                    // 저장하지 않은 소켓 변경이 있으면 그 편집본을 보여 준다. 소켓을 고치는 곳(그림, 선택한 소켓, 소켓 추가, 자리 맞추기, 벽)은 편집본을 고친다
+                    DungeonTile shown = Shown(current, live);
+                    bool unsaved = shown != current && HasUnsavedSocketEdits;
+                    GUILayout.Label(current.name + (live ? "  (편집 중)" : unsaved ? "  (저장 전)" : ""), EditorStyles.boldLabel);
+                    DrawTileDiagram(shown, live);
+                    DrawSocketSaveBar(current, live, unsaved);
+                    DrawSocketInfo(shown);
+                    Vector2 size = shown.SizeMeters;
+                    DungeonGenSettings rules = shown.settings != null ? shown.settings : DungeonGenProject.Settings;
+                    int levelCount = TileFactory.LevelsOf(shown, rules);
                     string height = rules != null ? $" · {levelCount}층 (높이 {levelCount * rules.levelHeight:0.#} m)" : "";
-                    GUILayout.Label($"{DungeonGenLabels.Kind(current.kind)} · {current.footprint.x}x{current.footprint.y}칸 ({size.x:0.#} x {size.y:0.#} m){height} · 소켓 {current.Sockets.Length}개", wrapMini);
+                    GUILayout.Label($"{DungeonGenLabels.Kind(shown.kind)} · {shown.footprint.x}x{shown.footprint.y}칸 ({size.x:0.#} x {size.y:0.#} m){height} · 소켓 {shown.Sockets.Length}개", wrapMini);
                     using (new EditorGUILayout.HorizontalScope())
                     {
-                        if (GUILayout.Button("검사")) ShowIssues(TileValidator.Validate(current), current.name);
+                        if (GUILayout.Button("검사")) ShowIssues(TileValidator.Validate(shown), current.name + (unsaved ? DraftSuffix : ""));
                         if (GUILayout.Button(new GUIContent("소켓 자리 맞추기", "어긋난 소켓을 가장 가까운 벽, 눈금, 층 높이에 맞춥니다.")))
                         {
-                            int moved = TileFactory.SnapSockets(current);
-                            AfterEdit(current, moved > 0 ? $"소켓 {moved}개를 맞췄습니다." : "맞출 소켓이 없습니다.", moved > 0);
+                            DungeonTile target = ForEdit(shown);
+                            int moved = TileFactory.SnapSockets(target);
+                            AfterEdit(target, moved > 0 ? $"소켓 {moved}개를 맞췄습니다." : "맞출 소켓이 없습니다.", moved > 0, moved > 0);
                             GUIUtility.ExitGUI();
                         }
                     }
                     using (new EditorGUILayout.HorizontalScope())
                     {
-                        bool canRebuild = TileFactory.CanRebuildWalls(current);
+                        bool canRebuild = TileFactory.CanRebuildWalls(shown);
                         string tip = canRebuild
                             ? "툴이 만든 둘레 벽을 지금 소켓 자리에 맞춰 다시 만듭니다."
-                            : current.transform.Find(TileFactory.GeometryName + "/" + TileFactory.WallsName) == null
+                            : shown.transform.Find(TileFactory.GeometryName + "/" + TileFactory.WallsName) == null
                                 ? "툴이 만든 둘레 벽이 없는 조각입니다."
                                 : "씬에 놓은 조각은 프리팹을 열어서 고치세요.";
                         using (new EditorGUI.DisabledScope(!canRebuild))
                         {
                             if (GUILayout.Button(new GUIContent("벽 다시 만들기", tip)))
                             {
-                                RebuildWalls(current);
+                                RebuildWalls(shown);
                                 GUIUtility.ExitGUI();
                             }
                         }
@@ -1819,9 +2130,12 @@ namespace DungeonProto.DungeonGen.EditorTools
                         }
                     }
                     if (!string.IsNullOrEmpty(paneMessage)) GUILayout.Label(paneMessage, wrapMini);
-                    DrawSelectedSocket(current, live);
-                    DrawAddSocket(current);
-                    DrawTileProperties(current, live);
+                    DrawSelectedSocket(shown, live);
+                    DrawAddSocket(shown);
+                    // 조각의 값은 프리팹 파일을 바로 고친다. 편집본을 저장하면 그 변경이 덮이므로, 저장하지 않은 소켓 변경이 있는 동안에는 잠근다
+                    if (unsaved) GUILayout.Label("소켓 변경을 저장하거나 되돌리면 아래 값을 고칠 수 있습니다.", wrapMini);
+                    using (new EditorGUI.DisabledScope(unsaved))
+                        DrawTileProperties(current, live);
                 }
 
                 EditorGUILayout.Space();
@@ -2411,8 +2725,9 @@ namespace DungeonProto.DungeonGen.EditorTools
         /// <summary>선택한 소켓의 값을 고치고 알림과 검사를 갱신한다. 그리던 화면은 버린다 (ExitGUI).</summary>
         void SetSocket(DungeonTile tile, string undoName, System.Action<DungeonTile, TileSocket> apply, string message = "")
         {
+            tile = ForEdit(tile);
             bool done = TileFactory.SetSocketValues(tile, selectedSocket, undoName, apply);
-            AfterEdit(tile, done ? message : "조각이 품은 다른 프리팹 안의 소켓이라 여기서는 고칠 수 없습니다.", false);
+            AfterEdit(tile, done ? message : "조각이 품은 다른 프리팹 안의 소켓이라 여기서는 고칠 수 없습니다.", false, done);
             GUIUtility.ExitGUI();
         }
 
@@ -2621,12 +2936,17 @@ namespace DungeonProto.DungeonGen.EditorTools
             Repaint();
         }
 
-        /// <summary>조각을 고친 뒤: 한 줄 알림을 남기고 검사를 다시 한다.</summary>
-        void AfterEdit(DungeonTile tile, string message, bool socketsMoved)
+        /// <summary>
+        /// 조각을 고친 뒤: 한 줄 알림을 남기고 검사를 다시 한다. 고친 것이 소켓 편집본이면 저장할 변경이 생긴 것으로 적어 둔다
+        /// (changed 가 false 면 바뀐 것이 없었다는 뜻이라 적지 않는다).
+        /// </summary>
+        void AfterEdit(DungeonTile tile, string message, bool socketsMoved, bool changed = true)
         {
+            bool draft = TileFactory.IsDraft(tile);
+            if (draft && changed) MarkDraftDirty();
             paneMessage = message;
             if (socketsMoved && TileFactory.CanRebuildWalls(tile)) paneMessage += " 벽의 구멍은 \"벽 다시 만들기\"로 맞출 수 있습니다.";
-            ShowIssues(TileValidator.Validate(tile), tile.name);
+            ShowIssues(TileValidator.Validate(tile), tile.name + (draft ? DraftSuffix : ""));
             RefreshTileStatus();
             Repaint();
         }
@@ -2637,14 +2957,24 @@ namespace DungeonProto.DungeonGen.EditorTools
                 "툴이 만든 둘레 벽과 위층 소켓 앞 발판을 지우고, 지금 소켓 자리에 맞춰 다시 만듭니다.\n" +
                 "그 벽을 직접 고쳤다면 고친 내용은 사라집니다. 바닥과 그 밖의 것은 그대로 둡니다.", "다시 만들기", "취소"))
                 return;
+            tile = ForEdit(tile);
             bool done = TileFactory.RebuildWalls(tile);
-            AfterEdit(tile, done ? "벽을 다시 만들었습니다." : "벽을 다시 만들지 못했습니다.", false);
+            AfterEdit(tile, done ? "벽을 다시 만들었습니다." : "벽을 다시 만들지 못했습니다.", false, done);
         }
 
-        static string PlaceText(TileEdge edge, float along, int level)
+        /// <summary>소켓 가운데가 그 벽(변)의 어디쯤인지: 서쪽(또는 남쪽) 끝이 0%, 반대쪽 끝이 100%.</summary>
+        public static float RatioAlong(TileEdge edge, float along, Vector2 sizeMeters)
+        {
+            float length = TileFactory.EdgeLength(edge, sizeMeters);
+            return length > 0.0001f ? along / length * 100f : 0f;
+        }
+
+        /// <summary>소켓의 자리를 글로: 벽, 벽의 한쪽 끝에서의 거리, 변 기준 비율, 층(바닥이 아니면).</summary>
+        public static string PlaceText(TileEdge edge, float along, int level, Vector2 sizeMeters)
         {
             string from = TileFactory.AlongX(edge) ? "서쪽" : "남쪽";
-            return $"{DungeonGenLabels.EdgeNames[(int)edge]} · {from} 끝에서 {along:0.##} m" + (level != 0 ? $" · 층 {level}" : "");
+            return $"{DungeonGenLabels.EdgeNames[(int)edge]} · {from} 끝에서 {along:0.##} m (변의 {RatioAlong(edge, along, sizeMeters):0.#}%)"
+                + (level != 0 ? $" · 층 {level}" : "");
         }
 
         /// <summary>소켓의 자리를 숫자로 고치는 칸. 미리보기에서 소켓을 누르면 나온다.</summary>
@@ -2678,6 +3008,9 @@ namespace DungeonProto.DungeonGen.EditorTools
             }
 
             List<SocketType> usable = UsableSockets(tile);
+            bool isVertical = TileFactory.IsVertical(tile, socket);
+            // 벽 소켓은 벽 소켓으로, 바닥·천장 소켓은 바닥·천장 소켓으로만 바꾼다
+            if (usable.Contains(socket.type)) usable = usable.FindAll(t => t.IsVertical == socket.type.IsVertical);
             int typeAt = usable.IndexOf(socket.type);
             if (typeAt < 0)
             {
@@ -2692,12 +3025,20 @@ namespace DungeonProto.DungeonGen.EditorTools
                 int picked = EditorGUILayout.Popup(new GUIContent("소켓", "역할(연결, 출입, 겸용)은 소켓 탭에서 소켓을 만들 때 정합니다."), typeAt, typeNames);
                 if (picked != typeAt)
                 {
-                    if (TileFactory.ChangeSocketType(tile, selectedSocket, usable[picked]))
-                        FinishSocketEdit(tile, live, $"소켓을 바꿨습니다: {usable[picked].Label}.");
+                    DungeonTile target = ForEdit(tile);
+                    if (TileFactory.ChangeSocketType(target, selectedSocket, usable[picked]))
+                        FinishSocketEdit(target, live, $"소켓을 바꿨습니다: {usable[picked].Label}.");
                     else
                         paneMessage = $"{usable[picked].Label}: 옆 소켓과 겹쳐 바꾸지 않았습니다.";
                     GUIUtility.ExitGUI();
                 }
+            }
+
+            if (isVertical)
+            {
+                DrawSelectedVertical(tile, live, socket, s);
+                DrawSocketValues(tile, live, socket, usable);
+                return;
             }
 
             Vector2 size = tile.SizeMeters;
@@ -2710,7 +3051,7 @@ namespace DungeonProto.DungeonGen.EditorTools
                 GUILayout.Label("벽을 똑바로 보고 있지 않습니다. 아래 값을 고치거나 끌어서 벽에 붙이세요.", wrapMini);
             }
 
-            if (Group("socket.place", "자리", PlaceText(edge, along, level), false, true))
+            if (Group("socket.place", "자리", PlaceText(edge, along, level, size), false, true))
             {
                 EditorGUI.BeginChangeCheck();
                 var newEdge = (TileEdge)EditorGUILayout.Popup("벽", (int)edge, DungeonGenLabels.EdgeNames);
@@ -2733,11 +3074,12 @@ namespace DungeonProto.DungeonGen.EditorTools
 
                 if (changed)
                 {
-                    if (TileFactory.MoveSocket(tile, selectedSocket, newEdge, newAlong, newLevel))
+                    DungeonTile target = ForEdit(tile);
+                    if (TileFactory.MoveSocket(target, selectedSocket, newEdge, newAlong, newLevel))
                     {
-                        TileSocket moved = tile.Sockets[selectedSocket];
-                        TileFactory.TryReadPlace(tile, moved, s.levelHeight, out edge, out along, out level);
-                        AfterEdit(tile, $"소켓을 옮겼습니다 ({PlaceText(edge, along, level)}).", true);
+                        TileSocket moved = target.Sockets[selectedSocket];
+                        TileFactory.TryReadPlace(target, moved, s.levelHeight, out edge, out along, out level);
+                        AfterEdit(target, $"소켓을 옮겼습니다: {PlaceText(edge, along, level, size)}.", true);
                     }
                     else
                         paneMessage = TileFactory.LevelInRange(tile, newLevel)
@@ -2748,6 +3090,52 @@ namespace DungeonProto.DungeonGen.EditorTools
                 EditorGUILayout.Space(2f);
             }
             DrawSocketValues(tile, live, socket, usable);
+        }
+
+        /// <summary>바닥·천장 소켓의 자리를 글로: 면(바닥, 천장)과 칸. 칸은 서쪽과 남쪽에서 1부터 센다.</summary>
+        public static string VerticalPlaceText(Vector2Int cell, bool up)
+            => $"{VerticalSideNames[up ? 1 : 0]} · 칸 (서쪽에서 {cell.x + 1}, 남쪽에서 {cell.y + 1})";
+
+        /// <summary>선택한 바닥·천장 소켓의 자리(면, 칸)와 "내려가기만"을 고치는 칸.</summary>
+        void DrawSelectedVertical(DungeonTile tile, bool live, TileSocket socket, DungeonGenSettings s)
+        {
+            if (socket.type == null || !socket.type.IsVertical)
+            {
+                GUILayout.Label("벽 소켓이 위나 아래를 보고 있습니다. 지우고 벽에 다시 놓으세요.", wrapMini);
+                return;
+            }
+            bool straight = TileFactory.TryReadVertical(tile, socket, s, out Vector2Int cell, out bool up, out _);
+            if (!straight) GUILayout.Label("아래나 위를 똑바로 보고 있지 않습니다. \"소켓 자리 맞추기\"를 누르세요.", wrapMini);
+            bool placed = live && PrefabUtility.IsPartOfPrefabInstance(tile);
+            if (Group("socket.place", "자리", VerticalPlaceText(cell, up) + (socket.oneWay ? " · 내려가기만" : ""), socket.oneWay, true))
+            {
+                EditorGUI.BeginChangeCheck();
+                bool newUp = EditorGUILayout.Popup(new GUIContent("면", "바닥: 아래 조각의 천장 소켓과 만납니다. 천장: 위 조각의 바닥 소켓과 만납니다."), up ? 1 : 0, VerticalSideNames) == 1;
+                int newX = Mathf.Clamp(EditorGUILayout.DelayedIntField(new GUIContent("칸 (서쪽에서)", "서쪽 끝 칸이 1입니다."), cell.x + 1), 1, Mathf.Max(1, tile.footprint.x)) - 1;
+                int newZ = Mathf.Clamp(EditorGUILayout.DelayedIntField(new GUIContent("칸 (남쪽에서)", "남쪽 끝 칸이 1입니다."), cell.y + 1), 1, Mathf.Max(1, tile.footprint.y)) - 1;
+                if (EditorGUI.EndChangeCheck() && (newUp != up || newX != cell.x || newZ != cell.y))
+                {
+                    var to = new Vector2Int(newX, newZ);
+                    DungeonTile target = ForEdit(tile);
+                    if (TileFactory.MoveVerticalSocket(target, selectedSocket, to, newUp))
+                        AfterEdit(target, $"소켓을 옮겼습니다: {VerticalPlaceText(to, newUp)}.", true);
+                    else
+                        paneMessage = "그 자리에는 다른 바닥·천장 소켓이 있어 옮기지 않았습니다.";
+                    GUIUtility.ExitGUI();
+                }
+                using (new EditorGUI.DisabledScope(placed))
+                {
+                    Bold(socket.oneWay);
+                    bool oneWay = EditorGUILayout.Toggle(new GUIContent("내려가기만",
+                        "켜면 위에서 아래로만 지나갑니다 (떨어지는 구멍). 끄면 오갈 수 있습니다 (사다리나 계단은 조각에 직접 만듭니다). 만나는 두 소켓 가운데 한쪽만 켜도 한 방향이 됩니다. " +
+                        "한 방향으로만 들어가는 구역은 돌아올 길이 따로 있어야 던전이 만들어집니다."), socket.oneWay);
+                    Bold(false);
+                    if (oneWay != socket.oneWay) SetSocket(tile, "내려가기만", (t, so) => so.oneWay = oneWay);
+                }
+                if (live && GUILayout.Button(new GUIContent("씬에서 선택", "씬이나 프리팹 편집 화면에서 이 소켓을 선택합니다.")))
+                    Selection.activeGameObject = socket.gameObject;
+                EditorGUILayout.Space(2f);
+            }
         }
 
         const string PlacedSocketNote = "씬에 놓은 조각입니다. 소켓을 추가하거나 지우려면 프리팹을 여세요.";
@@ -2778,6 +3166,7 @@ namespace DungeonProto.DungeonGen.EditorTools
 
         void RemoveSelectedSocket(DungeonTile tile, bool live)
         {
+            tile = ForEdit(tile);
             if (TileFactory.RemoveSocket(tile, selectedSocket))
             {
                 selectedSocket = -1;
@@ -2795,8 +3184,11 @@ namespace DungeonProto.DungeonGen.EditorTools
         {
             if (!TileFactory.CanEditSocketList(tile)) { paneMessage = PlacedSocketNote; return; }
             List<SocketType> usable = UsableSockets(tile);
+            tile = ForEdit(tile);
             TileSocket[] all = tile.Sockets;
             if (index < 0 || index >= all.Length) return;
+            bool vertical = TileFactory.IsVertical(tile, all[index]);
+            usable = usable.FindAll(t => t.IsVertical == vertical);
             int n = usable.Count;
             int at = usable.IndexOf(all[index].type);
             int start = at < 0 ? n : at, p = start;
@@ -2830,8 +3222,9 @@ namespace DungeonProto.DungeonGen.EditorTools
         /// <summary>빈 자리에 소켓을 더한다. dir 1 이면 첫 유형부터, -1 이면 마지막 유형부터 들어가는 것을 찾는다. 층은 바닥(0)이다.</summary>
         void AddSocketAtSlot(DungeonTile tile, bool live, TileEdge edge, float along, int dir)
         {
-            List<SocketType> usable = UsableSockets(tile);
+            List<SocketType> usable = UsableSockets(tile).FindAll(t => !t.IsVertical);
             if (usable.Count == 0) { paneMessage = "추가할 소켓이 없습니다. 소켓 탭에서 먼저 만드세요."; return; }
+            tile = ForEdit(tile);
             string skipped = "";
             for (int k = 0; k < usable.Count; k++)
             {
@@ -2848,9 +3241,41 @@ namespace DungeonProto.DungeonGen.EditorTools
             paneMessage = "이 자리에는 소켓이 들어가지 않습니다. 옆 소켓과 겹칩니다.";
         }
 
+        /// <summary>빈 칸에 바닥·천장 소켓을 더한다. dir 1 이면 첫 유형부터, -1 이면 마지막 유형부터 들어가는 것을 찾는다.</summary>
+        void AddVerticalAtSlot(DungeonTile tile, bool live, Vector2Int cell, bool up, int dir)
+        {
+            List<SocketType> usable = UsableSockets(tile).FindAll(t => t.IsVertical);
+            if (usable.Count == 0) { paneMessage = "추가할 바닥·천장 소켓이 없습니다. 소켓 탭에서 붙는 면을 \"바닥·천장\"으로 만드세요."; return; }
+            tile = ForEdit(tile);
+            for (int k = 0; k < usable.Count; k++)
+            {
+                SocketType type = usable[dir > 0 ? k : usable.Count - 1 - k];
+                int added = TileFactory.AddVerticalSocket(tile, type, cell, up);
+                if (added < 0) continue;
+                selectedSocket = added;
+                FinishSocketEdit(tile, live, $"소켓을 추가했습니다: {type.Label} ({VerticalPlaceText(cell, up)}). \"벽 다시 만들기\"를 누르면 구멍이 뚫립니다.");
+                return;
+            }
+            paneMessage = tile.IsOldFormat ? "옛 형식의 조각입니다. 먼저 조각 형식을 갱신하세요." : "이 칸에는 바닥·천장 소켓이 들어가지 않습니다. 구멍이 칸보다 크거나 이미 소켓이 있습니다.";
+        }
+
+        /// <summary>바닥·천장 소켓의 면을 바꾼다: 바닥이면 천장으로, 천장이면 바닥으로.</summary>
+        void FlipVerticalSocket(DungeonTile tile, int index, DungeonGenSettings s)
+        {
+            tile = ForEdit(tile);
+            TileSocket[] all = tile.Sockets;
+            if (index < 0 || index >= all.Length || all[index].type == null || !all[index].type.IsVertical) return;
+            TileFactory.TryReadVertical(tile, all[index], s, out Vector2Int cell, out bool up, out _);
+            if (TileFactory.MoveVerticalSocket(tile, index, cell, !up))
+                AfterEdit(tile, $"소켓의 면을 바꿨습니다: {VerticalPlaceText(cell, !up)}.", true);
+            else
+                paneMessage = $"같은 칸의 {VerticalSideNames[up ? 0 : 1]}에 다른 소켓이 있어 바꾸지 않았습니다.";
+        }
+
         /// <summary>소켓을 한 층 위로 올린다. 조각의 맨 위층 다음은 바닥이다. 조각을 만들 때의 그림과 같다.</summary>
         void RaiseSocketLevel(DungeonTile tile, int index, DungeonGenSettings s)
         {
+            tile = ForEdit(tile);
             TileSocket[] all = tile.Sockets;
             if (index < 0 || index >= all.Length || all[index].type == null) return;
             if (!TileFactory.TryReadPlace(tile, all[index], s.levelHeight, out TileEdge edge, out float along, out int level))
@@ -2866,7 +3291,7 @@ namespace DungeonProto.DungeonGen.EditorTools
             }
             int raised = (Mathf.Max(0, level) + 1) % count;
             if (TileFactory.MoveSocket(tile, index, edge, along, raised))
-                AfterEdit(tile, $"소켓의 층을 바꿨습니다 ({PlaceText(edge, along, raised)}).", true);
+                AfterEdit(tile, $"소켓의 층을 바꿨습니다: {PlaceText(edge, along, raised, tile.SizeMeters)}.", true);
             else
                 paneMessage = $"층 {raised}의 같은 자리에 다른 소켓이 있어 바꾸지 않았습니다.";
         }
@@ -2875,10 +3300,13 @@ namespace DungeonProto.DungeonGen.EditorTools
         {
             EditorGUILayout.Space();
             if (!Group("tile.addsocket", "소켓 추가", "벽과 층을 골라 놓기", false)) return;
-            List<SocketType> usable = UsableSockets(tile);
+            List<SocketType> everything = UsableSockets(tile);
+            List<SocketType> usable = everything.FindAll(t => !t.IsVertical);
+            List<SocketType> vertical = everything.FindAll(t => t.IsVertical);
+            if (vertical.Count > 0) DrawAddVertical(tile, vertical);
             if (usable.Count == 0)
             {
-                GUILayout.Label("추가할 소켓이 없습니다. 소켓 탭에서 먼저 만드세요.", wrapMini);
+                if (vertical.Count == 0) GUILayout.Label("추가할 소켓이 없습니다. 소켓 탭에서 먼저 만드세요.", wrapMini);
                 return;
             }
             var names = new string[usable.Count];
@@ -2889,11 +3317,12 @@ namespace DungeonProto.DungeonGen.EditorTools
             addLevel = Mathf.Clamp(EditorGUILayout.IntField(new GUIContent("층", $"조각 안에서 몇 층째 높이인지입니다. 0이 바닥입니다. 이 조각은 층 {topLevel}까지 놓을 수 있습니다."), addLevel), 0, topLevel);
             if (GUILayout.Button(new GUIContent("소켓 추가", "그 벽의 빈 자리 중 가운데에 가장 가까운 곳에 놓습니다. 놓은 뒤 끌어서 옮기세요.")))
             {
-                int added = TileFactory.AddSocket(tile, usable[addType], addEdge, addLevel);
+                DungeonTile target = ForEdit(tile);
+                int added = TileFactory.AddSocket(target, usable[addType], addEdge, addLevel);
                 if (added >= 0)
                 {
                     selectedSocket = added;
-                    AfterEdit(tile, "소켓을 추가했습니다. 끌어서 자리를 잡으세요.", true);
+                    AfterEdit(target, "소켓을 추가했습니다. 끌어서 자리를 잡으세요.", true);
                 }
                 else
                     paneMessage = "이 벽에는 빈 자리가 없습니다.";
@@ -2901,12 +3330,47 @@ namespace DungeonProto.DungeonGen.EditorTools
             }
         }
 
+        /// <summary>"소켓 추가" 묶음 안의 바닥·천장 소켓 줄: 소켓, 면, 칸을 골라 놓는다.</summary>
+        void DrawAddVertical(DungeonTile tile, List<SocketType> vertical)
+        {
+            var names = new string[vertical.Count];
+            for (int i = 0; i < names.Length; i++) names[i] = DungeonGenLabels.WithRole(vertical[i]);
+            addVerticalType = EditorGUILayout.Popup(new GUIContent("바닥·천장 소켓", "칸의 가운데에서 바로 아래나 위의 조각과 만나는 소켓입니다."), Mathf.Clamp(addVerticalType, 0, names.Length - 1), names);
+            addFace = EditorGUILayout.Popup(new GUIContent("면", "바닥: 아래 조각의 천장 소켓과 만납니다. 천장: 위 조각의 바닥 소켓과 만납니다."), Mathf.Clamp(addFace, 0, 1), VerticalSideNames);
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                EditorGUILayout.PrefixLabel(new GUIContent("칸", "서쪽에서 몇 번째, 남쪽에서 몇 번째 칸인지입니다. 1부터 셉니다."));
+                addCellX = Mathf.Clamp(EditorGUILayout.IntField(addCellX, GUILayout.Width(40f)), 1, Mathf.Max(1, tile.footprint.x));
+                addCellZ = Mathf.Clamp(EditorGUILayout.IntField(addCellZ, GUILayout.Width(40f)), 1, Mathf.Max(1, tile.footprint.y));
+                GUILayout.Label("서쪽에서 · 남쪽에서", EditorStyles.miniLabel);
+            }
+            if (GUILayout.Button(new GUIContent("바닥·천장 소켓 추가", "그 칸의 가운데에 놓습니다. \"벽 다시 만들기\"를 누르면 바닥이나 천장에 구멍이 뚫립니다.")))
+            {
+                var cell = new Vector2Int(addCellX - 1, addCellZ - 1);
+                bool up = addFace == 1;
+                DungeonTile target = ForEdit(tile);
+                int added = TileFactory.AddVerticalSocket(target, vertical[addVerticalType], cell, up);
+                if (added >= 0)
+                {
+                    selectedSocket = added;
+                    AfterEdit(target, $"소켓을 추가했습니다: {VerticalPlaceText(cell, up)}. \"벽 다시 만들기\"를 누르면 구멍이 뚫립니다.", true);
+                }
+                else
+                    paneMessage = tile.IsOldFormat ? "옛 형식의 조각입니다. 먼저 조각 형식을 갱신하세요."
+                        : "그 칸에는 놓을 수 없습니다. 이미 바닥·천장 소켓이 있거나 구멍이 칸보다 큽니다.";
+                GUIUtility.ExitGUI();
+            }
+            EditorGUILayout.Space(4f);
+        }
+
         /// <summary>
         /// 조각을 위에서 본 모습: 칸, 소켓(색 막대), 플레이어 시작 표식. 소켓을 누르면 선택되고, 끌면 벽을 따라 옮겨진다.
         /// 끄는 동안 자리는 눈금에 맞춰지고 벽 밖으로 나가지 않는다. 놓을 때 한 번에 조각에 반영한다.
         /// 조각을 만들 때의 그림처럼 여기서 소켓을 더하고 바꾸고 지운다: 빈 자리(칸 변의 가운데)를 누르면 소켓이 생기고,
         /// 선택한 소켓을 다시 누르면 다음 유형, 오른쪽 버튼으로 누르면 이전 유형이 되며, 끝을 넘으면 지워진다. Shift+클릭은 층 바꾸기.
-        /// 처음 누를 때는 선택만 한다 (자리를 보려고 눌렀다가 유형이 바뀌는 일을 막으려고).
+        /// 처음 누를 때는 선택만 하고 그림 아래에 그 소켓의 정보가 나온다. 바꾸기와 끌기는 정보가 나온(선택한) 소켓에서만 된다 (PM 2026-12-12).
+        /// 끄는 동안 그림과 아래 글에 자리와 변 기준 비율이 실시간으로 나온다.
+        /// 표에서 고른 조각(프리팹 파일)이면 고친 것은 편집본에 들어가고 "저장"을 눌러야 파일에 적힌다 (<see cref="ForEdit"/>).
         /// </summary>
         void DrawTileDiagram(DungeonTile tile, bool live)
         {
@@ -2927,14 +3391,33 @@ namespace DungeonProto.DungeonGen.EditorTools
                 return alongX ? new Rect(sx - len * 0.5f, sy - 4f, len, 8f) : new Rect(sx - 4f, sy - len * 0.5f, 8f, len);
             }
 
+            // 바닥·천장 소켓의 네모: 칸의 가운데에서 바닥 소켓은 왼쪽 아래로, 천장 소켓은 오른쪽 위로 조금 비켜 그린다 (한 칸에 둘 다 있을 수 있다)
+            Rect CellMark(Vector2Int c, bool up)
+            {
+                float side = Mathf.Clamp(cell * 0.3f, 10f, 22f), shift = side * 0.45f;
+                float cx = x0 + (c.x + 0.5f) * cell + (up ? shift : -shift);
+                float cy = y0 + d - (c.y + 0.5f) * cell + (up ? -shift : shift);
+                return new Rect(cx - side * 0.5f, cy - side * 0.5f, side, side);
+            }
+
             TileSocket[] sockets = tile.Sockets;
             var bars = new Rect[sockets.Length];
             var local = new Vector3[sockets.Length];
+            var vertical = new bool[sockets.Length];
+            var markCells = new Vector2Int[sockets.Length];
+            var ups = new bool[sockets.Length];
             for (int i = 0; i < sockets.Length; i++)
             {
                 if (sockets[i].type == null) continue;
                 local[i] = tile.transform.InverseTransformPoint(sockets[i].transform.position);
                 Vector3 f = tile.transform.InverseTransformDirection(sockets[i].transform.forward);
+                vertical[i] = s != null && TileFactory.IsVertical(tile, sockets[i]);
+                if (vertical[i])
+                {
+                    TileFactory.TryReadVertical(tile, sockets[i], s, out markCells[i], out ups[i], out _);
+                    bars[i] = CellMark(markCells[i], ups[i]);
+                    continue;
+                }
                 bars[i] = Bar(local[i].x, local[i].z, Mathf.Abs(f.z) > Mathf.Abs(f.x), sockets[i].type.width);
             }
 
@@ -2954,6 +3437,19 @@ namespace DungeonProto.DungeonGen.EditorTools
                         Vector3 p = TileFactory.EdgePoint(edge, along, 0f, 0f, size);
                         emptySlots.Add(new EmptySlot { edge = edge, along = along, rect = new Rect(x0 + p.x * ppm - 4f, y0 + (size.y - p.z) * ppm - 4f, 8f, 8f) });
                     }
+                }
+                // 바닥·천장 소켓의 빈 자리: 이 조각에서 고를 수 있는 바닥·천장 소켓이 있을 때만 보여 준다 (벽 자리의 뒤에 둔다)
+                if (!tile.IsOldFormat && UsableSockets(tile).Exists(t => t.IsVertical))
+                {
+                    for (int cx = 0; cx < tile.footprint.x; cx++)
+                        for (int cz = 0; cz < tile.footprint.y; cz++)
+                            for (int side = 0; side < 2; side++)
+                            {
+                                var c = new Vector2Int(cx, cz);
+                                if (TileFactory.VerticalTaken(tile, -1, c, side == 1)) continue;
+                                Vector2 center = CellMark(c, side == 1).center;
+                                emptySlots.Add(new EmptySlot { vertical = true, cell = c, up = side == 1, rect = new Rect(center.x - 4f, center.y - 4f, 8f, 8f) });
+                            }
                 }
             }
 
@@ -2982,17 +3478,16 @@ namespace DungeonProto.DungeonGen.EditorTools
                             float distance = (bars[i].center - e.mousePosition).sqrMagnitude;
                             if (grown.Contains(e.mousePosition) && distance < best) { hit = i; best = distance; }
                         }
+                        // 빈 자리도 함께 견준다: 작은 그림에서는 같은 칸의 바닥 네모와 천장 자리가 가까워서, 더 가까운 쪽을 누른 것으로 본다
                         int slot = -1;
-                        if (hit < 0)
+                        for (int i = 0; i < emptySlots.Count; i++)
                         {
-                            for (int i = 0; i < emptySlots.Count; i++)
-                            {
-                                Rect r = emptySlots[i].rect;
-                                Rect grown = new Rect(r.x - 4f, r.y - 4f, r.width + 8f, r.height + 8f);
-                                float distance = (r.center - e.mousePosition).sqrMagnitude;
-                                if (grown.Contains(e.mousePosition) && distance < best) { slot = i; best = distance; }
-                            }
+                            Rect r = emptySlots[i].rect;
+                            Rect grown = new Rect(r.x - 4f, r.y - 4f, r.width + 8f, r.height + 8f);
+                            float distance = (r.center - e.mousePosition).sqrMagnitude;
+                            if (grown.Contains(e.mousePosition) && distance < best) { slot = i; best = distance; }
                         }
+                        if (slot >= 0) hit = -1;
                         bool left = e.button == 0, shift = e.shift;
                         bool wasSelected = hit >= 0 && hit == selectedSocket;
                         selectedSocket = hit;
@@ -3005,18 +3500,23 @@ namespace DungeonProto.DungeonGen.EditorTools
 
                         if (hit >= 0 && s != null && left && shift)
                         {
-                            RaiseSocketLevel(tile, hit, s);
+                            if (vertical[hit]) FlipVerticalSocket(tile, hit, s);
+                            else RaiseSocketLevel(tile, hit, s);
                             GUIUtility.ExitGUI();
                         }
-                        else if (hit >= 0 && s != null && left)
+                        else if (hit >= 0 && s != null && left && wasSelected)
                         {
-                            // 끌기를 시작한다. 이미 선택돼 있던 소켓을 끌지 않고 놓으면 다음 소켓으로 바꾼다
+                            // 정보가 나와 있던(선택한) 소켓만 끌거나 바꾼다. 끌지 않고 놓으면 다음 소켓으로 바꾼다.
+                            // 선택하지 않은 소켓은 처음 누를 때 선택만 한다 (정보를 보려고 눌렀다가 바뀌거나 옮겨지지 않게)
                             dragSocket = hit;
                             dragMoved = dragBlocked = false;
-                            clickCycles = wasSelected;
+                            clickCycles = true;
                             dragLevel = Mathf.RoundToInt(local[hit].y / s.levelHeight);
                             dragEdge = TileFactory.NearestEdge(local[hit], size);
                             dragAlong = TileFactory.AlongX(dragEdge) ? local[hit].x : local[hit].z;
+                            dragVertical = vertical[hit];
+                            dragCell = markCells[hit];
+                            dragUp = ups[hit];
                             GUIUtility.hotControl = id;
                         }
                         else if (hit >= 0 && !left && wasSelected)
@@ -3026,7 +3526,8 @@ namespace DungeonProto.DungeonGen.EditorTools
                         }
                         else if (slot >= 0)
                         {
-                            AddSocketAtSlot(tile, live, emptySlots[slot].edge, emptySlots[slot].along, left ? 1 : -1);
+                            if (emptySlots[slot].vertical) AddVerticalAtSlot(tile, live, emptySlots[slot].cell, emptySlots[slot].up, left ? 1 : -1);
+                            else AddSocketAtSlot(tile, live, emptySlots[slot].edge, emptySlots[slot].along, left ? 1 : -1);
                             GUIUtility.ExitGUI();
                         }
                     }
@@ -3037,6 +3538,19 @@ namespace DungeonProto.DungeonGen.EditorTools
                     {
                         TileSocket socket = sockets[dragSocket];
                         var point = new Vector3((e.mousePosition.x - x0) / ppm, 0f, size.y - (e.mousePosition.y - y0) / ppm);
+                        if (dragVertical)
+                        {
+                            // 바닥·천장 소켓은 칸에서 칸으로 옮긴다 (면은 그대로)
+                            var to = new Vector2Int(
+                                Mathf.Clamp(Mathf.FloorToInt(point.x / s.cellSize), 0, tile.footprint.x - 1),
+                                Mathf.Clamp(Mathf.FloorToInt(point.z / s.cellSize), 0, tile.footprint.y - 1));
+                            dragCell = to;
+                            dragMoved = to != markCells[dragSocket];
+                            dragBlocked = dragMoved && TileFactory.VerticalTaken(tile, dragSocket, to, dragUp);
+                            e.Use();
+                            Repaint();
+                            break;
+                        }
                         TileEdge edge = TileFactory.NearestEdge(point, size);
                         float along = TileFactory.SnapAlong(TileFactory.AlongX(edge) ? point.x : point.z, socket.type.width,
                             TileFactory.EdgeLength(edge, size), s.SocketUnit, s.wallThickness);
@@ -3070,9 +3584,20 @@ namespace DungeonProto.DungeonGen.EditorTools
                     if (dropped >= 0 && dragMoved)
                     {
                         if (dragBlocked) paneMessage = "다른 소켓과 겹치는 자리라 옮기지 않았습니다.";
-                        else if (TileFactory.MoveSocket(tile, dropped, dragEdge, dragAlong, dragLevel))
-                            AfterEdit(tile, $"소켓을 옮겼습니다 ({PlaceText(dragEdge, dragAlong, dragLevel)}).", true);
-                        else paneMessage = "소켓을 옮기지 못했습니다.";
+                        else if (dragVertical)
+                        {
+                            DungeonTile target = ForEdit(tile);
+                            if (TileFactory.MoveVerticalSocket(target, dropped, dragCell, dragUp))
+                                AfterEdit(target, $"소켓을 옮겼습니다: {VerticalPlaceText(dragCell, dragUp)}.", true);
+                            else paneMessage = "소켓을 옮기지 못했습니다.";
+                        }
+                        else
+                        {
+                            DungeonTile target = ForEdit(tile);
+                            if (TileFactory.MoveSocket(target, dropped, dragEdge, dragAlong, dragLevel))
+                                AfterEdit(target, $"소켓을 옮겼습니다: {PlaceText(dragEdge, dragAlong, dragLevel, size)}.", true);
+                            else paneMessage = "소켓을 옮기지 못했습니다.";
+                        }
                         GUIUtility.ExitGUI();
                     }
                     else if (dropped >= 0 && clickCycles)
@@ -3116,12 +3641,14 @@ namespace DungeonProto.DungeonGen.EditorTools
                 EditorGUI.DrawRect(new Rect(x0 + w + 6f, cy, 5f, 2f), tick);
             }
 
-            // 소켓이 없는 자리: 누르면 소켓이 생기는 흐린 네모
+            // 소켓이 없는 자리: 누르면 소켓이 생기는 흐린 네모. 천장 자리는 속이 빈 네모로 그린다
             for (int i = 0; i < emptySlots.Count; i++)
             {
                 Rect r = emptySlots[i].rect;
                 EditorGUI.DrawRect(r, new Color(0f, 0f, 0f, 0.55f));
                 EditorGUI.DrawRect(new Rect(r.x + 1f, r.y + 1f, r.width - 2f, r.height - 2f), new Color(0.82f, 0.82f, 0.82f, 0.55f));
+                if (emptySlots[i].vertical && emptySlots[i].up)
+                    EditorGUI.DrawRect(new Rect(r.x + 3f, r.y + 3f, r.width - 6f, r.height - 6f), new Color(0f, 0f, 0f, 0.6f));
             }
 
             foreach (SpawnMarker m in tile.GetComponentsInChildren<SpawnMarker>(true))
@@ -3141,9 +3668,25 @@ namespace DungeonProto.DungeonGen.EditorTools
                 if (i == selectedSocket && !(dragging && i == dragSocket))
                     EditorGUI.DrawRect(new Rect(r.x - 2f, r.y - 2f, r.width + 4f, r.height + 4f), Color.white);
                 EditorGUI.DrawRect(r, c);
+                if (vertical[i])
+                {
+                    // 천장 소켓은 속이 빈 네모, 바닥 소켓은 채운 네모. "내려가기만"이면 가운데에 검은 점
+                    if (ups[i]) EditorGUI.DrawRect(new Rect(r.x + 3f, r.y + 3f, r.width - 6f, r.height - 6f), fill);
+                    if (sockets[i].oneWay) EditorGUI.DrawRect(new Rect(r.center.x - 2f, r.center.y - 2f, 4f, 4f), Color.black);
+                    continue;
+                }
                 if (local[i].y > 0.5f) EditorGUI.DrawRect(new Rect(r.center.x - 2f, r.center.y - 2f, 4f, 4f), Color.white);
             }
-            if (dragging)
+            if (dragging && dragVertical)
+            {
+                Rect r = CellMark(dragCell, dragUp);
+                Color c = dragBlocked ? new Color(0.95f, 0.25f, 0.2f, 1f) : sockets[dragSocket].type.color;
+                c.a = 1f;
+                EditorGUI.DrawRect(new Rect(r.x - 2f, r.y - 2f, r.width + 4f, r.height + 4f), Color.white);
+                EditorGUI.DrawRect(r, c);
+                if (dragUp) EditorGUI.DrawRect(new Rect(r.x + 3f, r.y + 3f, r.width - 6f, r.height - 6f), fill);
+            }
+            else if (dragging)
             {
                 Vector3 p = TileFactory.EdgePoint(dragEdge, dragAlong, 0f, 0f, size);
                 Rect r = Bar(p.x, p.z, TileFactory.AlongX(dragEdge), sockets[dragSocket].type.width);
@@ -3153,13 +3696,157 @@ namespace DungeonProto.DungeonGen.EditorTools
                 EditorGUI.DrawRect(r, c);
             }
 
-            string caption = dragging
-                ? PlaceText(dragEdge, dragAlong, dragLevel) + (dragBlocked ? " · 다른 소켓과 겹칩니다" : "")
-                : (editable
-                    ? "빈 자리(흐린 네모) 클릭: 소켓 추가 · 끌기: 옮기기\n선택한 소켓 클릭: 다음 소켓 · 우클릭: 이전 소켓\n끝을 넘으면 삭제 · Shift+클릭: 층 바꾸기\n"
-                    : "소켓을 끌면 벽을 따라 옮겨집니다. " + PlacedSocketNote + "\n")
-                  + "색 막대: 소켓 · 흰 점: 위층 소켓 · 하늘색 점: 플레이어 시작 · 바깥 눈금: 칸 변의 가운데 · 위쪽이 북(+Z)";
-            GUILayout.Label(caption, wrapMini);
+            // 누르고 있는 동안: 끌려는 자리와 변 기준 비율을 그림 안에 실시간으로 적는다 (아직 움직이지 않았으면 지금 자리)
+            bool held = dragSocket >= 0 && dragSocket < sockets.Length && GUIUtility.hotControl == id;
+            if (held && dragVertical) { /* 칸에서 칸으로 옮기므로 거리와 비율을 적지 않는다. 자리는 아래 글에 나온다 */ }
+            else if (held && e.type == EventType.Repaint)
+            {
+                var text = new GUIContent($"{dragAlong:0.##} m · {RatioAlong(dragEdge, dragAlong, size):0.#}%");
+                Vector2 textSize = dragLabel.CalcSize(text);
+                Vector3 p = TileFactory.EdgePoint(dragEdge, dragAlong, 0f, 0f, size);
+                var at = new Vector2(x0 + p.x * ppm, y0 + (size.y - p.z) * ppm);
+                // 벽 안쪽으로 조금 들여 적는다 (막대와 마우스에 가리지 않게)
+                Vector2 inward = dragEdge == TileEdge.North ? new Vector2(0f, 1f) : dragEdge == TileEdge.South ? new Vector2(0f, -1f)
+                    : dragEdge == TileEdge.West ? new Vector2(1f, 0f) : new Vector2(-1f, 0f);
+                Vector2 center = at + inward * (TileFactory.AlongX(dragEdge) ? 18f : textSize.x * 0.5f + 12f);
+                var box = new Rect(center.x - textSize.x * 0.5f - 3f, center.y - textSize.y * 0.5f - 1f, textSize.x + 6f, textSize.y + 2f);
+                box.x = Mathf.Clamp(box.x, area.x, Mathf.Max(area.x, area.xMax - box.width));
+                box.y = Mathf.Clamp(box.y, area.y, Mathf.Max(area.y, area.yMax - box.height));
+                EditorGUI.DrawRect(box, dragBlocked ? new Color(0.5f, 0.1f, 0.08f, 0.92f) : new Color(0f, 0f, 0f, 0.82f));
+                GUI.Label(box, text, dragLabel);
+            }
+
+            string help = (editable
+                    ? "소켓 클릭: 정보 보기 · 빈 자리(흐린 네모) 클릭: 소켓 추가\n선택한 소켓 클릭: 다음 소켓 · 우클릭: 이전 소켓 · 끌기: 옮기기\n끝을 넘으면 삭제 · Shift+클릭: 층 바꾸기\n"
+                    : "소켓 클릭: 정보 보기 · 선택한 소켓 끌기: 벽을 따라 옮기기\n" + PlacedSocketNote + "\n")
+                + "색 막대: 소켓 · 흰 점: 위층 소켓 · 하늘색 점: 플레이어 시작 · 바깥 눈금: 칸 변의 가운데 · 위쪽이 북(+Z)"
+                + (System.Array.IndexOf(vertical, true) >= 0 || emptySlots.Exists(slot => slot.vertical)
+                    ? "\n칸 안의 네모: 바닥·천장 소켓 (채운 네모 바닥, 빈 네모 천장, 검은 점 내려가기만) · Shift+클릭: 바닥과 천장 바꾸기" : "");
+            string caption = held
+                ? (dragVertical ? VerticalPlaceText(dragCell, dragUp) : PlaceText(dragEdge, dragAlong, dragLevel, size))
+                    + (dragBlocked ? " · 다른 소켓과 겹칩니다" : "") + "\n놓으면 옮겨집니다 · Esc: 취소"
+                : help;
+            DiagramCaption = caption;
+            // 끄는 동안 글이 짧아져도 아래 칸이 올라오지 않게, 안내 글의 높이만큼 자리를 잡아 둔다
+            GUILayout.Label(caption, wrapMini, GUILayout.MinHeight(wrapMini.CalcHeight(new GUIContent(help), 300f)));
+        }
+
+        /// <summary>
+        /// 조각 그림 아래의 저장 줄. 표에서 고른 조각(프리팹 파일)에서만 보인다. 그림과 "선택한 소켓", "소켓 추가"에서 고친 소켓은
+        /// "저장"을 눌러야 프리팹에 적히고, "되돌리기"를 누르면 마지막으로 저장한 모습으로 돌아간다.
+        /// 프리팹 편집 화면이나 씬에서 연 조각은 Unity 의 저장을 따르므로 이 줄이 없다.
+        /// </summary>
+        void DrawSocketSaveBar(DungeonTile current, bool live, bool unsaved)
+        {
+            if (live || current == null || !EditorUtility.IsPersistent(current)) return;
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                Color before = GUI.contentColor;
+                if (unsaved) GUI.contentColor = UnsavedColor;
+                GUILayout.Label(new GUIContent(unsaved ? "● 소켓 변경 · 저장 전" : "소켓 변경 없음",
+                    "그림과 \"선택한 소켓\", \"소켓 추가\"에서 고친 소켓은 \"저장\"을 눌러야 프리팹에 반영됩니다."), EditorStyles.miniLabel);
+                GUI.contentColor = before;
+                GUILayout.FlexibleSpace();
+                using (new EditorGUI.DisabledScope(!unsaved))
+                {
+                    if (GUILayout.Button(new GUIContent("되돌리기", "저장하지 않은 소켓 변경을 모두 버리고 마지막으로 저장한 모습으로 돌아갑니다."), EditorStyles.miniButton, GUILayout.Width(60f)))
+                    {
+                        DiscardSocketEdits();
+                        GUIUtility.ExitGUI();
+                    }
+                    if (GUILayout.Button(new GUIContent("저장", "고친 소켓을 조각 프리팹에 저장합니다."), EditorStyles.miniButton, GUILayout.Width(44f)))
+                    {
+                        SaveSocketEdits();
+                        GUIUtility.ExitGUI();
+                    }
+                }
+            }
+        }
+
+        /// <summary>
+        /// 그림에서 누른(선택한) 소켓의 정보: 앞에서 본 모습(너비와 높이), 소켓과 역할, 그룹, 자리와 변 기준 비율, 등장.
+        /// 읽기만 하는 칸이다. 값은 아래 "선택한 소켓"에서 고친다.
+        /// </summary>
+        void DrawSocketInfo(DungeonTile tile)
+        {
+            SocketInfoPlace = "";
+            TileSocket[] all = tile.Sockets;
+            DungeonGenSettings s = tile.settings != null ? tile.settings : DungeonGenProject.Settings;
+            if (selectedSocket < 0 || selectedSocket >= all.Length || s == null) return;
+            TileSocket socket = all[selectedSocket];
+            using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+            {
+                if (socket.type == null)
+                {
+                    GUILayout.Label(socket.name + " · 소켓 유형이 비어 있습니다.", wrapMini);
+                    return;
+                }
+                SocketType type = socket.type;
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    Rect picture = GUILayoutUtility.GetRect(66f, 50f, GUILayout.Width(66f), GUILayout.Height(50f));
+                    if (Event.current.type == EventType.Repaint) DrawSocketFront(picture, type, s);
+                    using (new EditorGUILayout.VerticalScope())
+                    {
+                        GUILayout.Label(DungeonGenLabels.WithRole(type), EditorStyles.boldLabel);
+                        ZoneDefinition group = GroupOf(type);
+                        GUILayout.Label(group == null ? "공통 소켓" : $"구역 \"{group.Label}\" 그룹의 소켓", EditorStyles.miniLabel);
+                        GUILayout.Label(type.IsVertical ? $"바닥·천장 소켓 · 구멍 한 변 {type.width:0.##} m" : $"너비 {type.width:0.##} m · 높이 {type.height:0.##} m", EditorStyles.miniLabel);
+                    }
+                }
+                Vector2 size = tile.SizeMeters;
+                if (TileFactory.IsVertical(tile, socket))
+                {
+                    if (type.IsVertical && TileFactory.TryReadVertical(tile, socket, s, out Vector2Int cell, out bool up, out _))
+                    {
+                        SocketInfoPlace = VerticalPlaceText(cell, up);
+                        GUILayout.Label("자리  " + SocketInfoPlace, wrapMini);
+                        GUILayout.Label((up ? "위 조각의 바닥 소켓과 만납니다" : "아래 조각의 천장 소켓과 만납니다")
+                            + (socket.oneWay ? " · 내려가기만" : " · 오갈 수 있음"), wrapMini);
+                    }
+                    else
+                        GUILayout.Label("자리  아래나 위를 똑바로 보고 있지 않습니다.", wrapMini);
+                }
+                else if (TileFactory.TryReadPlace(tile, socket, s.levelHeight, out TileEdge edge, out float along, out int level))
+                {
+                    SocketInfoPlace = PlaceText(edge, along, level, size);
+                    GUILayout.Label("자리  " + SocketInfoPlace, wrapMini);
+                    GUILayout.Label($"벽 길이 {TileFactory.EdgeLength(edge, size):0.##} m · 층 {level}" + (level == 0 ? " (바닥)" : ""), wrapMini);
+                }
+                else
+                    GUILayout.Label("자리  벽을 똑바로 보고 있지 않습니다.", wrapMini);
+                GUILayout.Label($"등장  확률 {socket.Chance:0.##}" + (socket.overrideChance ? "" : " (소켓의 값)")
+                    + (socket.required ? " · 필수 연결" : "")
+                    + (socket.use != SocketUse.Any ? " · " + DungeonGenLabels.SocketUseNames[(int)socket.use] : ""), wrapMini);
+            }
+        }
+
+        /// <summary>소켓을 앞에서 본 모습: 벽 한 층(층 높이)에 난 구멍을 소켓의 색으로 그린다. 너비와 높이의 비율이 실제와 같다.</summary>
+        static void DrawSocketFront(Rect area, SocketType type, DungeonGenSettings s)
+        {
+            if (type.IsVertical)
+            {
+                // 바닥·천장 소켓은 위에서 본 모습: 칸 하나와 그 가운데의 구멍
+                float cellSide = Mathf.Min(area.width, area.height);
+                var cellRect = new Rect(area.center.x - cellSide * 0.5f, area.center.y - cellSide * 0.5f, cellSide, cellSide);
+                EditorGUI.DrawRect(cellRect, new Color(0.3f, 0.31f, 0.34f, 1f));
+                Color hole = type.color;
+                hole.a = 1f;
+                float side = Mathf.Max(2f, Mathf.Min(type.width, s.cellSize) / Mathf.Max(0.1f, s.cellSize) * cellSide);
+                EditorGUI.DrawRect(new Rect(cellRect.center.x - side * 0.5f, cellRect.center.y - side * 0.5f, side, side), hole);
+                return;
+            }
+            float wallHeight = Mathf.Max(s.levelHeight, type.height, 0.1f);
+            float wallWidth = Mathf.Max(type.width + 1.5f, wallHeight * area.width / area.height);
+            float scale = Mathf.Min(area.width / wallWidth, area.height / wallHeight);
+            float w = wallWidth * scale, h = wallHeight * scale;
+            var wall = new Rect(area.center.x - w * 0.5f, area.yMax - h, w, h);
+            EditorGUI.DrawRect(wall, new Color(0.3f, 0.31f, 0.34f, 1f));
+            Color c = type.color;
+            c.a = 1f;
+            float holeWidth = Mathf.Max(2f, type.width * scale), holeHeight = Mathf.Max(2f, type.height * scale);
+            EditorGUI.DrawRect(new Rect(wall.center.x - holeWidth * 0.5f, wall.yMax - holeHeight, holeWidth, holeHeight), c);
+            EditorGUI.DrawRect(new Rect(wall.x, wall.yMax - 1f, wall.width, 1f), new Color(0.75f, 0.75f, 0.75f, 0.9f));
         }
     }
 }

@@ -7,6 +7,9 @@ namespace DungeonProto.DungeonGen
     /// <summary>
     /// 배치 계산의 결과대로 조각 프리팹을 실제로 놓는다. 편집 중에도, Play 중에도 쓸 수 있다.
     /// 이어진 소켓에는 한쪽 조각의 문틀을 켜고, 이어지지 않은 소켓에는 막음을 놓는다.
+    /// 막음과 문틀은 소켓의 자리와 방향 그대로 놓는다. 다만 천장 소켓(위를 보는 바닥·천장 소켓)의 막음은
+    /// 툴이 만드는 천장 판의 자리까지 내려 놓는다 (<see cref="DungeonGenSettings.CeilingDrop"/>). 천장의 높이가 다른 조각은
+    /// 소켓의 "막혔을 때 켤 것"으로 직접 막는다.
     /// </summary>
     public static class DungeonSceneBuilder
     {
@@ -26,6 +29,8 @@ namespace DungeonProto.DungeonGen
             root.tileCount = result.tiles.Count;
 
             float cell = source.CellSize, levelHeight = source.LevelHeight;
+            // 천장 소켓의 막음을 내려 놓는 거리: 막음 판(바닥 판 두께)이 천장 판과 같은 높이에 오게 한다
+            float ceilingDrop = source.settings != null ? source.settings.CeilingDrop + source.settings.floorThickness : 0.4f;
             MaterialPropertyBlock block = tintFloors ? new MaterialPropertyBlock() : null;
             bool startFound = false;
 
@@ -59,10 +64,10 @@ namespace DungeonProto.DungeonGen
                     int at = placed.spec.sockets[s].sourceIndex;
                     if (at < 0 || at >= sockets.Length) continue;
                     handled[at] = true;
-                    FinishSocket(sockets[at], placed.linkTile[s] >= 0, placed.showsFrame[s]);
+                    FinishSocket(sockets[at], placed.linkTile[s] >= 0, placed.showsFrame[s], ceilingDrop);
                 }
                 for (int s = 0; s < sockets.Length; s++)
-                    if (!handled[s]) FinishSocket(sockets[s], false, false);
+                    if (!handled[s]) FinishSocket(sockets[s], false, false, ceilingDrop);
 
                 if (tintFloors && placed.zoneId >= 0 && placed.zoneId < source.zones.Count)
                     TintFloors(instance, source.zones[placed.zoneId].color, block);
@@ -84,7 +89,7 @@ namespace DungeonProto.DungeonGen
             return root;
         }
 
-        static void FinishSocket(TileSocket socket, bool connected, bool showsFrame)
+        static void FinishSocket(TileSocket socket, bool connected, bool showsFrame, float ceilingDrop)
         {
             // 반투명 상자는 조각을 만들 때만 본다
             Transform visual = socket.transform.Find(TileSocket.VisualName);
@@ -101,7 +106,9 @@ namespace DungeonProto.DungeonGen
             if (prefab == null) return;
             GameObject piece = Object.Instantiate(prefab, socket.transform);
             piece.name = (connected ? "Frame " : "Blocker ") + prefab.name;
-            piece.transform.localPosition = Vector3.zero;
+            // 천장 소켓의 앞(+Z)은 위다. 막음은 그 반대쪽(조각 안쪽)으로 천장 판의 자리까지 내린다
+            bool ceiling = !connected && socket.IsVertical && socket.transform.forward.y > 0.5f;
+            piece.transform.localPosition = ceiling ? new Vector3(0f, 0f, -ceilingDrop) : Vector3.zero;
             piece.transform.localRotation = Quaternion.identity;
         }
 
