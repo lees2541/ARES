@@ -871,6 +871,19 @@ namespace DungeonProto.DungeonGen.EditorTools
                     if ((tile.level != 0 || tile.Levels > 1) && rect.height >= 28f) text += (text.Length > 0 ? "\n" : "") + DungeonGenLabels.LevelRange(tile.level, tile.TopLevel);
                     if (text.Length == 0) continue;
                     var labelRect = new Rect(rect.x + 3f, rect.y + 2f, rect.width - 6f, rect.height - 4f);
+                    // 가운데가 덮이지 않았어도 글자가 위층 조각과 닿으면 두 이름이 겹쳐 읽힌다. 아래 조각의 이름을 뺀다
+                    if (previewLevel == AllLevels && r.stackedCells > 0)
+                    {
+                        Rect textRect = MapTextRect(labelRect, text);
+                        bool under = false;
+                        for (int k = 0; k < r.tiles.Count && !under; k++)
+                        {
+                            PlacedTile other = r.tiles[k];
+                            if (k == i || other.level <= tile.level || !ShownTile(other)) continue;
+                            under = DrawRectOf(k).Overlaps(textRect);
+                        }
+                        if (under) continue;
+                    }
                     Color before = GUI.contentColor;
                     GUI.contentColor = new Color(0f, 0f, 0f, 0.85f);
                     GUI.Label(new Rect(labelRect.x + 1f, labelRect.y + 1f, labelRect.width, labelRect.height), text, mapLabel);
@@ -899,6 +912,23 @@ namespace DungeonProto.DungeonGen.EditorTools
                 }
             }
             GUI.EndClip();
+        }
+
+        /// <summary>가운데에 맞춰 적는 이름이 실제로 차지하는 자리 (칸보다 짧은 이름은 칸의 가운데 일부만 쓴다).</summary>
+        Rect MapTextRect(Rect labelRect, string text)
+        {
+            mapNameContent.text = text;
+            Vector2 size = mapLabel.CalcSize(mapNameContent);
+            float w = Mathf.Min(labelRect.width, size.x), h = Mathf.Min(labelRect.height, size.y);
+            return new Rect(labelRect.center.x - w * 0.5f, labelRect.center.y - h * 0.5f, w, h);
+        }
+
+        /// <summary>미리보기의 확대와 옮긴 자리를 처음으로 되돌린다 ("화면에 맞추기"와 같다. 화면을 찍을 때 쓴다).</summary>
+        public void FitPreview()
+        {
+            previewZoom = 1f;
+            previewPan = Vector2.zero;
+            Repaint();
         }
 
         /// <summary>위에서 볼 때 이 조각의 가운데가 더 위층의 다른 조각에 덮였는지.</summary>

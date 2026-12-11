@@ -546,9 +546,10 @@ namespace DungeonProto.DungeonGen.EditorTools
                 {
                     SerializedProperty appear = zoneSO.FindProperty("appearChance");
                     Bold(!Mathf.Approximately(zone.appearChance, 1f));
-                    appear.floatValue = Mathf.Max(0f, EditorGUILayout.FloatField(
-                        new GUIContent("등장 확률", "등장 풀 안에서 이 구역이 뽑히는 무게입니다. 1이 기본이고 2면 두 배로 자주 뽑힙니다. 0이면 뽑히지 않습니다."), appear.floatValue));
+                    var appearRow = new FieldRow(new GUIContent("등장 확률", "등장 풀 안에서 이 구역이 뽑히는 무게입니다. 1이 기본이고 2면 두 배로 자주 뽑힙니다. 0이면 뽑히지 않습니다."));
+                    appear.floatValue = Mathf.Max(0f, EditorGUI.FloatField(appearRow.Take(50f), appear.floatValue));
                     Bold(false);
+                    GUI.Label(appearRow.Rest, "기본 1", EditorStyles.miniLabel);
                     GUILayout.Label(pool == null
                         ? "등장 풀에 넣지 않은 구역이라 항상 나옵니다. 풀은 \"던전 설정\" 탭의 \"등장 풀\"에서 만듭니다."
                         : $"등장 풀 \"{PoolName(pool)}\"의 구역 {pool.zones.Count}곳 가운데 {pool.min}~{pool.max}곳이 던전마다 뽑힙니다.", wrapMini);

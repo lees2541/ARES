@@ -59,6 +59,8 @@ namespace DungeonProto.DungeonGen
             spec.unitsPerCell = source.UnitsPerCell;
 
             var socketTypes = new List<SocketType>();
+            int oldFormatTotal = 0;
+            var oldFormatZones = new List<string>();
             for (int z = 0; z < dungeon.zones.Count; z++)
             {
                 ZoneDefinition zone = dungeon.zones[z];
@@ -140,8 +142,14 @@ namespace DungeonProto.DungeonGen
                     zoneSpec.tiles.Add(tileSpec);
                 }
                 if (oldFormat > 0)
-                    source.notes.Add($"구역 \"{zone.Label}\": 옛 형식의 조각이 {oldFormat}개 있어 층 수를 소켓 높이로 어림했습니다. 구역의 조각 표 위 \"조각 형식 갱신\"을 누르세요.");
+                {
+                    oldFormatTotal += oldFormat;
+                    oldFormatZones.Add($"{zone.Label} {oldFormat}개");
+                }
             }
+            // 구역마다 한 줄씩 적으면 결과 칸이 알림으로 가득 찬다. 한 줄로 모은다
+            if (oldFormatTotal > 0)
+                source.notes.Add($"옛 형식의 조각이 {oldFormatTotal}개 있어 층 수를 소켓 높이로 어림했습니다 ({string.Join(", ", oldFormatZones)}). 구역의 조각 표 위 \"조각 형식 갱신\"을 누르세요.");
 
             for (int i = 0; i < socketTypes.Count; i++)
             {

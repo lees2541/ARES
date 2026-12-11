@@ -919,6 +919,7 @@ namespace DungeonProto.DungeonGen.EditorTools
                 so.FindProperty("previewSideScroll").vector2Value = Vector2.zero;
                 so.FindProperty("tab").intValue = 3;
                 so.ApplyModifiedPropertiesWithoutUndo();
+                window.FitPreview(); // 앞의 휠 확대 확인이 남아 있으면 지도가 잘려 찍힌다
             }
             catch (System.Exception e)
             {
