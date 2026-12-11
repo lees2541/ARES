@@ -45,6 +45,13 @@ namespace DungeonProto.DungeonGen.Layout
         public int depth;
         /// <summary>가장자리 전용 조각일 때, 이 방향으로 맵 끝까지 다른 조각이 없어야 한다. 아니면 (0,0).</summary>
         public int edgeDX, edgeDZ;
+        /// <summary>시작 조각에서 이 조각까지 거쳐야 하는 조각 수 (시작 조각이 0). 이어진 길 가운데 가장 짧은 것으로 센다.</summary>
+        public int startDistance;
+        /// <summary>
+        /// 구역 안에서의 깊이: 그 구역의 출입구마다 잰 거리(조각 수) 가운데 가장 작은 값. 출입구가 있는 조각이 0이다.
+        /// 기본 구역의 조각은 -1.
+        /// </summary>
+        public int zoneDepth = -1;
 
         // 소켓마다의 값 (spec.sockets 와 같은 순서). 자리는 눈금(DungeonSpec.unitsPerCell) 단위의 맵 좌표다
         public int[] socketX, socketZ, socketDX, socketDZ, socketLevel;
@@ -55,6 +62,11 @@ namespace DungeonProto.DungeonGen.Layout
         public bool[] showsFrame;
 
         internal bool removed;
+
+        /// <summary>조각이 차지하는 층 수. level 부터 위로 이만큼이다.</summary>
+        public int Levels => spec.Levels;
+        /// <summary>조각이 차지하는 가장 높은 층.</summary>
+        public int TopLevel => level + spec.Levels - 1;
 
         /// <summary>회전을 반영한 가로(+X) 칸 수.</summary>
         public int Width => (rotation & 1) == 0 ? spec.width : spec.depth;
@@ -111,6 +123,12 @@ namespace DungeonProto.DungeonGen.Layout
         public int loopCount;
         public int bridgeCount;
         public int minCellX, minCellZ, maxCellX, maxCellZ;
+        /// <summary>조각이 차지한 층의 범위.</summary>
+        public int minLevel, maxLevel;
+        /// <summary>등장 풀에서 뽑히지 않아 이번 던전에 나오지 않은 구역의 번호.</summary>
+        public readonly List<int> absentZones = new List<int>();
+        /// <summary>위에서 보아 다른 구역과 겹친 칸의 수 (위아래로 놓인 곳).</summary>
+        public int stackedCells;
 
         public bool Ok => problems.Count == 0 && tiles.Count > 0;
 
@@ -174,6 +192,94 @@ namespace DungeonProto.DungeonGen.Layout
                 if (t.role != TileRole.DeadEnd || t.pathIndex != pathIndex || t.SocketTo(last) < 0) continue;
                 into.Add(t);
                 break;
+            }
+        }
+    }
+
+    /// <summary>
+    /// 배치가 끝난 뒤 조각마다 재는 값: 시작에서의 거리, 구역 안에서의 깊이, 층의 범위, 위아래로 겹친 칸의 수.
+    /// 생성기가 마지막에 부른다. 조각을 뺀 뒤(다듬기) 다시 재야 맞으므로 따로 둔다.
+    /// </summary>
+    public static class LayoutMeasure
+    {
+        /// <summary>baseZoneId 는 기본 구역의 번호. 기본 구역의 조각은 깊이가 -1이다.</summary>
+        public static void Fill(LayoutResult result, int baseZoneId)
+        {
+            List<PlacedTile> tiles = result.tiles;
+            int count = tiles.Count;
+            result.stackedCells = 0;
+            if (count == 0) { result.minLevel = result.maxLevel = 0; return; }
+
+            // 1. 시작에서의 거리: 이어진 길 가운데 가장 짧은 것 (닿지 않는 조각은 -1)
+            int start = 0;
+            for (int i = 0; i < count; i++) if (tiles[i].role == TileRole.Start) { start = i; break; }
+            var distance = new int[count];
+            var queue = new List<int>(count);
+            for (int i = 0; i < count; i++) distance[i] = -1;
+            distance[start] = 0;
+            queue.Add(start);
+            for (int head = 0; head < queue.Count; head++)
+            {
+                PlacedTile at = tiles[queue[head]];
+                for (int s = 0; s < at.linkTile.Length; s++)
+                {
+                    int next = at.linkTile[s];
+                    if (next < 0 || next >= count || distance[next] >= 0) continue;
+                    distance[next] = distance[at.index] + 1;
+                    queue.Add(next);
+                }
+            }
+            for (int i = 0; i < count; i++) tiles[i].startDistance = distance[i];
+
+            // 2. 구역 안에서의 깊이: 출입구(다른 구역과 이어진 소켓)가 있는 조각이 0이고, 같은 구역 안으로만 따라가며 센다
+            queue.Clear();
+            for (int i = 0; i < count; i++)
+            {
+                PlacedTile tile = tiles[i];
+                tile.zoneDepth = -1;
+                if (tile.zoneId == baseZoneId) continue;
+                for (int s = 0; s < tile.linkTile.Length; s++)
+                {
+                    int other = tile.linkTile[s];
+                    if (other < 0 || other >= count || tiles[other].zoneId == tile.zoneId) continue;
+                    tile.zoneDepth = 0;
+                    queue.Add(i);
+                    break;
+                }
+            }
+            for (int head = 0; head < queue.Count; head++)
+            {
+                PlacedTile at = tiles[queue[head]];
+                for (int s = 0; s < at.linkTile.Length; s++)
+                {
+                    int next = at.linkTile[s];
+                    if (next < 0 || next >= count) continue;
+                    PlacedTile other = tiles[next];
+                    if (other.zoneId != at.zoneId || other.zoneDepth >= 0) continue;
+                    other.zoneDepth = at.zoneDepth + 1;
+                    queue.Add(next);
+                }
+            }
+
+            // 3. 층의 범위와, 위에서 보아 조각이 둘 이상 놓인 칸의 수
+            var cells = new Dictionary<long, int>();
+            result.minLevel = tiles[0].level;
+            result.maxLevel = tiles[0].TopLevel;
+            for (int i = 0; i < count; i++)
+            {
+                PlacedTile tile = tiles[i];
+                if (tile.level < result.minLevel) result.minLevel = tile.level;
+                if (tile.TopLevel > result.maxLevel) result.maxLevel = tile.TopLevel;
+                for (int x = 0; x < tile.Width; x++)
+                {
+                    for (int z = 0; z < tile.Depth; z++)
+                    {
+                        long key = LayoutMath.CellKey(tile.cellX + x, tile.cellZ + z);
+                        cells.TryGetValue(key, out int n);
+                        cells[key] = n + 1;
+                        if (n == 1) result.stackedCells++;
+                    }
+                }
             }
         }
     }

@@ -15,6 +15,23 @@ namespace DungeonProto.DungeonGen
         Special,
     }
 
+    /// <summary>구역이 놓이는 층. 기준은 구역이 붙는 자리의 기본 구역 층이다.</summary>
+    public enum ZoneLevelPlacement
+    {
+        /// <summary>어디든.</summary>
+        Any,
+        /// <summary>맨 위: 이 구역의 조각 위에는 다른 구역의 조각이 놓이지 않는다.</summary>
+        Top,
+        /// <summary>맨 아래: 이 구역의 조각 아래에는 다른 구역의 조각이 놓이지 않는다.</summary>
+        Bottom,
+        /// <summary>기본 구역과 같은 층.</summary>
+        SameAsBase,
+        /// <summary>기본 구역보다 위. 층을 바꾸는 구역 입구가 있어야 한다.</summary>
+        AboveBase,
+        /// <summary>기본 구역보다 아래. 층을 바꾸는 구역 입구가 있어야 한다.</summary>
+        BelowBase,
+    }
+
     /// <summary>구역의 조각 목록 한 줄. 가중치는 조각이 뽑힐 확률의 무게다.</summary>
     [Serializable]
     public class ZoneTileEntry
@@ -59,6 +76,35 @@ namespace DungeonProto.DungeonGen
 
         [Tooltip("연관 구역과의 사이에 올 수 있는 조각 수의 상한")]
         public int maxTilesBetweenRelated = 6;
+
+        [Tooltip("떨어뜨릴 구역. 이 구역과 그 구역 사이에 아래 수만큼의 조각이 있어야 한다.")]
+        public List<ZoneDefinition> apartZones = new List<ZoneDefinition>();
+
+        [Tooltip("떨어뜨릴 구역과의 사이에 있어야 하는 조각 수의 최소")]
+        public int minTilesApart = 4;
+
+        [Header("등장")]
+        [Tooltip("등장 풀 안에서 이 구역이 뽑히는 무게. 1이 기본이고 2면 두 배로 자주 뽑힌다. 0이면 뽑히지 않는다. 풀에 넣지 않은 구역은 항상 나온다.")]
+        public float appearChance = 1f;
+
+        [Header("층과 자리")]
+        [Tooltip("구역이 놓이는 층")]
+        public ZoneLevelPlacement levelPlacement = ZoneLevelPlacement.Any;
+
+        [Tooltip("다른 구역과 위아래로 겹쳐도 되는지. 끄면 이 구역이 차지한 칸에는 어느 층에도 다른 구역이 놓이지 않는다.")]
+        public bool allowOverlap = true;
+
+        [Tooltip("구역 안에서 층이 바뀌어도 되는지. 끄면 구역 입구를 뺀 조각이 모두 같은 층에 놓인다.")]
+        public bool allowLevelChange = true;
+
+        [Tooltip("시작 조각에서 이 구역의 첫 조각까지의 조각 수의 최소. 0이면 제한이 없다.")]
+        public int minDistanceFromStart;
+
+        [Tooltip("시작 조각에서 이 구역의 첫 조각까지의 조각 수의 최대. 0이면 제한이 없다.")]
+        public int maxDistanceFromStart;
+
+        [Tooltip("붙이는 순서. 0이면 자동(조각 수의 최소가 큰 구역부터)이고, 1 이상이면 작은 수부터 먼저 붙인다.")]
+        public int attachOrder;
 
         [Header("안쪽 생성 설정 (생성기 단계에서 쓴다)")]
         public int tileCountMin = 6;
