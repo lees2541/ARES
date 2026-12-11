@@ -48,6 +48,8 @@ namespace DungeonProto.DungeonGen
         public bool useBaseLevelChange = true;
         [Tooltip("출입 소켓과 안쪽 소켓이 다른 층에 있는 구역 입구(층을 바꾸는 구역 입구)를 쓴다. 구역이 기본 구역의 위나 아래에 놓일 수 있다.")]
         public bool useLevelChangingEntrances = true;
+        [Tooltip("바닥·천장 소켓으로 위아래 조각을 잇는다 (중개 방에서 아래로 떨어지는 구역 입구 등).")]
+        public bool useVerticalSockets = true;
 
         [Header("등장 풀")]
         [Tooltip("구역 여럿을 묶고 그 가운데 정한 수만큼만 등장시킨다. 풀에 넣지 않은 구역은 항상 나온다. 구역 하나는 풀 하나에만 넣는다.")]
