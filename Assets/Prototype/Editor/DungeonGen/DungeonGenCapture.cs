@@ -236,7 +236,11 @@ namespace DungeonProto.DungeonGen.EditorTools
                     case 34: Shot(window, "window_28_vertical_floor.png", 0); ShowVerticalCeiling(); break;
                     case 35: VerticalDragCheck(); break;
                     case 36: Shot(window, "window_29_vertical_ceiling.png", 0); ShowVerticalType(); break;
-                    case 37: Shot(window, "window_30_socket_face.png", 1); break;
+                    case 37: Shot(window, "window_30_socket_face.png", 1); ShowLevels(); break;
+                    case 38: LevelCheckLower(); break;
+                    case 39: LevelCheckUpper(); Shot(window, "window_31_tile_levels.png", 0); TileValueCheck(); break;
+                    case 40: Shot(window, "window_32_tile_pending.png", 0); ApplyCheck(); break;
+                    case 41: Shot(window, "window_33_settings_pending.png", 2); ApplyCheckEnd(); break;
                     default:
                         EditorApplication.update -= Tick;
                         File.WriteAllText("Logs/DungeonGen/capturecheck.txt",
@@ -1701,6 +1705,182 @@ namespace DungeonProto.DungeonGen.EditorTools
             }
             window.Focus();
             window.Repaint();
+        }
+
+        // ───────── 적용과 취소, 복층 그림 (PM 건의 2026-12-14). 결과는 Logs/DungeonGen/applycheck.txt ─────────
+
+        static void ApplyLine(bool ok, string what)
+            => File.AppendAllText("Logs/DungeonGen/applycheck.txt", (ok ? "OK    " : "FAIL  ") + what + "\n");
+
+        static DungeonTile levelTile;
+        static int upperSocket = -1;
+
+        /// <summary>2층짜리 조각의 위층에 소켓을 하나 놓고 그 조각을 고른다. 그림은 바닥 층부터 보여야 한다.</summary>
+        static void ShowLevels()
+        {
+            File.WriteAllText("Logs/DungeonGen/applycheck.txt", "");
+            try
+            {
+                levelTile = baseZone.tiles[1].tile;
+                bool two = TileFactory.LevelsOf(levelTile) >= 2 || TileFactory.SetLevels(levelTile, 2, out _);
+                SocketType type = null;
+                foreach (TileSocket so in levelTile.Sockets)
+                    if (so.type != null && !so.type.IsVertical) { type = so.type; break; }
+                int before = levelTile.Sockets.Length;
+                upperSocket = type != null ? TileFactory.AddSocket(levelTile, type, TileEdge.North, 1) : -1;
+                levelTile = baseZone.tiles[1].tile;
+                ApplyLine(two && upperSocket >= 0 && levelTile.Sockets.Length == before + 1, $"a two level tile got a socket on its upper level (socket {upperSocket} of {levelTile.Sockets.Length})");
+                ShowTile(baseZone, levelTile, -1);
+            }
+            catch (System.Exception e)
+            {
+                ApplyLine(false, "the two level tile could not be prepared: " + e.GetType().Name + ": " + e.Message);
+            }
+        }
+
+        static bool OnPicture(int socket)
+            => socket >= 0 && socket < window.SocketPointsInWindow.Length && window.SocketPointsInWindow[socket].x > -1000f;
+
+        /// <summary>바닥 층을 볼 때는 위층 소켓이 그림에 없다. 그 뒤 위층 소켓을 골라 그림이 그 층으로 넘어가게 한다.</summary>
+        static void LevelCheckLower()
+        {
+            if (levelTile == null || upperSocket < 0) return;
+            int lower = 0;
+            for (int i = 0; i < levelTile.Sockets.Length; i++)
+                if (i != upperSocket && OnPicture(i)) lower++;
+            ApplyLine(window.DiagramLevel == 0 && !OnPicture(upperSocket) && lower > 0,
+                $"the picture starts on level 0 and leaves out the upper socket (level {window.DiagramLevel}, {lower} sockets drawn, upper drawn {OnPicture(upperSocket)})");
+            window.SelectSocket(levelTile, upperSocket);
+            window.Repaint();
+        }
+
+        static void LevelCheckUpper()
+        {
+            if (levelTile == null || upperSocket < 0) return;
+            int lower = 0;
+            for (int i = 0; i < levelTile.Sockets.Length; i++)
+                if (i != upperSocket && OnPicture(i)) lower++;
+            ApplyLine(window.DiagramLevel == 1 && OnPicture(upperSocket) && lower == 0,
+                $"selecting the upper socket turns the picture to level 1 and shows only that level (level {window.DiagramLevel}, upper drawn {OnPicture(upperSocket)}, lower drawn {lower})");
+        }
+
+        /// <summary>조각의 값을 고치면 편집본에만 들어가고, 취소하면 돌아가고, 적용하면 프리팹에 적힌다. 끝에 적용 전 변경을 하나 남긴다 (그림용).</summary>
+        static void TileValueCheck()
+        {
+            try
+            {
+                DungeonTile tile = levelTile;
+                if (tile == null) return;
+                float was = tile.chance, wasSelf = tile.repeatSelfWeight;
+                bool set = window.SetShownTileValues("화면 확인", t => { t.chance = was + 2f; t.repeatSelfWeight = 3f; });
+                DungeonTile shown = window.ShownTile;
+                ApplyLine(set && window.HasUnsavedSocketEdits && shown != tile && Mathf.Approximately(shown.chance, was + 2f) && Mathf.Approximately(tile.chance, was),
+                    $"a changed tile value waits in the draft and the prefab file keeps the old value (shown {shown.chance:0.##}, file {tile.chance:0.##})");
+                window.CancelAll();
+                ApplyLine(!window.HasUnsavedSocketEdits && Mathf.Approximately(window.ShownTile.chance, was), "cancel drops the changed tile value");
+                window.SetShownTileValues("화면 확인", t => { t.chance = was + 2f; t.repeatSelfWeight = 3f; });
+                bool applied = window.ApplyAll();
+                tile = baseZone.tiles[1].tile;
+                ApplyLine(applied && !window.HasUnsavedSocketEdits && Mathf.Approximately(tile.chance, was + 2f) && Mathf.Approximately(tile.repeatSelfWeight, 3f),
+                    $"apply writes the changed tile values to the prefab (chance {tile.chance:0.##}, repeat weight {tile.repeatSelfWeight:0.##})");
+                window.SetShownTileValues("화면 확인", t => { t.chance = was; t.repeatSelfWeight = wasSelf; });
+                window.ApplyAll();
+                // 그림에 담을 모습: 적용 전 변경이 하나 있는 조각
+                levelTile = baseZone.tiles[1].tile;
+                window.SetShownTileValues("화면 확인", t => t.repeatSelfWeight = 2f);
+                window.SetGroupOpen("tile.basic", false);
+                window.SetGroupOpen("tile.appear", false);
+                window.SetGroupOpen("tile.place", true);
+                window.ScrollRightPane(0f);
+                window.Repaint();
+            }
+            catch (System.Exception e)
+            {
+                ApplyLine(false, "the tile value check stopped: " + e.GetType().Name + ": " + e.Message);
+            }
+        }
+
+        static string dungeonFileBefore;
+        static int dungeonLengthBefore;
+
+        /// <summary>던전 설정을 고치면 메모리에만 있고 파일은 그대로다. 취소하면 돌아가고, 적용하면 파일에 적힌다. 끝에 적용 전 변경을 하나 남긴다 (그림용).</summary>
+        static void ApplyCheck()
+        {
+            try
+            {
+                window.CancelAll();
+                window.SelectDungeon(dungeon);
+                string path = AssetDatabase.GetAssetPath(dungeon);
+                AssetDatabase.SaveAssets();
+                string before = File.ReadAllText(path);
+                int was = dungeon.mainPathLengthMax;
+                dungeonFileBefore = before;
+                dungeonLengthBefore = was;
+
+                window.BeginSettingsEdit();
+                dungeon.mainPathLengthMax = was + 3;
+                EditorUtility.SetDirty(dungeon);
+                window.EndSettingsEdit();
+                ApplyLine(window.HasPendingSettings && !EditorUtility.IsDirty(dungeon) && File.ReadAllText(path) == before,
+                    $"a changed dungeon setting waits for apply and the file is untouched (pending {window.PendingCount})");
+                AssetDatabase.SaveAssets();
+                ApplyLine(File.ReadAllText(path) == before && dungeon.mainPathLengthMax == was + 3, "saving the project does not write the waiting change");
+                window.CancelAll();
+                ApplyLine(!window.HasPendingSettings && dungeon.mainPathLengthMax == was && File.ReadAllText(path) == before && !EditorUtility.IsDirty(dungeon),
+                    $"cancel puts the setting back (now {dungeon.mainPathLengthMax}, was {was})");
+
+                window.BeginSettingsEdit();
+                dungeon.mainPathLengthMax = was + 3;
+                EditorUtility.SetDirty(dungeon);
+                window.EndSettingsEdit();
+                bool applied = window.ApplyAll();
+                string after = File.ReadAllText(path);
+                ApplyLine(applied && !window.HasPendingSettings && after != before && after.Contains("mainPathLengthMax: " + (was + 3)),
+                    "apply writes the setting to the file");
+                window.BeginSettingsEdit();
+                dungeon.mainPathLengthMax = was;
+                EditorUtility.SetDirty(dungeon);
+                window.EndSettingsEdit();
+                window.ApplyAll();
+                ApplyLine(File.ReadAllText(path) == before, "changing it back and applying gives the first file again");
+
+                // 툴이 스스로 파일에 적은 변경(조각 추가 등)은 적용 전 변경으로 보지 않는다
+                window.BeginSettingsEdit();
+                dungeon.mainPathLengthMax = was + 1;
+                EditorUtility.SetDirty(dungeon);
+                AssetDatabase.SaveAssetIfDirty(dungeon);
+                window.EndSettingsEdit();
+                ApplyLine(!window.HasPendingSettings, "a change the tool already saved is not counted as waiting");
+                dungeon.mainPathLengthMax = was;
+                EditorUtility.SetDirty(dungeon);
+                AssetDatabase.SaveAssetIfDirty(dungeon);
+
+                // 그림에 담을 모습: 던전 설정에 적용 전 변경이 하나 있다
+                window.BeginSettingsEdit();
+                dungeon.mainPathLengthMax = was + 3;
+                EditorUtility.SetDirty(dungeon);
+                window.EndSettingsEdit();
+                SetTab(2);
+            }
+            catch (System.Exception e)
+            {
+                ApplyLine(false, "the apply check stopped: " + e.GetType().Name + ": " + e.Message);
+            }
+        }
+
+        static void ApplyCheckEnd()
+        {
+            try
+            {
+                if (dungeonFileBefore == null) return;
+                window.CancelAll();
+                ApplyLine(!window.HasPendingSettings && dungeon.mainPathLengthMax == dungeonLengthBefore
+                    && File.ReadAllText(AssetDatabase.GetAssetPath(dungeon)) == dungeonFileBefore, "cancel after the picture leaves the dungeon as it was");
+            }
+            catch (System.Exception e)
+            {
+                ApplyLine(false, "the apply check stopped at the end: " + e.GetType().Name + ": " + e.Message);
+            }
         }
 
         static void Cleanup()

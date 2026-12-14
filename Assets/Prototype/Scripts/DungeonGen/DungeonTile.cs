@@ -113,6 +113,12 @@ namespace DungeonProto.DungeonGen
         [Tooltip("같은 이름표를 가진 조각이 연달아 놓이지 않는다")]
         public bool noRepeatTag;
 
+        [Tooltip("같은 조각의 바로 뒤에 놓일 때 뽑힐 무게에 곱하는 배수. 1이 기본이고, 2면 두 배로 잘 이어지고 0.5면 절반이다.")]
+        public float repeatSelfWeight = 1f;
+
+        [Tooltip("같은 이름표를 가진 조각의 바로 뒤에 놓일 때 뽑힐 무게에 곱하는 배수. 1이 기본이다.")]
+        public float repeatTagWeight = 1f;
+
         [Header("소켓")]
         [Tooltip("이 조각에서 이웃과 이어지는 소켓 수의 최소. 0이면 제한이 없다.")]
         public int minOpenSockets;

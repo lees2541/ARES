@@ -756,6 +756,12 @@ namespace DungeonProto.DungeonGen.EditorTools
         {
             EventType type = Event.current.type;
             if (type == EventType.Layout || type == EventType.Repaint || type == EventType.MouseMove) return;
+            BeginSettingsEdit();
+        }
+
+        /// <summary>설정을 고치기 직전에 부른다 (창은 입력마다 스스로 부른다. 화면 확인용 코드도 쓴다).</summary>
+        public void BeginSettingsEdit()
+        {
             Watch(dungeon);
             Watch(zone);
             Watch(socket);
@@ -773,6 +779,24 @@ namespace DungeonProto.DungeonGen.EditorTools
 
         /// <summary>적용 전 변경이 있는 파일의, 이번 입력 전 모습. 입력 뒤에 달라졌는데 저장할 것이 없으면 툴이 파일에 적은 것이다.</summary>
         readonly Dictionary<UnityEngine.Object, string> pendingSeen = new Dictionary<UnityEngine.Object, string>();
+
+        /// <summary>설정을 고친 직후에 부른다 (<see cref="BeginSettingsEdit"/> 와 짝). 바뀐 것을 "적용 전 변경"으로 적어 둔다.</summary>
+        public void EndSettingsEdit() => CollectPending();
+
+        /// <summary>조각 그림에서 보는 층 (0 이 바닥). 화면 확인용 코드가 읽는다.</summary>
+        public int DiagramLevel => diagramLevel;
+
+        /// <summary>
+        /// 표에서 고른 조각의 값을 고친다. 고친 것은 편집본에 들어가고 "적용"해야 프리팹에 적힌다 (오른쪽 칸의 값 칸과 같은 길).
+        /// </summary>
+        public bool SetShownTileValues(string undoName, System.Action<DungeonTile> apply)
+        {
+            if (tileAsset == null) return false;
+            DungeonTile target = ForEdit(Shown(tileAsset, false));
+            bool done = TileFactory.SetValues(target, undoName, apply);
+            AfterEdit(target, done ? "" : "값을 바꾸지 못했습니다.", false, done);
+            return done;
+        }
 
         /// <summary>이번 입력으로 설정이 바뀌었으면 "적용 전 변경"으로 적어 둔다. 고친 값은 메모리에만 있고 파일에는 "적용"할 때 적는다.</summary>
         void CollectPending()
@@ -2900,7 +2924,8 @@ namespace DungeonProto.DungeonGen.EditorTools
 
             // 배치 조건
             bool placeChanged = !tile.allowRotation || tile.edgeOnly || tile.levelRule != TileLevelRule.Any || tile.needEmptyAbove || tile.needEmptyBelow
-                || tile.minDistanceFromStart != 0 || tile.maxDistanceFromStart != 0 || tile.noRepeatSelf || tile.noRepeatTag;
+                || tile.minDistanceFromStart != 0 || tile.maxDistanceFromStart != 0 || tile.noRepeatSelf || tile.noRepeatTag
+                || !Mathf.Approximately(tile.repeatSelfWeight, 1f) || !Mathf.Approximately(tile.repeatTagWeight, 1f);
             if (Group("tile.place", "배치 조건", PlaceSummary(tile), placeChanged))
             {
                 using (new EditorGUI.DisabledScope(locked))
@@ -2928,6 +2953,20 @@ namespace DungeonProto.DungeonGen.EditorTools
                         new GUIContent("같은 이름표", "같은 이름표를 가진 조각이 바로 이어서 놓이지 않습니다."), tile.noRepeatTag);
                     if (noSelf != tile.noRepeatSelf) SetTile(tile, "같은 조각 연달아 금지", t => t.noRepeatSelf = noSelf);
                     if (noTag != tile.noRepeatTag) SetTile(tile, "같은 이름표 연달아 금지", t => t.noRepeatTag = noTag);
+                    // 연달아 나올 가능성을 높이거나 낮춘다 (PM 건의 2026-12-14). 금지를 켠 쪽은 배수가 쓰이지 않는다
+                    Bold(!Mathf.Approximately(tile.repeatSelfWeight, 1f) || !Mathf.Approximately(tile.repeatTagWeight, 1f));
+                    var followRow = new FieldRow(new GUIContent("연달아 배수",
+                        "바로 앞의 조각이 같은 조각이거나 같은 이름표를 가졌을 때, 이 조각이 뽑힐 무게에 곱하는 배수입니다.\n1이 기본입니다. 2면 두 배로 잘 이어지고, 0.5면 절반으로 줄고, 0이면 이어지지 않습니다.\n확률, 주 경로·가지 배수와 곱해집니다. \"연달아 금지\"를 켠 쪽은 배수와 상관없이 이어지지 않습니다."));
+                    Bold(false);
+                    GUI.Label(followRow.Take(50f), new GUIContent("같은 조각", "같은 조각의 바로 뒤에 놓일 때의 배수입니다."), EditorStyles.miniLabel);
+                    float followSelf, followTag;
+                    using (new EditorGUI.DisabledScope(tile.noRepeatSelf))
+                        followSelf = Mathf.Max(0f, EditorGUI.DelayedFloatField(followRow.Take(34f), tile.repeatSelfWeight));
+                    GUI.Label(followRow.Take(62f), new GUIContent("같은 이름표", "같은 이름표를 가진 조각의 바로 뒤에 놓일 때의 배수입니다."), EditorStyles.miniLabel);
+                    using (new EditorGUI.DisabledScope(tile.noRepeatTag))
+                        followTag = Mathf.Max(0f, EditorGUI.DelayedFloatField(followRow.Take(34f), tile.repeatTagWeight));
+                    if (!Mathf.Approximately(followSelf, tile.repeatSelfWeight)) SetTile(tile, "같은 조각 연달아 배수", t => t.repeatSelfWeight = followSelf);
+                    if (!Mathf.Approximately(followTag, tile.repeatTagWeight)) SetTile(tile, "같은 이름표 연달아 배수", t => t.repeatTagWeight = followTag);
                 }
                 EditorGUILayout.Space(2f);
             }
@@ -2991,6 +3030,7 @@ namespace DungeonProto.DungeonGen.EditorTools
             if (tile.minDistanceFromStart != 0 || tile.maxDistanceFromStart != 0)
                 parts.Add("거리 " + RangeText(tile.minDistanceFromStart, tile.maxDistanceFromStart, "", ""));
             if (tile.noRepeatSelf || tile.noRepeatTag) parts.Add("연달아 금지");
+            if (!Mathf.Approximately(tile.repeatSelfWeight, 1f) || !Mathf.Approximately(tile.repeatTagWeight, 1f)) parts.Add("연달아 배수");
             return string.Join(" · ", parts);
         }
 

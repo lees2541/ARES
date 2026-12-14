@@ -125,6 +125,8 @@ namespace DungeonProto.DungeonGen
                         maxDistance = Mathf.Max(0, tile.maxDistanceFromStart),
                         noRepeatSelf = tile.noRepeatSelf,
                         noRepeatTag = tile.noRepeatTag,
+                        repeatSelfWeight = Mathf.Max(0f, tile.repeatSelfWeight),
+                        repeatTagWeight = Mathf.Max(0f, tile.repeatTagWeight),
                         minOpen = Mathf.Max(0, tile.minOpenSockets),
                         maxOpen = Mathf.Max(0, tile.maxOpenSockets),
                         minEntranceLinks = Mathf.Max(0, tile.minEntranceLinks),
