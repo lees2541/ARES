@@ -636,7 +636,8 @@ namespace DungeonProto.DungeonGen.EditorTools
         [System.NonSerialized] EventType guardEvent;
         [System.NonSerialized] int guardCount;
         [System.NonSerialized] bool guardPrimed;
-        [System.NonSerialized] double guardKeyTime = -10.0;
+        /// <summary>조각 찾기 칸의 이름. 적는 대로 아래 목록이 바뀌는 칸이라 구성이 바뀌어도 입력을 놓지 않는다.</summary>
+        const string SearchFieldName = "DungeonGenWindow.TileSearch";
         static readonly int GuardHint = "DungeonGenWindow.TextFocusGuard".GetHashCode();
 
         /// <summary>확인용: 지키기를 끈다 (고치기 전의 동작을 재현한다).</summary>
@@ -657,9 +658,6 @@ namespace DungeonProto.DungeonGen.EditorTools
         void GuardBegin()
         {
             guardEvent = Event.current.type;
-            if (guardEvent == EventType.KeyDown || guardEvent == EventType.KeyUp) guardKeyTime = EditorApplication.timeSinceStartup;
-            else if (guardEvent == EventType.MouseDown || guardEvent == EventType.MouseUp || guardEvent == EventType.ContextClick || guardEvent == EventType.DragPerform)
-                guardKeyTime = -10.0;
             for (int i = 0; i < DebugExtraControls; i++) GUIUtility.GetControlID(FocusType.Passive);
         }
 
@@ -669,9 +667,10 @@ namespace DungeonProto.DungeonGen.EditorTools
             int count = GUIUtility.GetControlID(GuardHint, FocusType.Passive);
             if (guardEvent == EventType.Layout)
             {
-                // 찾기 칸처럼 적는 대로 아래 목록이 바뀌는 칸에서는 적는 동안 입력을 놓지 않는다
-                bool typing = EditorApplication.timeSinceStartup - guardKeyTime < 0.5;
-                if (guardPrimed && count != guardCount && GUIUtility.keyboardControl != 0 && !typing && !DebugGuardOff)
+                // 찾기 칸은 적는 대로 그 아래 목록이 바뀐다. 칸의 번호는 그대로이므로 입력을 놓지 않는다.
+                // (번호가 밀렸다면 그 번호는 더 이상 찾기 칸이 아니므로 이름이 맞지 않아 아래에서 놓인다)
+                bool searching = GUI.GetNameOfFocusedControl() == SearchFieldName;
+                if (guardPrimed && count != guardCount && GUIUtility.keyboardControl != 0 && !searching && !DebugGuardOff)
                 {
                     DropTextFocus();
                     DebugFocusDrops++;
@@ -1472,6 +1471,7 @@ namespace DungeonProto.DungeonGen.EditorTools
             {
                 GUILayout.Label(searching ? $"조각 {found} / {zone.tiles.Count}개" : $"조각 {zone.tiles.Count}개", paneTitle);
                 // 이름, 표시 이름, 종류, 이름표에서 찾는다
+                GUI.SetNextControlName(SearchFieldName);
                 tileSearch = GUILayout.TextField(tileSearch ?? "", EditorStyles.toolbarSearchField, GUILayout.Width(150f));
                 GUILayout.FlexibleSpace();
                 if (GUILayout.Button(new GUIContent("조각 생성…", "바닥과 둘레 벽, 소켓이 있는 새 조각 프리팹을 만드는 창을 엽니다."), GUILayout.Width(90f))) TileCreateWindow.Open(this, dungeon, zone);

@@ -1985,13 +1985,17 @@ namespace DungeonProto.DungeonGen.EditorTools
                 Key('\n');
                 FocusLine(window.DebugSeed == 42 && window.DebugFocusDrops == drops, "guard on: typing 42 and Enter into the seed field sets the seed to 42 · seed " + window.DebugSeed);
 
-                // 4. 적는 중에 구성이 바뀌는 칸(찾기 칸처럼)은 적는 동안 입력을 놓지 않는다
+                // 4. 구성이 그대로면 적는 동안 입력을 놓지 않는다
                 Click(at, 0);
                 drops = window.DebugFocusDrops;
                 Key('5');
-                window.DebugExtraControls = 2; // 그대로
                 Key('6');
                 FocusLine(window.DebugKeyboard != 0 && window.DebugFocusDrops == drops, "guard on: typing itself does not drop the input");
+
+                // 5. 적은 직후(키를 누르고 바로)에 구성이 바뀌어도 입력을 놓는다
+                window.DebugExtraControls = 3;
+                Key('7');
+                FocusLine(window.DebugKeyboard == 0 && window.DebugFocusDrops == drops + 1, "guard on: a layout change right after a key press also drops the input · keyboard " + window.DebugKeyboard);
                 KeyCodeDown(KeyCode.Escape);
             }
             catch (System.Exception e)
