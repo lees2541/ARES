@@ -73,8 +73,9 @@
 ```
 Assets/Scripts/Runtime/<모듈>/        이 게임의 코드 — Core, Players, Dungeons, Entities, Civilians, Rulebooks, Facilities, Management, UI, Network
 Assets/Scripts/Editor/                이 게임에만 쓰는 에디터 코드
-Assets/Resources/<분류>/              직접 만든 3D 모델 (모델, 머티리얼, 텍스처)
-Assets/Prefabs/<분류>/                직접 만든 모델을 프리팹으로 만든 것
+Assets/Content/Art/<종류>/<Common|던전>/<구역>/   직접 만든 아트. 종류: Models, Materials, Textures, Animations
+Assets/Content/Prefabs/<Common|던전>/<구역>/      직접 만든 아트를 프리팹으로 만든 것
+Assets/Content/Audio/<Common|던전>/<구역>/        직접 만든 소리
 Assets/Tools/<도구 이름>/             다른 프로젝트에도 쓸 수 있는 범용 도구·에디터 (모델 뷰어. 나중에 던전 생성기)
 Assets/Scenes/
 Assets/ThirdParty/                    Git으로 함께 올리는 외부 에셋 (지금은 쓰지 않는다. 에셋 팩은 Imports에 둔다, 규칙 3)
@@ -85,7 +86,9 @@ Assets/Prototype/                     프로토타입. 지금은 던전 생성�
 - `Assets/ARES/` 같은 프로젝트 이름 폴더는 두지 않는다 (D-050, 2026-12-14). 맵 조각처럼 이 게임에 귀속된 콘텐츠를 어디에 둘지는 아직 정하지 않았다. 새로 둘 곳이 필요하면 PM에게 묻는다.
 - 이 게임의 코드는 `Assets/Scripts/` 아래에, 범용 도구는 `Assets/Tools/<도구 이름>/` 아래에 둔다. 범용 도구는 이 게임의 코드에 의존하지 않는다. 던전별 차이는 코드가 아니라 데이터(ScriptableObject)로 표현한다.
 - namespace는 모듈 폴더를 따른다 (`ARES.Dungeons`). 모듈 이름은 복수형이다. 타입 이름(`Dungeon`)과 같으면 이름이 충돌한다.
-- `Assets/` 안의 이름은 영어로 쓴다. 빈 폴더는 미리 만들지 않는다. `Assets/Resources/`는 직접 만든 3D 모델만 둔다 (D-050).
+- `Assets/` 안의 이름은 영어로 쓴다. 빈 폴더는 미리 만들지 않는다.
+- 직접 만든 콘텐츠(모델, 머티리얼, 텍스처, 프리팹, 소리)는 `Assets/Content/` 아래에 종류별로 두고, 그 아래는 `<Common|던전>/<구역>/`으로 나눈다 (D-050). 구역 하위 폴더는 그 구역을 맡은 사람이 고친다.
+- `Assets/Resources/`는 비워 둔다. 코드가 `Resources.Load`로 이름을 불러야 하는 것만 넣는다 (그 아래 내용은 쓰지 않아도 전부 빌드에 들어간다). 필요할 때 불러올 에셋은 Addressables로 다룰 예정이다 (열번째 회의 뒤 작업).
 - 여기에 없는 새 최상위 폴더나 새 모듈 폴더가 필요하면 만들기 전에 PM에게 확인한다.
 
 ## 핵심 규칙
@@ -121,7 +124,7 @@ Assets/Prototype/                     프로토타입. 지금은 던전 생성�
   AI가 Tripo를 직접 다룰 수 있는 환경이라면, Tripo는 쓸 때마다 크레딧이 들므로 **모델 생성에만** 쓰고 생성하기 전에 사용자에게 확인한다.
   팔 분리, 리깅, 크기 맞추기 같은 후처리는 Tripo가 아니라 Blender로 한다 (PM 지시 2026-11-28).
 - 바이너리(fbx, png, jpg 등)는 Git LFS로 관리된다(`.gitattributes`). 새 바이너리 확장자가 생기면 LFS 규칙을 확인한다.
-- `Assets/Resources/`에는 직접 만든 3D 모델을 두고, 그 프리팹은 `Assets/Prefabs/`에 둔다 (D-050). 이 폴더의 내용은 쓰지 않아도 전부 빌드에 들어가므로, 쓰지 않게 된 모델은 지운다.
+- 직접 만든 모델·머티리얼·텍스처는 `Assets/Content/Art/<종류>/…`에, 그 프리팹은 `Assets/Content/Prefabs/…`에 둔다 (D-050). `Assets/Resources/`에 모델을 두지 않는다.
 
 ### 4. 코드 품질
 - `코딩-컨벤션.md`를 따른다. 기존 코드처럼 **주석과 XML 문서 주석은 한국어**로 쓴다.
