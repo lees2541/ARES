@@ -2572,8 +2572,11 @@ namespace DungeonProto.DungeonGen.EditorTools
         {
             using (new EditorGUILayout.HorizontalScope())
             {
+                // 이름이 길면 잘라 보인다. 이름의 너비만큼 칸이 넓어지면, "● 적용 전"이 붙는 순간 칸이 넓어져
+                // 그림이 왼쪽으로 밀리고 방금 누른 자리가 그림에서 어긋난다 (2026-12-14 확인: 28 px)
                 GUILayout.Label(new GUIContent(current.name + (live ? "  (편집 중)" : ""),
-                    live ? "프리팹 편집 화면이나 씬에서 열어 둔 조각입니다. 고친 것은 Unity 의 저장(Ctrl+S)을 따릅니다." : "조각 표에서 고른 조각입니다."), EditorStyles.boldLabel);
+                    (live ? "프리팹 편집 화면이나 씬에서 열어 둔 조각입니다. 고친 것은 Unity 의 저장(Ctrl+S)을 따릅니다." : "조각 표에서 고른 조각입니다.") + "\n" + current.name),
+                    EditorStyles.boldLabel, GUILayout.MinWidth(0f));
                 GUILayout.FlexibleSpace();
                 if (unsaved)
                 {

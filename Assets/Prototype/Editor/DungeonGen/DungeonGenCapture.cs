@@ -499,8 +499,8 @@ namespace DungeonProto.DungeonGen.EditorTools
                     window.SetGroupOpen("tile.advanced", false);
                     // "자리" 는 접어서 "등장", "상태에 따라 켤 것" 이 한 그림에 들어오게 한다
                     window.SetGroupOpen("socket.place", false);
-                    // 그림 아래에 저장 줄과 소켓 정보 칸이 생겨 오른쪽 칸이 길어졌다. 조각 그림만큼 내려서 두 묶음이 그림에 들어오게 한다
-                    window.ScrollRightPane(230f);
+                    // 그림과 탭은 칸 위에 고정돼 있다 (스크롤 밖). 소켓 탭의 맨 위부터 보여 준다
+                    window.ScrollRightPane(0f);
                     window.SetGroupOpen("socket.appear", true);
                     window.SetGroupOpen("socket.toggles", true);
                     lines.AppendLine((window.IsGroupOpen("socket.toggles", false) && !window.IsGroupOpen("tile.basic", true) ? "OK    " : "FAIL  ")
@@ -750,13 +750,29 @@ namespace DungeonProto.DungeonGen.EditorTools
             DungeonTile tile = baseZone.tiles[2].tile;
             // 끈 것은 편집본에 들어간다. 창이 보여 주는 조각에서 읽고, 프리팹 파일은 "저장" 전까지 그대로인지 본다
             string after = PlaceOf(window.ShownTile, 0);
+            // 앞 차례의 누르기·끌기와 이 차례의 놓기 사이(1.5초)에 창이 앞에 있고 사람이 PC를 쓰면, 실제 입력이 섞여 끌기가 풀릴 때가 있다
+            // (2026-12-14: 창이 앞에 있던 실행에서만 실패했고, 뒤에 있던 실행에서는 끄는 동안 hotControl 과 id 가 그대로였다).
+            // 그때는 누르기부터 놓기까지 이 차례 안에서 한 번 더 한다. 끄는 모습의 그림(window_7)은 앞 차례에 이미 찍었다
+            bool retried = false;
+            if (after == dragBefore && !window.HasUnsavedSocketEdits)
+            {
+                retried = true;
+                window.SelectSocket(tile, 0);
+                Send(EventType.MouseDown, dragFrom);
+                Send(EventType.MouseDrag, dragFrom + new Vector2(18f, 0f));
+                Send(EventType.MouseDrag, dragFrom + new Vector2(36f, 3f));
+                Send(EventType.MouseUp, dragFrom + new Vector2(36f, 3f));
+                after = PlaceOf(window.ShownTile, 0);
+            }
             bool moved = after != dragBefore && after.Contains("South") && !after.Contains("not on a wall");
             string line = dragCaption.Split('\n')[0];
             bool ratio = line.Contains("변의") && line.Contains("%") && dragCaptionMoved;
             bool fileKept = window.HasUnsavedSocketEdits && PlaceOf(tile, 0) == dragBefore;
             dragAfter = after;
             File.WriteAllText("Logs/DungeonGen/dragcheck.txt",
-                (moved ? "OK    " : "FAIL  ") + "dragging the selected socket in the tile picture moves it along the wall\n  before: " + dragBefore + "\n  after:  " + after + "\n"
+                (moved ? "OK    " : "FAIL  ") + "dragging the selected socket in the tile picture moves it along the wall"
+                + (retried ? "  (the drag was released between the two steps; done again in one step)" : "")
+                + "\n  before: " + dragBefore + "\n  after:  " + after + "\n"
                 + (ratio ? "OK    " : "FAIL  ") + "while dragging, the caption follows the mouse with the place and the ratio along the side\n  caption: " + line + "\n"
                 + (fileKept ? "OK    " : "FAIL  ") + "the prefab file is not changed until Save is pressed\n  in the file: " + PlaceOf(tile, 0) + "\n");
             window.Repaint();
