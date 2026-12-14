@@ -228,6 +228,7 @@ namespace DungeonProto.DungeonGen.EditorTools
         void OnDisable()
         {
             EditorApplication.playModeStateChanged -= OnPlayModeChanged;
+            EditorApplication.update -= LeaveDraftOnUpdate;
         }
         /// <summary>창을 닫을 때. 저장할지는 Unity 가 닫기 전에 이미 물었다 (<see cref="SaveChanges"/>). 남은 편집본을 닫는다.</summary>
         void OnDestroy() => DropDraft();
@@ -353,6 +354,10 @@ namespace DungeonProto.DungeonGen.EditorTools
         /// <summary>저장하지 않은 소켓 변경이 있는지.</summary>
         public bool HasUnsavedSocketEdits => draftDirty && draftRoot != null;
 
+        /// <summary>화면 확인이 실패했을 때 까닭을 적으려고 읽는다: 편집본의 주인, 고른 조각, 떠나기를 기다리는지, 오른쪽 칸의 알림.</summary>
+        public string DraftDebug => $"draft of {(draftOwner != null ? draftOwner.name : "none")}, chosen {(tileAsset != null ? tileAsset.name : "none")}, dirty {draftDirty}, "
+            + $"leave queued {leaveQueued}, description dirty {descriptionDirty}, selected socket {selectedSocket}, message \"{paneMessage}\"";
+
         /// <summary>오른쪽 칸이 보여 주는 조각: 저장하지 않은 소켓 변경이 있으면 그 편집본, 없으면 표에서 고른 조각 프리팹.</summary>
         public DungeonTile ShownTile => Shown(tileAsset, false);
 
@@ -393,7 +398,7 @@ namespace DungeonProto.DungeonGen.EditorTools
         }
 
         /// <summary>편집본을 검사한 결과의 제목 끝에 붙는 말.</summary>
-        const string DraftSuffix = " · 저장 전";
+        const string DraftSuffix = " · 적용 전";
 
         void MarkDraftDirty()
         {
@@ -494,7 +499,7 @@ namespace DungeonProto.DungeonGen.EditorTools
         {
             if (draftRoot == null)
             {
-                if (draftDirty) paneMessage = "저장하지 않은 소켓 변경이 사라졌습니다. 편집본이 닫혔습니다.";
+                if (draftDirty) paneMessage = "적용하지 않은 변경이 사라졌습니다. 편집본이 닫혔습니다.";
                 if (draftDirty || draftOwner != null) ForgetDraft();
                 return;
             }
@@ -503,14 +508,21 @@ namespace DungeonProto.DungeonGen.EditorTools
             if (draftOwner == null)
             {
                 DropDraft();
-                paneMessage = "조각이 지워져 저장하지 않은 소켓 변경을 버렸습니다.";
+                paneMessage = "조각이 지워져 적용하지 않은 변경을 버렸습니다.";
                 return;
             }
             if (tileAsset == draftOwner && !OpenInPrefabStage(draftOwner)) return;
             // 묻는 것은 창을 다 그린 뒤에 한다. 그리는 도중(Layout)에 묻고 빠져나가면 이어지는 Repaint 가 자리를 찾지 못해 GUI 오류가 난다
             if (leaveQueued) return;
             leaveQueued = true;
-            EditorApplication.delayCall += LeaveDraftLater;
+            // delayCall 은 에디터가 다른 창 뒤에 있으면 돌지 않을 때가 있다. update 는 뒤에 있어도 돈다
+            EditorApplication.update += LeaveDraftOnUpdate;
+        }
+
+        void LeaveDraftOnUpdate()
+        {
+            EditorApplication.update -= LeaveDraftOnUpdate;
+            LeaveDraftLater();
         }
 
         [System.NonSerialized] bool leaveQueued;
@@ -536,8 +548,8 @@ namespace DungeonProto.DungeonGen.EditorTools
             List<TileIssue> keptIssues = issues;
             string keptTitle = issuesTitle, keptMessage = paneMessage;
             bool keptRan = issuesRan;
-            bool save = !Unattended && EditorUtility.DisplayDialog("소켓 변경을 저장할까요?",
-                UnsavedText() + "\n저장하지 않으면 고친 소켓이 사라집니다.", "저장", "버리기");
+            bool save = !Unattended && EditorUtility.DisplayDialog("변경을 적용할까요?",
+                UnsavedText() + "\n적용하지 않으면 이 조각에서 고친 것이 사라집니다.", "적용", "버리기");
             bool saved = save && SaveSocketEdits();
             if (!saved) DropDraft();
             if (!stillShown)
@@ -550,7 +562,7 @@ namespace DungeonProto.DungeonGen.EditorTools
             }
             else if (!saved)
             {
-                paneMessage = "저장하지 않은 소켓 변경을 버렸습니다.";
+                paneMessage = "적용하지 않은 변경을 버렸습니다.";
                 ShowIssues(TileValidator.Validate(owner), owner.name);
             }
             Repaint();
@@ -712,10 +724,10 @@ namespace DungeonProto.DungeonGen.EditorTools
             {
                 signature = signature * 31 + tab;
                 signature = signature * 31 + rightTab;
-                signature = signature * 31 + (dungeon != null ? dungeon.GetInstanceID() : 0);
-                signature = signature * 31 + (zone != null ? zone.GetInstanceID() : 0);
-                signature = signature * 31 + (tileAsset != null ? tileAsset.GetInstanceID() : 0);
-                signature = signature * 31 + (socket != null ? socket.GetInstanceID() : 0);
+                signature = signature * 31 + (dungeon != null ? dungeon.GetHashCode() : 0);
+                signature = signature * 31 + (zone != null ? zone.GetHashCode() : 0);
+                signature = signature * 31 + (tileAsset != null ? tileAsset.GetHashCode() : 0);
+                signature = signature * 31 + (socket != null ? socket.GetHashCode() : 0);
                 signature = signature * 31 + selectedSocket;
             }
             if (signature == focusSignature) return;
@@ -762,6 +774,7 @@ namespace DungeonProto.DungeonGen.EditorTools
         /// <summary>설정을 고치기 직전에 부른다 (창은 입력마다 스스로 부른다. 화면 확인용 코드도 쓴다).</summary>
         public void BeginSettingsEdit()
         {
+            watchedClean.Clear(); // 지금 보이는 것만 본다. 앞서 보던 파일의 낡은 모습이 남으면 밖에서 바뀐 것까지 적용 전 변경으로 센다
             Watch(dungeon);
             Watch(zone);
             Watch(socket);
@@ -1505,7 +1518,7 @@ namespace DungeonProto.DungeonGen.EditorTools
                         AssetDatabase.OpenAsset(tile.gameObject);
                         GUIUtility.ExitGUI();
                     }
-                    if (GUILayout.Button(new GUIContent("빼기", "목록에서만 뺍니다. 프리팹 파일은 남습니다."), EditorStyles.miniButton, GUILayout.Width(44f)))
+                    if (GUILayout.Button(IconLabel(iconMinus, "빼기", "빼기: 구역의 목록에서만 뺍니다. 프리팹 파일은 남습니다."), EditorStyles.miniButton, GUILayout.Width(44f)))
                         remove = i;
                     if (GUILayout.Button(IconLabel(iconTrash, "삭제", "삭제: 프리팹 파일을 휴지통으로 보내고 목록에서 뺍니다. 누르면 한 번 더 묻습니다."), EditorStyles.miniButton, GUILayout.Width(44f)))
                     {

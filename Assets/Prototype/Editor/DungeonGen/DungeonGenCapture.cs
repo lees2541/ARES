@@ -684,7 +684,8 @@ namespace DungeonProto.DungeonGen.EditorTools
                 string now = TypeAt(tile, clickEdge, clickAlong);
                 bool closed = leaveDirty && !window.HasUnsavedSocketEdits && TileFactory.DraftRoot == null && now == leaveType;
                 line = (closed ? "OK    " : "FAIL  ") + "leaving a tile with unsaved socket changes closes the draft (unattended: discarded, the file keeps the saved socket)"
-                    + $"  (unsaved before leaving {leaveDirty}, after {window.HasUnsavedSocketEdits}, in the file {now})\n";
+                    + $"  (unsaved before leaving {leaveDirty}, after {window.HasUnsavedSocketEdits}, in the file {now})"
+                    + (closed ? "" : "  [" + window.DraftDebug + "]") + "\n";
             }
             catch (System.Exception e)
             {
@@ -1586,8 +1587,9 @@ namespace DungeonProto.DungeonGen.EditorTools
                 var shiftUp = new Event { type = EventType.MouseUp, mousePosition = at, button = 0, clickCount = 1, modifiers = EventModifiers.Shift };
                 try { window.SendEvent(shiftUp); } catch (ExitGUIException) { }
                 shown = window.ShownTile;
-                VerticalLine(VerticalIndex(shown, Vector2Int.zero, true) >= 0 && VerticalIndex(shown, Vector2Int.zero, false) < 0 && shown.Sockets.Length == before + 1,
-                    "shift click on the floor socket moves it to the ceiling of the same cell");
+                bool flipped = VerticalIndex(shown, Vector2Int.zero, true) >= 0 && VerticalIndex(shown, Vector2Int.zero, false) < 0 && shown.Sockets.Length == before + 1;
+                VerticalLine(flipped, "shift click on the floor socket moves it to the ceiling of the same cell"
+                    + (flipped ? "" : $"  (floor {VerticalIndex(shown, Vector2Int.zero, false)}, ceiling {VerticalIndex(shown, Vector2Int.zero, true)}, sockets {shown.Sockets.Length}) [{window.DraftDebug}]"));
 
                 window.DiscardSocketEdits();
                 shown = window.ShownTile;

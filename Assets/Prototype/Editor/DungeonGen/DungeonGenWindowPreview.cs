@@ -55,6 +55,9 @@ namespace DungeonProto.DungeonGen.EditorTools
         /// <summary>조각이나 설정 파일이 바뀌었을 수 있을 때 올린다 (Reload). 올라가면 미리보기를 다시 계산한다.</summary>
         int previewEpoch;
         long previewStamp = long.MinValue;
+        /// <summary>지금 지도를 계산한 던전과 시드. 적용 전 변경이 있어도 이 둘이 바뀌면 다시 계산한다.</summary>
+        [System.NonSerialized] DungeonDefinition previewDungeon;
+        [System.NonSerialized] int previewSeed;
         LayoutResult previewResult;
         DungeonLayoutSource previewSource;
         double previewMs;
@@ -134,10 +137,13 @@ namespace DungeonProto.DungeonGen.EditorTools
         {
             if (previewResult != null && Event.current != null && Event.current.type != EventType.Layout) return;
             // 적용하지 않은 변경이 있는 동안에는 다시 계산하지 않는다. 값을 적을 때마다 맵을 새로 만들면 느려진다 (PM 2026-12-14)
-            if (previewResult != null && PendingCount > 0) return;
+            // 던전이나 시드를 바꿨으면 적용 전 변경이 있어도 새로 계산한다 (다른 던전의 지도가 남지 않게)
+            if (previewResult != null && PendingCount > 0 && previewDungeon == dungeon && previewSeed == importSeed) return;
             long stamp = PreviewStamp();
             if (previewResult != null && stamp == previewStamp) return;
             previewStamp = stamp;
+            previewDungeon = dungeon;
+            previewSeed = importSeed;
 
             var watch = System.Diagnostics.Stopwatch.StartNew();
             previewSource = DungeonLayoutSource.Build(dungeon, DungeonGenProject.Settings);
