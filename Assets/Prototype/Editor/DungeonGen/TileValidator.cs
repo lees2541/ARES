@@ -108,6 +108,8 @@ namespace DungeonProto.DungeonGen.EditorTools
                 issues.Add(new TileIssue(IssueLevel.Warning, "\"시작\" 조각에는 시작에서의 거리 조건이 쓰이지 않습니다.", tile));
             if (tile.noRepeatTag && (tile.tags == null || tile.tags.Count == 0))
                 issues.Add(new TileIssue(IssueLevel.Info, "\"같은 이름표가 연달아 놓이지 않음\"을 켰는데 이름표가 없습니다.", tile));
+            if (!Mathf.Approximately(tile.repeatTagWeight, 1f) && (tile.tags == null || tile.tags.Count == 0))
+                issues.Add(new TileIssue(IssueLevel.Info, "\"같은 이름표\"의 연달아 배수를 바꿨는데 이름표가 없습니다.", tile));
             // 생성기는 최소 개수를 채우려고 통로, 방, 막다른 방, 층 이동 조각만 더 놓는다
             if (tile.kind == TileKind.Start && tile.minCount > 1)
                 issues.Add(new TileIssue(IssueLevel.Error, "\"시작\" 조각은 던전에 하나만 놓입니다. 최소 개수를 1 이하로 두세요.", tile));

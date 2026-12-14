@@ -2746,6 +2746,48 @@ namespace DungeonProto.DungeonGen.EditorTools
                 }
             Check(!selfRepeat, "이웃 조건: 같은 조각이 연달아 놓이지 않는다");
             Check(!tagRepeat, "이웃 조건: 같은 이름표의 조각이 연달아 놓이지 않는다");
+
+            // 연달아 배수: 같은 조각(같은 이름표)의 바로 뒤에 더 자주, 또는 덜 놓인다. 1이면 배치가 그대로다
+            int SamePairs(Stat s, System.Func<TileSpec, TileSpec, bool> same)
+            {
+                int n = 0;
+                foreach (var r in s.results)
+                    foreach (var c in r.connections)
+                        if (same(r.tiles[c.tileA].spec, r.tiles[c.tileB].spec)) n++;
+                return n;
+            }
+            bool SameCorridor(TileSpec a, TileSpec b2) => a.name == "B_Cor1x2" && b2.name == "B_Cor1x2";
+            bool BothWide(TileSpec a, TileSpec b2) => a.id != b2.id && a.tags.Contains("넓음") && b2.tags.Contains("넓음");
+            Stat Wide(double self, double tag)
+            {
+                var dd = B.Basic(out _, out _, out _);
+                Find(dd, "B_Cor1x2").repeatSelfWeight = self;
+                foreach (string name in new[] { "B_Room2x2", "B_Room3x3", "B_Room2x3" })
+                {
+                    var room = Find(dd, name);
+                    room.tags.Add("넓음");
+                    room.repeatTagWeight = tag;
+                }
+                return Report($"연달아 배수 (같은 조각 {self}, 같은 이름표 {tag})", dd);
+            }
+            Stat plain = Wide(1, 1), more = Wide(6, 6), less = Wide(0.1, 0.1), never = Wide(0, 0);
+            Check(plain.ok == plain.n && more.ok == more.n && less.ok == less.n && never.ok == never.n, "연달아 배수: 모든 시드가 규칙을 지킨다");
+            bool unchanged = true;
+            var untouched = Report("연달아 배수를 주지 않은 던전", TaggedBasic());
+            for (int i = 0; i < plain.results.Count && i < untouched.results.Count; i++)
+                if (Fingerprint(plain.results[i]) != Fingerprint(untouched.results[i])) unchanged = false;
+            Check(unchanged, "연달아 배수: 배수가 1이면 같은 시드의 배치가 그대로다");
+            int selfPlain = SamePairs(plain, SameCorridor), tagPlain = SamePairs(plain, BothWide);
+            Note($"연달아 배수: 같은 통로가 이어진 수 {SamePairs(less, SameCorridor)} (0.1) / {selfPlain} (1) / {SamePairs(more, SameCorridor)} (6), 넓은 방끼리 이어진 수 {SamePairs(less, BothWide)} / {tagPlain} / {SamePairs(more, BothWide)}");
+            Check(SamePairs(more, SameCorridor) > selfPlain && SamePairs(less, SameCorridor) < selfPlain, "연달아 배수: 같은 조각이 배수를 올리면 더 자주, 내리면 덜 이어진다");
+            Check(SamePairs(more, BothWide) > tagPlain && SamePairs(less, BothWide) < tagPlain, "연달아 배수: 같은 이름표의 조각이 배수를 올리면 더 자주, 내리면 덜 이어진다");
+        }
+
+        static DungeonSpec TaggedBasic()
+        {
+            var d = B.Basic(out _, out _, out _);
+            foreach (string name in new[] { "B_Room2x2", "B_Room3x3", "B_Room2x3" }) Find(d, name).tags.Add("넓음");
+            return d;
         }
 
         // ---- 2-5

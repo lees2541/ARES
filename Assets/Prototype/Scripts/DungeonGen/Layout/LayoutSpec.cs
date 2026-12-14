@@ -118,6 +118,8 @@ namespace DungeonProto.DungeonGen.Layout
         public int minDistance, maxDistance;
         /// <summary>같은 조각, 같은 이름표를 가진 조각과 바로 이어지지 않는다.</summary>
         public bool noRepeatSelf, noRepeatTag;
+        /// <summary>같은 조각, 같은 이름표를 가진 조각의 바로 뒤에 놓일 때 뽑힐 무게에 곱하는 배수. 1이면 영향이 없다.</summary>
+        public double repeatSelfWeight = 1.0, repeatTagWeight = 1.0;
         /// <summary>이웃과 이어지는 소켓 수의 최소와 최대. 0이면 제한이 없다.</summary>
         public int minOpen, maxOpen;
         /// <summary>출입구(다른 구역과 이어지는 곳)로 열리는 소켓 수의 최소와 최대. 0이면 제한이 없다.</summary>

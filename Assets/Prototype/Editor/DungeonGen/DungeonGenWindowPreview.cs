@@ -55,6 +55,9 @@ namespace DungeonProto.DungeonGen.EditorTools
         /// <summary>조각이나 설정 파일이 바뀌었을 수 있을 때 올린다 (Reload). 올라가면 미리보기를 다시 계산한다.</summary>
         int previewEpoch;
         long previewStamp = long.MinValue;
+        /// <summary>지금 지도를 계산한 던전과 시드. 적용 전 변경이 있어도 이 둘이 바뀌면 다시 계산한다.</summary>
+        [System.NonSerialized] DungeonDefinition previewDungeon;
+        [System.NonSerialized] int previewSeed;
         LayoutResult previewResult;
         DungeonLayoutSource previewSource;
         double previewMs;
@@ -133,9 +136,14 @@ namespace DungeonProto.DungeonGen.EditorTools
         void EnsurePreview()
         {
             if (previewResult != null && Event.current != null && Event.current.type != EventType.Layout) return;
+            // 적용하지 않은 변경이 있는 동안에는 다시 계산하지 않는다. 값을 적을 때마다 맵을 새로 만들면 느려진다 (PM 2026-12-14)
+            // 던전이나 시드를 바꿨으면 적용 전 변경이 있어도 새로 계산한다 (다른 던전의 지도가 남지 않게)
+            if (previewResult != null && PendingCount > 0 && previewDungeon == dungeon && previewSeed == importSeed) return;
             long stamp = PreviewStamp();
             if (previewResult != null && stamp == previewStamp) return;
             previewStamp = stamp;
+            previewDungeon = dungeon;
+            previewSeed = importSeed;
 
             var watch = System.Diagnostics.Stopwatch.StartNew();
             previewSource = DungeonLayoutSource.Build(dungeon, DungeonGenProject.Settings);
@@ -336,6 +344,8 @@ namespace DungeonProto.DungeonGen.EditorTools
                 else
                 {
                     DrawLayoutSummary(r, source);
+                    if (PendingCount > 0)
+                        GUILayout.Label(new GUIContent("● 적용 전 변경은 지도에 아직 없습니다", "창 맨 위의 \"적용\"을 누르면 지도가 새 설정으로 다시 만들어집니다."), EditorStyles.miniLabel);
                     GUILayout.Label($"계산 {previewMs:0} ms" + (r.attempt > 0 ? $" · {r.attempt + 1}번째 시도에서 나온 배치" : ""), EditorStyles.miniLabel);
                     EditorGUILayout.Space();
                     DrawZoneLegend(r, source);
@@ -371,7 +381,7 @@ namespace DungeonProto.DungeonGen.EditorTools
                 importSeed = EditorGUILayout.IntField(new GUIContent("시드", "같은 시드는 같은 맵이 됩니다. \"씬에 가져오기\" 탭과 같은 값을 씁니다."), importSeed);
                 if (GUILayout.Button(new GUIContent("◀", "앞 시드"), EditorStyles.miniButtonLeft, GUILayout.Width(24f))) { importSeed--; GUI.FocusControl(null); }
                 if (GUILayout.Button(new GUIContent("▶", "다음 시드"), EditorStyles.miniButtonRight, GUILayout.Width(24f))) { importSeed++; GUI.FocusControl(null); }
-                if (GUILayout.Button("새 시드", GUILayout.Width(60f)))
+                if (GUILayout.Button(new GUIContent("새 시드", "시드를 무작위로 바꿔 다른 던전을 봅니다. 시드가 같으면 같은 던전이 나옵니다."), GUILayout.Width(60f)))
                 {
                     importSeed = new System.Random().Next(1, 1000000);
                     GUI.FocusControl(null);
@@ -435,8 +445,8 @@ namespace DungeonProto.DungeonGen.EditorTools
             GUILayout.Label("보기", EditorStyles.boldLabel);
             using (new EditorGUILayout.HorizontalScope())
             {
-                previewNames = EditorGUILayout.ToggleLeft("조각 이름", previewNames, GUILayout.Width(140f));
-                previewPath = EditorGUILayout.ToggleLeft("주 경로", previewPath);
+                previewNames = EditorGUILayout.ToggleLeft(new GUIContent("조각 이름", "지도의 조각마다 이름을 적습니다."), previewNames, GUILayout.Width(140f));
+                previewPath = EditorGUILayout.ToggleLeft(new GUIContent("주 경로", "시작에서 끝까지 이어지는 주 경로를 선으로 그립니다."), previewPath);
             }
             using (new EditorGUILayout.HorizontalScope())
             {
@@ -569,7 +579,7 @@ namespace DungeonProto.DungeonGen.EditorTools
                     ShowTileInTable(prefab);
                     GUIUtility.ExitGUI();
                 }
-                if (GUILayout.Button("프리팹 열기"))
+                if (GUILayout.Button(new GUIContent("프리팹 열기", "지도에서 고른 조각을 프리팹 편집 화면에서 엽니다.")))
                 {
                     AssetDatabase.OpenAsset(prefab.gameObject);
                     GUIUtility.ExitGUI();
@@ -618,8 +628,8 @@ namespace DungeonProto.DungeonGen.EditorTools
             GUILayout.Label("지금 시드부터 차례로 계산해, 대체로 어떻게 나오는지와 한 번도 놓이지 않는 조각을 알려 줍니다.", wrapMini);
             using (new EditorGUILayout.HorizontalScope())
             {
-                surveyCount = Mathf.Clamp(EditorGUILayout.IntField("시드 수", surveyCount), 10, 1000);
-                if (GUILayout.Button("돌려 보기", GUILayout.Width(80f)))
+                surveyCount = Mathf.Clamp(EditorGUILayout.IntField(new GUIContent("시드 수", "서로 다른 시드로 몇 번 만들어 볼지입니다 (10~1000)."), surveyCount), 10, 1000);
+                if (GUILayout.Button(new GUIContent("돌려 보기", "여러 시드로 던전을 만들어 성공률, 구역과 조각이 나온 횟수를 셉니다."), GUILayout.Width(80f)))
                 {
                     RunSurvey();
                     GUIUtility.ExitGUI();

@@ -420,6 +420,18 @@ namespace DungeonProto.DungeonGen.Layout
             return false;
         }
 
+        /// <summary>
+        /// from 의 바로 뒤에 tile 이 올 때 뽑힐 무게에 곱하는 배수 ("연달아 배수"). 같은 조각이면 그 조각의 "같은 조각" 배수를,
+        /// 이름표가 하나라도 같으면 "같은 이름표" 배수를 곱한다. 둘 다 1이면 1.0 을 곱하므로 배치가 달라지지 않는다.
+        /// </summary>
+        static double FollowWeight(TileSpec from, TileSpec tile)
+        {
+            double w = 1.0;
+            if (from.id == tile.id) w *= Math.Max(0.0, tile.repeatSelfWeight);
+            if (tile.repeatTagWeight != 1.0 && SharesTag(from, tile)) w *= Math.Max(0.0, tile.repeatTagWeight);
+            return w;
+        }
+
         /// <summary>두 조각이 바로 이어져도 되는지 ("연달아 놓이지 않음" 조건).</summary>
         static bool MayNeighbor(TileSpec a, TileSpec b)
         {
@@ -831,7 +843,7 @@ namespace DungeonProto.DungeonGen.Layout
             if (!differ) return BuildCandidates(host, rooms, false, 0, 0, 0.5, FilterAny, 0, 0, 4);
 
             var weights = new List<double>(rooms.Count);
-            for (int i = 0; i < rooms.Count; i++) weights.Add(Weight(rooms[i], false) * LevelRoom(host, host.level + LandingDelta(rooms[i])));
+            for (int i = 0; i < rooms.Count; i++) weights.Add(Weight(rooms[i], false) * FollowWeight(host.spec, rooms[i]) * LevelRoom(host, host.level + LandingDelta(rooms[i])));
             List<TileSpec> order = rng.WeightedOrder(rooms, weights);
             var result = new List<Cand>();
             var one = new List<TileSpec>(1);
@@ -1735,7 +1747,7 @@ namespace DungeonProto.DungeonGen.Layout
             List<int> socketOrder = rng.WeightedOrder(sockets, socketWeights);
 
             var weights = new List<double>(pool.Count);
-            for (int i = 0; i < pool.Count; i++) weights.Add(Weight(pool[i], mainWeights));
+            for (int i = 0; i < pool.Count; i++) weights.Add(Weight(pool[i], mainWeights) * FollowWeight(from.spec, pool[i]));
             var fits = new List<Cand>();
             for (int o = 0; o < socketOrder.Count && result.Count < cap; o++)
             {
