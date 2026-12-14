@@ -20,7 +20,16 @@ MonoBehaviour:
   maxEntrances: 1
   edgeOnly: 1
   relatedZones: []
-  maxTilesBetweenRelated: 6
+  maxTilesBetweenRelated: 8
+  apartZones: []
+  minTilesApart: 4
+  appearChance: 1
+  levelPlacement: 0
+  allowOverlap: 0
+  allowLevelChange: 1
+  minDistanceFromStart: 5
+  maxDistanceFromStart: 0
+  attachOrder: 0
   tileCountMin: 6
   tileCountMax: 9
   branchCountMin: 1
@@ -30,6 +39,9 @@ MonoBehaviour:
   straightness: 0.5
   loopChance: 0.7
   tiles:
-  - tile: {fileID: 4822007151081757009, guid: 03069e08a0c24624c925047e0735c008, type: 3}
+  - tile: {fileID: 1089879169583416287, guid: 03069e08a0c24624c925047e0735c008, type: 3}
+    mainWeight: 1
+    branchWeight: 1
+  - tile: {fileID: 3959283058227012323, guid: c93455d0e7d634d4db3942a1da8b3326, type: 3}
     mainWeight: 1
     branchWeight: 1

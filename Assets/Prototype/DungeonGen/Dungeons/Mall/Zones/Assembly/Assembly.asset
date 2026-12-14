@@ -16,17 +16,62 @@ MonoBehaviour:
   codeName: Assembly
   zoneType: 1
   color: {r: 0.3, g: 0.7, b: 0.75, a: 1}
-  minEntrances: 1
-  maxEntrances: 1
+  minEntrances: 2
+  maxEntrances: 2
   edgeOnly: 0
   relatedZones: []
   maxTilesBetweenRelated: 6
-  tileCountMin: 6
-  tileCountMax: 9
+  apartZones: []
+  minTilesApart: 4
+  appearChance: 1
+  levelPlacement: 0
+  allowOverlap: 1
+  allowLevelChange: 1
+  minDistanceFromStart: 0
+  maxDistanceFromStart: 0
+  attachOrder: 0
+  tileCountMin: 10
+  tileCountMax: 15
   branchCountMin: 1
-  branchCountMax: 2
-  branchDepthMin: 1
-  branchDepthMax: 3
-  straightness: 0.5
-  loopChance: 0.7
-  tiles: []
+  branchCountMax: 4
+  branchDepthMin: 2
+  branchDepthMax: 5
+  straightness: 0.304
+  loopChance: 0.502
+  tiles:
+  - tile: {fileID: 4786038136920245323, guid: 271568c0b1778454682e0634ce13be4c, type: 3}
+    mainWeight: 1
+    branchWeight: 1
+  - tile: {fileID: 7546937891179874171, guid: fc4f449a1f5a7b248a870e2f489e56d7, type: 3}
+    mainWeight: 1
+    branchWeight: 1
+  - tile: {fileID: 169379972928951544, guid: c9c47b0d2be3eab4a87812dde0189bc9, type: 3}
+    mainWeight: 1
+    branchWeight: 1
+  - tile: {fileID: 3984704428089851643, guid: 4f047910303d26d4bace115334855e71, type: 3}
+    mainWeight: 1
+    branchWeight: 1
+  - tile: {fileID: 2195459990334996039, guid: f2de5cab6abd8074dbb08aaffc91df33, type: 3}
+    mainWeight: 1
+    branchWeight: 1
+  - tile: {fileID: 3862345554599729908, guid: 172f8a1b8e47090478c2178f54bc64ed, type: 3}
+    mainWeight: 1
+    branchWeight: 1
+  - tile: {fileID: 2539341850569548934, guid: e583d0ac829293d4d9ca88f29f15cb8e, type: 3}
+    mainWeight: 1
+    branchWeight: 1
+  - tile: {fileID: 441231167289431976, guid: 72c71c77d39a4df44ae66277b6871f5e, type: 3}
+    mainWeight: 1
+    branchWeight: 1
+  - tile: {fileID: 120910294940348347, guid: 2b3e4b9d94c6cb14eba3f4d9f97e3719, type: 3}
+    mainWeight: 1
+    branchWeight: 1
+  - tile: {fileID: 154967193898781341, guid: c8e2c06589a60f14fbfd94eb3e841369, type: 3}
+    mainWeight: 1
+    branchWeight: 1
+  - tile: {fileID: 3159574577844012551, guid: 0b96fd83534f518409d2597de7bfc7ae, type: 3}
+    mainWeight: 1
+    branchWeight: 1
+  - tile: {fileID: 4922747369136766922, guid: 9eb4f8fd73d63e549a95eb2ec10d3c07, type: 3}
+    mainWeight: 1
+    branchWeight: 1

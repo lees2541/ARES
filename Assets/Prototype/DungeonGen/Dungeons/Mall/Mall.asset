@@ -26,14 +26,18 @@ MonoBehaviour:
   mainPathLengthMin: 5
   mainPathLengthMax: 7
   levelMin: 0
-  levelMax: 0
+  levelMax: 8
+  useBaseLevelChange: 1
+  useLevelChangingEntrances: 1
+  useVerticalSockets: 1
+  pools: []
   branchCountMin: 6
   branchCountMax: 8
-  branchDepthMin: 1
-  branchDepthMax: 3
+  branchDepthMin: 2
+  branchDepthMax: 5
   straightness: 0.6
-  loopChance: 0.7
+  loopChance: 0.598
   useBridges: 1
-  maxBridgeCells: 2
-  maxExtentCells: 60
-  maxAttempts: 24
+  maxBridgeCells: 3
+  maxExtentCells: 100
+  maxAttempts: 200
