@@ -617,8 +617,70 @@ namespace DungeonProto.DungeonGen.EditorTools
 
         void OnGUI()
         {
-            try { DrawWindow(); }
+            GuardBegin();
+            try
+            {
+                DrawWindow();
+                GuardEnd();
+            }
             finally { Bold(false); } // 그리다가 빠져나가도(ExitGUI) 굵은 글씨가 다른 창에 남지 않게
+        }
+
+        // ───────── 글 칸에 앞서 적던 글이 따라오지 않게 (PM 2026-12-14) ─────────
+        //
+        // IMGUI 는 칸을 "몇 번째로 그린 것인지"로 구분하고, 글을 적던 칸도 그 번호로 기억한다.
+        // 칸에 글을 적은 뒤 접기·펴기나 버튼으로 화면의 구성이 바뀌면 번호가 밀려서, 같은 번호에 온 다른 칸이
+        // "적던 칸"이 되고 앞서 적던 글이 그 칸에 나타난다. 고른 것(탭, 조각 등)이 바뀔 때만 입력을 놓아서는
+        // 접기·펴기, 목록에 줄 더하기 같은 변화를 막지 못했다. 그래서 창에 그린 것의 수가 바뀌면 입력을 놓는다.
+
+        [System.NonSerialized] EventType guardEvent;
+        [System.NonSerialized] int guardCount;
+        [System.NonSerialized] bool guardPrimed;
+        /// <summary>조각 찾기 칸의 이름. 적는 대로 아래 목록이 바뀌는 칸이라 구성이 바뀌어도 입력을 놓지 않는다.</summary>
+        const string SearchFieldName = "DungeonGenWindow.TileSearch";
+        static readonly int GuardHint = "DungeonGenWindow.TextFocusGuard".GetHashCode();
+
+        /// <summary>확인용: 지키기를 끈다 (고치기 전의 동작을 재현한다).</summary>
+        [System.NonSerialized] public bool DebugGuardOff;
+        /// <summary>확인용: 창 맨 앞에 보이지 않는 것을 이만큼 더 그려 번호를 민다.</summary>
+        [System.NonSerialized] public int DebugExtraControls;
+        /// <summary>확인용: 마지막으로 그린 뒤 키보드를 가진 것의 번호 (0이면 없음).</summary>
+        public int DebugKeyboard { get; private set; }
+        /// <summary>확인용: 마지막으로 그린 뒤 글 칸이 입력 중이었는지.</summary>
+        public bool DebugEditing { get; private set; }
+        /// <summary>확인용: 구성이 바뀌어 입력을 놓은 횟수.</summary>
+        public int DebugFocusDrops { get; private set; }
+        /// <summary>확인용: "씬에 가져오기" 탭의 시드 칸 안의 한 점 (창 기준).</summary>
+        public Vector2 DebugSeedAt { get; private set; }
+        /// <summary>확인용: 시드 칸의 값.</summary>
+        public int DebugSeed => importSeed;
+
+        void GuardBegin()
+        {
+            guardEvent = Event.current.type;
+            for (int i = 0; i < DebugExtraControls; i++) GUIUtility.GetControlID(FocusType.Passive);
+        }
+
+        void GuardEnd()
+        {
+            // 번호는 그린 순서대로 붙으므로, 맨 끝에서 받은 번호가 곧 이번에 그린 것의 수다
+            int count = GUIUtility.GetControlID(GuardHint, FocusType.Passive);
+            if (guardEvent == EventType.Layout)
+            {
+                // 찾기 칸은 적는 대로 그 아래 목록이 바뀐다. 칸의 번호는 그대로이므로 입력을 놓지 않는다.
+                // (번호가 밀렸다면 그 번호는 더 이상 찾기 칸이 아니므로 이름이 맞지 않아 아래에서 놓인다)
+                bool searching = GUI.GetNameOfFocusedControl() == SearchFieldName;
+                if (guardPrimed && count != guardCount && GUIUtility.keyboardControl != 0 && !searching && !DebugGuardOff)
+                {
+                    DropTextFocus();
+                    DebugFocusDrops++;
+                    Repaint();
+                }
+                guardCount = count;
+                guardPrimed = true;
+            }
+            DebugKeyboard = GUIUtility.keyboardControl;
+            DebugEditing = EditorGUIUtility.editingTextField;
         }
 
         void DrawWindow()
@@ -1409,6 +1471,7 @@ namespace DungeonProto.DungeonGen.EditorTools
             {
                 GUILayout.Label(searching ? $"조각 {found} / {zone.tiles.Count}개" : $"조각 {zone.tiles.Count}개", paneTitle);
                 // 이름, 표시 이름, 종류, 이름표에서 찾는다
+                GUI.SetNextControlName(SearchFieldName);
                 tileSearch = GUILayout.TextField(tileSearch ?? "", EditorStyles.toolbarSearchField, GUILayout.Width(150f));
                 GUILayout.FlexibleSpace();
                 if (GUILayout.Button(new GUIContent("조각 생성…", "바닥과 둘레 벽, 소켓이 있는 새 조각 프리팹을 만드는 창을 엽니다."), GUILayout.Width(90f))) TileCreateWindow.Open(this, dungeon, zone);
@@ -2216,6 +2279,11 @@ namespace DungeonProto.DungeonGen.EditorTools
                 using (new EditorGUILayout.HorizontalScope())
                 {
                     importSeed = EditorGUILayout.IntField(new GUIContent("시드", "같은 시드는 같은 맵이 됩니다. 맵을 공유하려면 이 숫자를 알려 주세요."), importSeed);
+                    if (Event.current.type == EventType.Repaint)
+                    {
+                        Rect seedRect = GUILayoutUtility.GetLastRect();
+                        DebugSeedAt = GUIUtility.GUIToScreenPoint(new Vector2(seedRect.xMax - 12f, seedRect.center.y)) - position.position;
+                    }
                     if (GUILayout.Button(new GUIContent("새 시드", "시드를 무작위로 바꿉니다. 시드가 같으면 같은 던전이 나옵니다."), GUILayout.Width(90f)))
                     {
                         importSeed = new System.Random().Next(1, 1000000);
