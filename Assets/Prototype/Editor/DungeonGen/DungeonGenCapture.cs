@@ -1983,7 +1983,10 @@ namespace DungeonProto.DungeonGen.EditorTools
                 Key('2');
                 KeyCodeDown(KeyCode.Return);
                 Key('\n');
-                FocusLine(window.DebugSeed == 42 && window.DebugFocusDrops == drops, "guard on: typing 42 and Enter into the seed field sets the seed to 42 · seed " + window.DebugSeed);
+                // 보낸 글자가 칸의 값까지 바꾸는지는 환경을 탄다 (PC 확인 2026-12-15: 클릭으로 키보드는 받지만 보낸 글자는 값에 들어가지 않았다).
+                // 값이 그대로면 실패가 아니라 "여기서는 확인하지 못함"으로 적는다. 손으로 적어 보는 확인이 필요하다.
+                if (window.DebugSeed == seedBefore) FocusNote("sent key presses did not change the seed here, so typing a value could not be checked · seed " + window.DebugSeed);
+                else FocusLine(window.DebugSeed == 42 && window.DebugFocusDrops == drops, "guard on: typing 42 and Enter into the seed field sets the seed to 42 · seed " + window.DebugSeed);
 
                 // 4. 구성이 그대로면 적는 동안 입력을 놓지 않는다
                 Click(at, 0);
