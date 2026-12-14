@@ -3342,15 +3342,32 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 0854ea5f25979e147917e8190330687f, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::DungeonProto.DungeonGen.DungeonTile
+  formatVersion: 2
   settings: {fileID: 11400000, guid: 3d7e44fb53fdeda499f3b3802af90e2c, type: 2}
   zone: {fileID: 11400000, guid: 9a3a9b1e67c94334b8dfe86d671a41d8, type: 2}
   displayName: Big WareHouse
   description: "\uAC00\uC7A5 \uD070 \uCC3D\uACE0"
   kind: 2
   footprint: {x: 4, y: 3}
+  levels: 4
+  chance: 1
+  minCount: 0
+  maxCount: 0
   allowRotation: 1
-  oncePerDungeon: 0
   edgeOnly: 0
+  levelRule: 0
+  needEmptyAbove: 0
+  needEmptyBelow: 0
+  minDistanceFromStart: 0
+  maxDistanceFromStart: 0
+  noRepeatSelf: 0
+  noRepeatTag: 0
+  minOpenSockets: 0
+  maxOpenSockets: 0
+  minEntranceLinks: 0
+  maxEntranceLinks: 0
+  tags: []
+  oncePerDungeon: 0
 --- !u!1 &5031701056562807269
 GameObject:
   m_ObjectHideFlags: 0

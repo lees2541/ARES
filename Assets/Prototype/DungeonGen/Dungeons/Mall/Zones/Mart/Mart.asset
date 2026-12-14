@@ -15,18 +15,48 @@ MonoBehaviour:
   displayName: "\uB9C8\uD2B8 \uAD6C\uC5ED"
   codeName: Mart
   zoneType: 1
-  color: {r: 0.95, g: 0.6, b: 0.25, a: 1}
+  color: {r: 0.2509804, g: 0.9490196, b: 0.44812018, a: 1}
   minEntrances: 2
   maxEntrances: 2
   edgeOnly: 0
   relatedZones: []
   maxTilesBetweenRelated: 6
+  apartZones: []
+  minTilesApart: 4
+  appearChance: 1
+  levelPlacement: 0
+  allowOverlap: 1
+  allowLevelChange: 1
+  minDistanceFromStart: 3
+  maxDistanceFromStart: 3
+  attachOrder: 0
   tileCountMin: 6
-  tileCountMax: 9
+  tileCountMax: 10
   branchCountMin: 1
   branchCountMax: 2
   branchDepthMin: 1
-  branchDepthMax: 3
+  branchDepthMax: 2
   straightness: 0.5
   loopChance: 0.7
-  tiles: []
+  tiles:
+  - tile: {fileID: 8923677114833355597, guid: a3767028147f8d14fa3ff688752b6f38, type: 3}
+    mainWeight: 1
+    branchWeight: 1
+  - tile: {fileID: 6919719631074629103, guid: 0cc9889b26637774f9cb14c090095b92, type: 3}
+    mainWeight: 1
+    branchWeight: 1
+  - tile: {fileID: 240593930053193083, guid: c472a2be4b8b30144835e3a80a5e794e, type: 3}
+    mainWeight: 1
+    branchWeight: 1
+  - tile: {fileID: 6420236579578096556, guid: 4118e97784873804fa96823acd775f28, type: 3}
+    mainWeight: 1
+    branchWeight: 1
+  - tile: {fileID: 6502441255864773581, guid: 249274dfb562f29439c3bcd732dd4520, type: 3}
+    mainWeight: 1
+    branchWeight: 1
+  - tile: {fileID: 6030612663616317246, guid: d237cdf211c3c5848b8a5bbce166a922, type: 3}
+    mainWeight: 1
+    branchWeight: 1
+  - tile: {fileID: 8415238989791688130, guid: b07f4950a3cbd3b459383def5463c7a3, type: 3}
+    mainWeight: 1
+    branchWeight: 1

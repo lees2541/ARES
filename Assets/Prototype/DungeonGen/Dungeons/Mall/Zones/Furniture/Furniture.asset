@@ -15,18 +15,60 @@ MonoBehaviour:
   displayName: "\uAC00\uAD6C \uC874"
   codeName: Furniture
   zoneType: 1
-  color: {r: 0.5, g: 0.75, b: 0.4, a: 1}
+  color: {r: 1, g: 0.50048995, b: 0, a: 1}
   minEntrances: 1
   maxEntrances: 1
   edgeOnly: 0
   relatedZones: []
   maxTilesBetweenRelated: 6
-  tileCountMin: 6
-  tileCountMax: 9
-  branchCountMin: 1
-  branchCountMax: 2
-  branchDepthMin: 1
-  branchDepthMax: 3
-  straightness: 0.5
-  loopChance: 0.7
-  tiles: []
+  apartZones: []
+  minTilesApart: 4
+  appearChance: 1
+  levelPlacement: 0
+  allowOverlap: 1
+  allowLevelChange: 1
+  minDistanceFromStart: 0
+  maxDistanceFromStart: 0
+  attachOrder: 0
+  tileCountMin: 10
+  tileCountMax: 15
+  branchCountMin: 3
+  branchCountMax: 4
+  branchDepthMin: 3
+  branchDepthMax: 5
+  straightness: 0.405
+  loopChance: 0.558
+  tiles:
+  - tile: {fileID: 3637202080854210075, guid: 5c0895eb5b3f9f5419b576cda02c7093, type: 3}
+    mainWeight: 1
+    branchWeight: 1
+  - tile: {fileID: 1234215186579566419, guid: 93926b37362397b4ca61590bdbbeba85, type: 3}
+    mainWeight: 1
+    branchWeight: 1
+  - tile: {fileID: 4582372513572058248, guid: aa2e3a7d456c1a14c98229e418b0d53c, type: 3}
+    mainWeight: 1
+    branchWeight: 1
+  - tile: {fileID: 6499935264763536198, guid: c3fcb8c4548dfeb418bf514e111b916c, type: 3}
+    mainWeight: 1
+    branchWeight: 1
+  - tile: {fileID: 3157612191792078648, guid: e5b1b80fa0e5f014abdcfeedf79ea3ed, type: 3}
+    mainWeight: 1
+    branchWeight: 1
+  - tile: {fileID: 3004957395820769031, guid: d2f41650a1afbea42a058307616fa5c4, type: 3}
+    mainWeight: 1
+    branchWeight: 1
+  - tile: {fileID: 5474947343430754591, guid: aa6ea31d5ccf3ca4fa2b377b98789a7b, type: 3}
+    mainWeight: 1
+    branchWeight: 1
+  - tile: {fileID: 3919197078580358837, guid: 322525ffe479d26499facddd4798e1cc, type: 3}
+    mainWeight: 1
+    branchWeight: 1
+  - tile: {fileID: 2783153565185651417, guid: ebe84349ea1f5654a9f3025fe5e8d2dc, type: 3}
+    mainWeight: 1
+    branchWeight: 1
+  - tile: {fileID: 5776054275048445453, guid: a970f197233a9c5459e3083a0ba415dc, type: 3}
+    mainWeight: 1
+    branchWeight: 1
+  - tile: {fileID: 5702006255759648492, guid: c159784a7f0aed340b15ea72c0f79fc1, type: 3}
+    mainWeight: 1
+    branchWeight: 1
