@@ -617,8 +617,71 @@ namespace DungeonProto.DungeonGen.EditorTools
 
         void OnGUI()
         {
-            try { DrawWindow(); }
+            GuardBegin();
+            try
+            {
+                DrawWindow();
+                GuardEnd();
+            }
             finally { Bold(false); } // 그리다가 빠져나가도(ExitGUI) 굵은 글씨가 다른 창에 남지 않게
+        }
+
+        // ───────── 글 칸에 앞서 적던 글이 따라오지 않게 (PM 2026-12-14) ─────────
+        //
+        // IMGUI 는 칸을 "몇 번째로 그린 것인지"로 구분하고, 글을 적던 칸도 그 번호로 기억한다.
+        // 칸에 글을 적은 뒤 접기·펴기나 버튼으로 화면의 구성이 바뀌면 번호가 밀려서, 같은 번호에 온 다른 칸이
+        // "적던 칸"이 되고 앞서 적던 글이 그 칸에 나타난다. 고른 것(탭, 조각 등)이 바뀔 때만 입력을 놓아서는
+        // 접기·펴기, 목록에 줄 더하기 같은 변화를 막지 못했다. 그래서 창에 그린 것의 수가 바뀌면 입력을 놓는다.
+
+        [System.NonSerialized] EventType guardEvent;
+        [System.NonSerialized] int guardCount;
+        [System.NonSerialized] bool guardPrimed;
+        [System.NonSerialized] double guardKeyTime = -10.0;
+        static readonly int GuardHint = "DungeonGenWindow.TextFocusGuard".GetHashCode();
+
+        /// <summary>확인용: 지키기를 끈다 (고치기 전의 동작을 재현한다).</summary>
+        [System.NonSerialized] public bool DebugGuardOff;
+        /// <summary>확인용: 창 맨 앞에 보이지 않는 것을 이만큼 더 그려 번호를 민다.</summary>
+        [System.NonSerialized] public int DebugExtraControls;
+        /// <summary>확인용: 마지막으로 그린 뒤 키보드를 가진 것의 번호 (0이면 없음).</summary>
+        public int DebugKeyboard { get; private set; }
+        /// <summary>확인용: 마지막으로 그린 뒤 글 칸이 입력 중이었는지.</summary>
+        public bool DebugEditing { get; private set; }
+        /// <summary>확인용: 구성이 바뀌어 입력을 놓은 횟수.</summary>
+        public int DebugFocusDrops { get; private set; }
+        /// <summary>확인용: "씬에 가져오기" 탭의 시드 칸 안의 한 점 (창 기준).</summary>
+        public Vector2 DebugSeedAt { get; private set; }
+        /// <summary>확인용: 시드 칸의 값.</summary>
+        public int DebugSeed => importSeed;
+
+        void GuardBegin()
+        {
+            guardEvent = Event.current.type;
+            if (guardEvent == EventType.KeyDown || guardEvent == EventType.KeyUp) guardKeyTime = EditorApplication.timeSinceStartup;
+            else if (guardEvent == EventType.MouseDown || guardEvent == EventType.MouseUp || guardEvent == EventType.ContextClick || guardEvent == EventType.DragPerform)
+                guardKeyTime = -10.0;
+            for (int i = 0; i < DebugExtraControls; i++) GUIUtility.GetControlID(FocusType.Passive);
+        }
+
+        void GuardEnd()
+        {
+            // 번호는 그린 순서대로 붙으므로, 맨 끝에서 받은 번호가 곧 이번에 그린 것의 수다
+            int count = GUIUtility.GetControlID(GuardHint, FocusType.Passive);
+            if (guardEvent == EventType.Layout)
+            {
+                // 찾기 칸처럼 적는 대로 아래 목록이 바뀌는 칸에서는 적는 동안 입력을 놓지 않는다
+                bool typing = EditorApplication.timeSinceStartup - guardKeyTime < 0.5;
+                if (guardPrimed && count != guardCount && GUIUtility.keyboardControl != 0 && !typing && !DebugGuardOff)
+                {
+                    DropTextFocus();
+                    DebugFocusDrops++;
+                    Repaint();
+                }
+                guardCount = count;
+                guardPrimed = true;
+            }
+            DebugKeyboard = GUIUtility.keyboardControl;
+            DebugEditing = EditorGUIUtility.editingTextField;
         }
 
         void DrawWindow()
@@ -2216,6 +2279,11 @@ namespace DungeonProto.DungeonGen.EditorTools
                 using (new EditorGUILayout.HorizontalScope())
                 {
                     importSeed = EditorGUILayout.IntField(new GUIContent("시드", "같은 시드는 같은 맵이 됩니다. 맵을 공유하려면 이 숫자를 알려 주세요."), importSeed);
+                    if (Event.current.type == EventType.Repaint)
+                    {
+                        Rect seedRect = GUILayoutUtility.GetLastRect();
+                        DebugSeedAt = GUIUtility.GUIToScreenPoint(new Vector2(seedRect.xMax - 12f, seedRect.center.y)) - position.position;
+                    }
                     if (GUILayout.Button(new GUIContent("새 시드", "시드를 무작위로 바꿉니다. 시드가 같으면 같은 던전이 나옵니다."), GUILayout.Width(90f)))
                     {
                         importSeed = new System.Random().Next(1, 1000000);

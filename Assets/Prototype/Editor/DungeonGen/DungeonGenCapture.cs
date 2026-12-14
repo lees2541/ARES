@@ -240,7 +240,9 @@ namespace DungeonProto.DungeonGen.EditorTools
                     case 38: LevelCheckLower(); break;
                     case 39: LevelCheckUpper(); Shot(window, "window_31_tile_levels.png", 0); TileValueCheck(); break;
                     case 40: Shot(window, "window_32_tile_pending.png", 0); ApplyCheck(); break;
-                    case 41: Shot(window, "window_33_settings_pending.png", 2); ApplyCheckEnd(); break;
+                    case 41: Shot(window, "window_33_settings_pending.png", 2); ApplyCheckEnd(); FocusShow(); break;
+                    case 42: window.Repaint(); break;
+                    case 43: FocusCheck(); break;
                     default:
                         EditorApplication.update -= Tick;
                         File.WriteAllText("Logs/DungeonGen/capturecheck.txt",
@@ -1898,6 +1900,112 @@ namespace DungeonProto.DungeonGen.EditorTools
             catch (System.Exception e)
             {
                 ApplyLine(false, "the apply check stopped at the end: " + e.GetType().Name + ": " + e.Message);
+            }
+        }
+
+        // ───────── 글 칸에 앞서 적던 글이 따라오지 않는지 (PM 2026-12-14). 결과는 Logs/DungeonGen/focuscheck.txt ─────────
+        //    "씬에 가져오기" 탭의 시드 칸을 눌러 글을 적고, 창의 구성을 바꿔(보이지 않는 것을 앞에 더 그려 번호를 민다)
+        //    입력이 다른 칸으로 넘어가는지 본다. 지키기를 끈 채로 먼저 해 보아 고치기 전의 증상이 재현되는지도 적는다.
+
+        static void FocusLine(bool ok, string what)
+            => File.AppendAllText("Logs/DungeonGen/focuscheck.txt", (ok ? "OK    " : "FAIL  ") + what + "\n");
+
+        static void FocusNote(string what)
+            => File.AppendAllText("Logs/DungeonGen/focuscheck.txt", "NOTE  " + what + "\n");
+
+        static void FocusShow()
+        {
+            File.WriteAllText("Logs/DungeonGen/focuscheck.txt", "");
+            window.DebugExtraControls = 0;
+            window.DebugGuardOff = false;
+            SetTab(4);
+            window.Focus();
+        }
+
+        static void Key(char character)
+        {
+            var e = new Event { type = EventType.KeyDown, character = character };
+            try { window.SendEvent(e); }
+            catch (ExitGUIException) { }
+        }
+
+        static void KeyCodeDown(KeyCode code)
+        {
+            var e = new Event { type = EventType.KeyDown, keyCode = code };
+            try { window.SendEvent(e); }
+            catch (ExitGUIException) { }
+        }
+
+        static void FocusCheck()
+        {
+            int seedBefore = window.DebugSeed;
+            try
+            {
+                Vector2 at = window.DebugSeedAt;
+                FocusNote($"seed field at {at.x:0}, {at.y:0} · seed {seedBefore}");
+                if (at == Vector2.zero) { FocusLine(false, "the seed field was not drawn, so nothing was checked"); return; }
+
+                // 1. 고치기 전: 지키기를 끄고, 글을 적던 중에 구성이 바뀌면 키보드가 밀린 번호에 남는다
+                window.DebugGuardOff = true;
+                Click(at, 0);
+                int focused = window.DebugKeyboard;
+                if (focused == 0)
+                {
+                    FocusNote("a sent click did not give the seed field the keyboard here (the window may be behind others), so typing could not be checked");
+                    return;
+                }
+                FocusLine(true, "a click gives the seed field the keyboard (control " + focused + ")");
+                Key('7');
+                FocusLine(window.DebugEditing, "typing puts the field in edit mode");
+                window.DebugExtraControls = 1;
+                Send(EventType.MouseUp, at);
+                FocusLine(window.DebugKeyboard == focused && window.DebugEditing,
+                    "guard off: after the layout changes the keyboard stays on the old number, which is now another control (the reported symptom) · keyboard " + window.DebugKeyboard);
+
+                // 2. 고친 뒤: 구성이 바뀌면 입력을 놓는다
+                KeyCodeDown(KeyCode.Escape);
+                window.DebugGuardOff = false;
+                Send(EventType.MouseUp, at);
+                Click(at, 0);
+                focused = window.DebugKeyboard;
+                Key('7');
+                int drops = window.DebugFocusDrops;
+                FocusLine(focused != 0 && window.DebugEditing && window.DebugFocusDrops == drops, "guard on: clicking and typing still works while the layout stays the same");
+                window.DebugExtraControls = 2;
+                Send(EventType.MouseUp, at);
+                FocusLine(window.DebugKeyboard == 0 && !window.DebugEditing && window.DebugFocusDrops == drops + 1,
+                    "guard on: after the layout changes the text input is dropped · keyboard " + window.DebugKeyboard + ", drops " + (window.DebugFocusDrops - drops));
+
+                // 3. 평소대로 적기: 눌러서 42 를 적고 Enter
+                Click(at, 0);
+                drops = window.DebugFocusDrops;
+                Key('4');
+                Key('2');
+                KeyCodeDown(KeyCode.Return);
+                Key('\n');
+                FocusLine(window.DebugSeed == 42 && window.DebugFocusDrops == drops, "guard on: typing 42 and Enter into the seed field sets the seed to 42 · seed " + window.DebugSeed);
+
+                // 4. 적는 중에 구성이 바뀌는 칸(찾기 칸처럼)은 적는 동안 입력을 놓지 않는다
+                Click(at, 0);
+                drops = window.DebugFocusDrops;
+                Key('5');
+                window.DebugExtraControls = 2; // 그대로
+                Key('6');
+                FocusLine(window.DebugKeyboard != 0 && window.DebugFocusDrops == drops, "guard on: typing itself does not drop the input");
+                KeyCodeDown(KeyCode.Escape);
+            }
+            catch (System.Exception e)
+            {
+                FocusLine(false, "the focus check stopped: " + e.GetType().Name + ": " + e.Message);
+            }
+            finally
+            {
+                window.DebugExtraControls = 0;
+                window.DebugGuardOff = false;
+                var so = new SerializedObject(window);
+                so.FindProperty("importSeed").intValue = seedBefore;
+                so.ApplyModifiedPropertiesWithoutUndo();
+                window.Repaint();
             }
         }
 
