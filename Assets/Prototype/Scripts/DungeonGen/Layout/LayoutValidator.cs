@@ -170,6 +170,10 @@ namespace DungeonProto.DungeonGen.Layout
                         problems.Add($"{where}: 고리 전용 소켓이 고리가 아닌 곳에 쓰였습니다.");
                     if (!c.loop && OnMainPath(a) && OnMainPath(b) && (sa.use == LayoutSocketUse.NotOnMainPath || sb.use == LayoutSocketUse.NotOnMainPath))
                         problems.Add($"{where}: 주 경로에 쓰지 않는 소켓이 주 경로에 쓰였습니다.");
+                    if (sa.use == LayoutSocketUse.EntryOnly && sb.use == LayoutSocketUse.EntryOnly)
+                        problems.Add($"{where}: 들어오기만 하는 소켓끼리 이어졌습니다.");
+                    if (!c.loop && OnMainPath(a) && OnMainPath(b) && (sa.use == LayoutSocketUse.EntryOnly || sb.use == LayoutSocketUse.EntryOnly))
+                        problems.Add($"{where}: 들어오기만 하는 소켓이 주 경로에 쓰였습니다.");
                 }
                 else
                 {

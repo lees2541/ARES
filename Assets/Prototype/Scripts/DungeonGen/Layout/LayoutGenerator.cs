@@ -222,6 +222,9 @@ namespace DungeonProto.DungeonGen.Layout
             // 6. 이음 통로
             if (spec.useBridges && spec.maxBridgeCells > 0) MakeBridges();
 
+            // 6-0. "들어오기만" 소켓 이어 주기: 아직 열리지 않은 것을 같은 층의 다른 열린 소켓까지 이음 통로로 잇는다
+            if (spec.useBridges && spec.entryLinkChance > 0.0 && spec.entryLinkCells > 0) LinkEntryOnly();
+
             // 6-1. 조각과 소켓에 건 최소 조건을 채운다: 최소 개수, 반드시 이어져야 하는 소켓, 열리는 소켓 수의 최소
             FillMinimums();
 
@@ -464,6 +467,8 @@ namespace DungeonProto.DungeonGen.Layout
             SocketSpec sa = a.spec.sockets[socketA], sb = b.spec.sockets[socketB];
             if (sa.typeId != sb.typeId || !sa.IsConnect || !sb.IsConnect) return false;
             if (a.linkTile[socketA] >= 0 || b.linkTile[socketB] >= 0) return false;
+            // "들어오기만" 소켓끼리는 잇지 않는다 (둘 다 바닥에서 올라갈 수 없는 자리라, 이어도 들어갈 길이 생기지 않는다)
+            if (sa.use == LayoutSocketUse.EntryOnly && sb.use == LayoutSocketUse.EntryOnly) return false;
             return HasRoom(a, socketA) && HasRoom(b, socketB) && MayNeighbor(a.spec, b.spec);
         }
 
@@ -1295,6 +1300,7 @@ namespace DungeonProto.DungeonGen.Layout
             if (!FindFacing(room, socket, out PlacedTile other, out int otherSocket)) return false;
             SocketSpec mine = room.spec.sockets[socket], theirs = other.spec.sockets[otherSocket];
             if (other.zoneId != baseZone.id || !theirs.IsConnect || other.linkTile[otherSocket] >= 0) return false;
+            if (theirs.use == LayoutSocketUse.EntryOnly) return false;
             if (!HasRoom(room, socket) || !HasRoom(other, otherSocket)) return false;
             if (room.spec.maxEntranceLinks > 0 && EntranceLinks(room, tiles) >= room.spec.maxEntranceLinks) return false;
             if (other.spec.maxEntranceLinks > 0 && EntranceLinks(other, tiles) >= other.spec.maxEntranceLinks) return false;
@@ -1325,6 +1331,8 @@ namespace DungeonProto.DungeonGen.Layout
                     {
                         SocketSpec socket = tile.spec.sockets[s];
                         if (tile.linkTile[s] >= 0 || !socket.IsConnect || socket.IsVertical || socket.typeId != bridge.typeId || socket.chance <= 0.0) continue;
+                        // "들어오기만" 소켓은 여기서 시작하지 않는다 (닿는 쪽으로는 쓰인다). 따로 이어 준다 (LinkEntryOnly)
+                        if (socket.use == LayoutSocketUse.EntryOnly) continue;
                         open.Add(((long)t << 16) | (uint)s);
                     }
                 }
@@ -1338,6 +1346,26 @@ namespace DungeonProto.DungeonGen.Layout
                     int s = (int)(open[i] & 0xFFFF);
                     if (tile.linkTile[s] >= 0 || !rng.Chance(chance * Math.Min(1.0, tile.spec.sockets[s].chance))) continue;
                     if (TryBridge(tile, s, spec.maxBridgeCells, true)) made++;
+                }
+            }
+        }
+
+        /// <summary>
+        /// 아직 열리지 않은 "들어오기만" 소켓마다 확률(entryLinkChance × 소켓의 확률)로, 같은 층의 다른 열린 소켓까지 이음 통로를 깔아 잇는다.
+        /// 그런 소켓이 없는 던전에서는 난수를 쓰지 않으므로, 이 쓰임을 쓰지 않는 던전의 결과는 전과 같다.
+        /// </summary>
+        void LinkEntryOnly()
+        {
+            int count = tiles.Count;
+            for (int t = 0; t < count; t++)
+            {
+                PlacedTile tile = tiles[t];
+                for (int s = 0; s < tile.spec.sockets.Count; s++)
+                {
+                    SocketSpec socket = tile.spec.sockets[s];
+                    if (socket.use != LayoutSocketUse.EntryOnly || tile.linkTile[s] >= 0 || !socket.IsConnect || socket.IsVertical || socket.chance <= 0.0) continue;
+                    if (!rng.Chance(spec.entryLinkChance * Math.Min(1.0, socket.chance))) continue;
+                    TryBridge(tile, s, spec.entryLinkCells, false);
                 }
             }
         }
@@ -1384,6 +1412,7 @@ namespace DungeonProto.DungeonGen.Layout
                     int targetSocket = (int)(packed & 0xFFFF);
                     SocketSpec ts = target.spec.sockets[targetSocket];
                     if (target.index == from.index || target.zoneId != from.zoneId || !ts.IsConnect || ts.typeId != bridge.typeId) continue;
+                    if (fromSocket.use == LayoutSocketUse.EntryOnly && ts.use == LayoutSocketUse.EntryOnly) continue;
                     if (target.linkTile[targetSocket] >= 0 || !HasRoom(target, targetSocket) || !MayNeighbor(target.spec, bridge.tile)) continue;
                     if (farOnly && IsNear(from, target)) continue;
                     // 통로 하나마다 연결이 하나씩 늘어난다. 소켓 유형이 던전에서 이어지는 수의 최대를 넘기지 않는다
@@ -1447,6 +1476,12 @@ namespace DungeonProto.DungeonGen.Layout
         }
 
         static int DirIndex(int dx, int dz) => dx > 0 ? 0 : dx < 0 ? 1 : dz > 0 ? 2 : 3;
+
+        /// <summary>이 쓰임의 소켓에서는 새 조각을 뻗지 않는다 ("고리에만", "들어오기만").</summary>
+        static bool NoGrow(LayoutSocketUse use) => use == LayoutSocketUse.LoopOnly || use == LayoutSocketUse.EntryOnly;
+
+        /// <summary>이 쓰임의 소켓은 주 경로를 잇는 데 쓰지 않는다 ("주 경로에 쓰지 않음", "들어오기만").</summary>
+        static bool OffMain(LayoutSocketUse use) => use == LayoutSocketUse.NotOnMainPath || use == LayoutSocketUse.EntryOnly;
 
         bool FindFacing(PlacedTile tile, int socket, out PlacedTile other, out int otherSocket)
         {
@@ -1592,7 +1627,7 @@ namespace DungeonProto.DungeonGen.Layout
         bool FillBaseSide(PlacedTile room, int socket, List<Cand> fits)
         {
             if (OpenBaseSide(room, socket, true)) return true;
-            if (room.spec.sockets[socket].use == LayoutSocketUse.LoopOnly) return false;
+            if (NoGrow(room.spec.sockets[socket].use)) return false;
             List<TileSpec>[] pools = GrowPools(baseZone);
             for (int pass = 0; pass < 2; pass++)
             {
@@ -1732,7 +1767,7 @@ namespace DungeonProto.DungeonGen.Layout
             {
                 SocketSpec socket = from.spec.sockets[s];
                 // 중개 방의 기본 구역 쪽 소켓에서는 기본 구역의 조각이 뻗는다 (어떤 조각이 붙는지는 CollectFits 가 가린다)
-                if (from.linkTile[s] >= 0 || !(socket.IsConnect || socket.baseSide) || socket.use == LayoutSocketUse.LoopOnly) continue;
+                if (from.linkTile[s] >= 0 || !(socket.IsConnect || socket.baseSide) || NoGrow(socket.use)) continue;
                 if (growingMain && socket.use == LayoutSocketUse.NotOnMainPath) continue;
                 if (!Usable(socket)) continue;
                 int dx = from.socketDX[s], dz = from.socketDZ[s];
@@ -1791,7 +1826,7 @@ namespace DungeonProto.DungeonGen.Layout
                 }
                 else
                 {
-                    if (!target.IsConnect || target.use == LayoutSocketUse.LoopOnly) return;
+                    if (!target.IsConnect || NoGrow(target.use)) return;
                     if (growingMain && target.use == LayoutSocketUse.NotOnMainPath) return;
                     link = LinkConnect;
                 }
@@ -1805,7 +1840,7 @@ namespace DungeonProto.DungeonGen.Layout
                 {
                     // 중개 방은 기본 구역 쪽 소켓으로만 기본 구역과 이어진다. 기본 구역 쪽에서는 보통의 연결 소켓이다
                     if (fromRoom ? !target.baseSide : !target.IsConnect) return;
-                    if (target.use == LayoutSocketUse.LoopOnly) return;
+                    if (NoGrow(target.use)) return;
                     if (growingMain && target.use == LayoutSocketUse.NotOnMainPath) return;
                     if (tileRoom && !EntranceAllowed(tile)) return;
                     link = LinkRoomToBase;
@@ -1843,12 +1878,14 @@ namespace DungeonProto.DungeonGen.Layout
                     if (link == LinkConnect)
                     {
                         if (!socket.IsConnect || socket.use == LayoutSocketUse.LoopOnly) continue;
-                        if (growingMain && socket.use == LayoutSocketUse.NotOnMainPath) continue;
+                        // "들어오기만" 소켓은 새 조각이 붙는 자리로는 쓰인다 (주 경로는 빼고)
+                        if (growingMain && OffMain(socket.use)) continue;
                     }
                     else if (link == LinkRoomToBase)
                     {
                         if (tileRoom ? !socket.baseSide : !socket.IsConnect) continue;
-                        if (socket.use == LayoutSocketUse.LoopOnly) continue;
+                        // "들어오기만" 소켓은 중개 방과 잇지 않는다 (다른 구역으로 이어지는 길은 아직 만들지 않는다)
+                        if (NoGrow(socket.use)) continue;
                         // 확률이 0인 기본 구역 쪽 소켓은 열리지 않는다 (구역을 붙일 때도 쓰지 않는다)
                         if (tileRoom && socket.chance <= 0.0) continue;
                     }
