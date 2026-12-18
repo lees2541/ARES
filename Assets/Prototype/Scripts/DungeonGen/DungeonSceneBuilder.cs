@@ -33,6 +33,7 @@ namespace DungeonProto.DungeonGen
             float ceilingDrop = source.settings != null ? source.settings.CeilingDrop + source.settings.floorThickness : 0.4f;
             MaterialPropertyBlock block = tintFloors ? new MaterialPropertyBlock() : null;
             bool startFound = false;
+            TileStaticCombiner.ClearCache();
 
             for (int i = 0; i < result.tiles.Count; i++)
             {
@@ -68,6 +69,9 @@ namespace DungeonProto.DungeonGen
                 }
                 for (int s = 0; s < sockets.Length; s++)
                     if (!handled[s]) FinishSocket(sockets[s], false, false, ceilingDrop);
+
+                // 소켓의 상태를 정한 뒤에 조각 안의 움직이지 않는 장식을 재질별로 합친다 (시험 중, TileStaticCombiner)
+                TileStaticCombiner.Combine(tile, prefab.name);
 
                 if (tintFloors && placed.zoneId >= 0 && placed.zoneId < source.zones.Count)
                     TintFloors(instance, source.zones[placed.zoneId].color, block);
