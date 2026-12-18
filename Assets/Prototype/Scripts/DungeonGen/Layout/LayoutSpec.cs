@@ -15,7 +15,7 @@ namespace DungeonProto.DungeonGen.Layout
     public enum LayoutLevelRule { Any, TopOnly, BottomOnly }
 
     /// <summary>소켓이 쓰일 수 있는 곳의 제한. 값의 순서는 <c>SocketUse</c> 와 같다.</summary>
-    public enum LayoutSocketUse { Any, NotOnMainPath, LoopOnly }
+    public enum LayoutSocketUse { Any, NotOnMainPath, LoopOnly, EntryOnly }
 
     /// <summary>구역이 놓이는 층. 값의 순서는 <c>ZoneLevelPlacement</c> 와 같다.</summary>
     public enum LayoutZoneLevels
@@ -197,6 +197,10 @@ namespace DungeonProto.DungeonGen.Layout
         /// <summary>한두 칸 차이로 이어지지 못한 두 소켓을 짧은 통로로 잇는다 (이음 통로).</summary>
         public bool useBridges = true;
         public int maxBridgeCells = 2;
+        /// <summary>배치가 끝난 뒤, 아직 열리지 않은 "들어오기만" 소켓을 같은 층의 다른 열린 소켓까지 이음 통로로 이을 확률 (소켓마다). 0이면 하지 않는다.</summary>
+        public double entryLinkChance = 0.0;
+        /// <summary>위의 이어 주기에 쓰는 이음 통로의 최대 길이(칸).</summary>
+        public int entryLinkCells = 4;
         /// <summary>맵 크기 한계. 시작 조각에서 이 칸 수보다 멀리 놓지 않는다.</summary>
         public int maxExtentCells = 40;
         /// <summary>문제가 없는 배치가 나올 때까지 다시 해 보는 횟수.</summary>

@@ -15,6 +15,11 @@ namespace DungeonProto.DungeonGen
         NotOnMainPath,
         /// <summary>고리를 잇는 데만 쓴다.</summary>
         LoopOnly,
+        /// <summary>
+        /// 들어오기만 한다: 이 소켓에서 새 조각을 뻗지 않는다. 이 조각이 가지에 놓일 때 붙는 자리로 쓰이거나, 이미 놓인 소켓과 이어지기만 한다.
+        /// 바닥에서 올라갈 수 없는 자리(천장 점검 통로 등)의 소켓에 쓴다. 같은 쓰임의 소켓끼리는 잇지 않는다.
+        /// </summary>
+        EntryOnly,
     }
 
     /// <summary>
