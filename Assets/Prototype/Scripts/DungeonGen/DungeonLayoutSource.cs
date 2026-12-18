@@ -42,6 +42,8 @@ namespace DungeonProto.DungeonGen
             spec.loopChance = Mathf.Clamp01(dungeon.loopChance);
             spec.useBridges = dungeon.useBridges;
             spec.maxBridgeCells = Mathf.Max(0, dungeon.maxBridgeCells);
+            spec.entryLinkChance = Mathf.Clamp01(dungeon.entryLinkChance);
+            spec.entryLinkCells = Mathf.Max(0, dungeon.entryLinkCells);
             spec.maxExtentCells = Mathf.Max(4, dungeon.maxExtentCells);
             spec.maxAttempts = Mathf.Max(1, dungeon.maxAttempts);
             spec.useBaseLevelChange = dungeon.useBaseLevelChange;

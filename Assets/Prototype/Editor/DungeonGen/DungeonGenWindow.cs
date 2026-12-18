@@ -2137,6 +2137,13 @@ namespace DungeonProto.DungeonGen.EditorTools
                     {
                         SerializedProperty cells = dungeonSO.FindProperty("maxBridgeCells");
                         cells.intValue = Mathf.Clamp(EditorGUILayout.DelayedIntField(new GUIContent("이음 통로 최대 길이 (칸)", "이음 통로 하나가 차지할 수 있는 칸 수입니다 (1~6)."), cells.intValue), 1, 6);
+                        SerializedProperty entryChance = dungeonSO.FindProperty("entryLinkChance");
+                        EditorGUILayout.Slider(entryChance, 0f, 1f, new GUIContent("\"들어오기만\" 소켓 이어 주기", "배치가 끝난 뒤, 아직 열리지 않은 \"들어오기만\" 소켓을 같은 층의 다른 열린 소켓까지 이음 통로로 이을 확률입니다 (소켓마다). 0이면 하지 않습니다."));
+                        using (new EditorGUI.DisabledScope(entryChance.floatValue <= 0f))
+                        {
+                            SerializedProperty entryCells = dungeonSO.FindProperty("entryLinkCells");
+                            entryCells.intValue = Mathf.Clamp(EditorGUILayout.DelayedIntField(new GUIContent("이어 주기 최대 길이 (칸)", "\"들어오기만\" 소켓을 이어 줄 때 깔 수 있는 이음 통로의 칸 수입니다 (1~8)."), entryCells.intValue), 1, 8);
+                        }
                     }
                     EditorGUILayout.Space(2f);
                 }
@@ -3300,7 +3307,7 @@ namespace DungeonProto.DungeonGen.EditorTools
                     Bold(false);
                     if (required != socket.required) SetSocket(tile, "필수 연결", (t, so) => so.required = required);
                     Bold(socket.use != SocketUse.Any);
-                    int use = EditorGUILayout.Popup(new GUIContent("쓰임 제한", "이 소켓이 쓰일 수 있는 곳입니다."), (int)socket.use, DungeonGenLabels.SocketUseNames);
+                    int use = EditorGUILayout.Popup(new GUIContent("쓰임 제한", "이 소켓이 쓰일 수 있는 곳입니다.\n들어오기만: 이 소켓에서 새 조각을 뻗지 않습니다. 이 조각이 가지에 놓일 때 붙는 자리로 쓰이거나, 이미 놓인 소켓과 이어지기만 합니다. 바닥에서 올라갈 수 없는 자리(천장 점검 통로 등)에 씁니다."), (int)socket.use, DungeonGenLabels.SocketUseNames);
                     Bold(false);
                     if (use != (int)socket.use) SetSocket(tile, "소켓의 쓰임 제한", (t, so) => so.use = (SocketUse)use);
                 }

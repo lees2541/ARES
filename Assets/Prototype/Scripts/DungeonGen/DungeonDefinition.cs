@@ -70,6 +70,10 @@ namespace DungeonProto.DungeonGen
         public bool useBridges = true;
         [Tooltip("이음 통로의 최대 길이(칸)")]
         public int maxBridgeCells = 2;
+        [Tooltip("배치가 끝난 뒤, 아직 열리지 않은 \"들어오기만\" 소켓을 같은 층의 다른 열린 소켓까지 이음 통로로 이을 확률 (소켓마다). 0이면 하지 않는다.")]
+        [Range(0f, 1f)] public float entryLinkChance = 0f;
+        [Tooltip("위의 이어 주기에 쓰는 이음 통로의 최대 길이(칸)")]
+        public int entryLinkCells = 4;
 
         [Header("크기 한계")]
         [Tooltip("시작 조각에서 이 칸 수보다 멀리 놓지 않는다.")]

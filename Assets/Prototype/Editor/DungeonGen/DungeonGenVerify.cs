@@ -2480,6 +2480,7 @@ namespace DungeonProto.DungeonGen.EditorTools
             TileCounts();
             TileDistanceAndRepeat();
             SocketProps();
+            EntryOnlySockets();
             SocketTypeLinks();
             DualSockets();
             ZoneDistanceApartOrder();
@@ -2788,6 +2789,55 @@ namespace DungeonProto.DungeonGen.EditorTools
             var d = B.Basic(out _, out _, out _);
             foreach (string name in new[] { "B_Room2x2", "B_Room3x3", "B_Room2x3" }) Find(d, name).tags.Add("넓음");
             return d;
+        }
+
+        // ---- 쓰임 "들어오기만"
+        static void EntryOnlySockets()
+        {
+            DungeonSpec Make(double linkChance)
+            {
+                var d = B.Basic(out _, out _, out _);
+                foreach (string name in new[] { "B_Room2x3", "B_Room1x2" })
+                    foreach (var s in Find(d, name).sockets.Where(s => s.dx != 0)) s.use = LayoutSocketUse.EntryOnly;
+                d.entryLinkChance = linkChance; d.entryLinkCells = 4;
+                return d;
+            }
+            int Linked(Stat stat, out bool grewFrom, out bool onMain)
+            {
+                int linked = 0; grewFrom = false; onMain = false;
+                foreach (var r in stat.results)
+                    foreach (var c in r.connections)
+                    {
+                        var a = r.tiles[c.tileA]; var b = r.tiles[c.tileB];
+                        bool ea = a.spec.sockets[c.socketA].use == LayoutSocketUse.EntryOnly, eb = b.spec.sockets[c.socketB].use == LayoutSocketUse.EntryOnly;
+                        if (!ea && !eb) continue;
+                        linked++;
+                        if (c.loop) continue;
+                        // 고리가 아닌 연결에서는 나중에 놓인 조각이 붙은 쪽이다. 먼저 놓인 조각의 "들어오기만" 소켓이면 거기서 뻗은 것이다
+                        if ((ea && a.index < b.index) || (eb && b.index < a.index)) grewFrom = true;
+                        bool main = (a.role == TileRole.Start || a.role == TileRole.MainPath) && (b.role == TileRole.Start || b.role == TileRole.MainPath);
+                        if (main) onMain = true;
+                    }
+                return linked;
+            }
+            var off = Report("들어오기만(이어 주기 없음)", Make(0));
+            var on = Report("들어오기만(이어 주기 1.0)", Make(1));
+            Check(off.ok == off.n && on.ok == on.n, "들어오기만: 모든 시드가 규칙을 지킨다");
+            int linkedOff = Linked(off, out bool grewOff, out bool mainOff), linkedOn = Linked(on, out bool grewOn, out bool mainOn);
+            Check(!grewOff && !grewOn, "들어오기만: 그 소켓에서 새 조각이 뻗지 않았다");
+            Check(!mainOff && !mainOn, "들어오기만: 주 경로를 잇는 데 쓰이지 않았다");
+            Check(linkedOff > 0, "들어오기만: 붙는 자리나 고리로는 쓰인다");
+            Check(linkedOn >= linkedOff, "들어오기만: 이어 주기를 켜면 이어진 수가 줄지 않는다");
+            Note($"   들어오기만 소켓이 이어진 수: {linkedOff} (이어 주기 없음) / {linkedOn} (이어 주기 1.0)");
+            // 이 쓰임을 쓰지 않는 던전은 이어 주기를 켜도 배치가 같다
+            var plain = Report("들어오기만을 쓰지 않는 던전", B.Basic(out _, out _, out _));
+            var plainOn = B.Basic(out _, out _, out _);
+            plainOn.entryLinkChance = 1; plainOn.entryLinkCells = 4;
+            var plainLinked = Report("들어오기만을 쓰지 않는 던전(이어 주기 1.0)", plainOn);
+            bool same = plain.results.Count == plainLinked.results.Count;
+            for (int i = 0; same && i < plain.results.Count; i++)
+                if (Fingerprint(plain.results[i]) != Fingerprint(plainLinked.results[i])) same = false;
+            Check(same, "들어오기만: 이 쓰임이 없는 던전은 이어 주기를 켜도 같은 시드의 배치가 그대로다");
         }
 
         // ---- 2-5
