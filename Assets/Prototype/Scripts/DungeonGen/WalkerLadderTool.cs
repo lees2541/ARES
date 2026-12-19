@@ -49,6 +49,9 @@ namespace DungeonProto.DungeonGen
         Vector3 previewBase, previewForward, previewLanding;
         string previewNote = "";
         GUIStyle hudStyle;
+        // 물리 질의 버퍼 (매 프레임 할당하지 않는다)
+        readonly RaycastHit[] hitBuffer = new RaycastHit[32];
+        readonly Collider[] overlapBuffer = new Collider[8];
 
         void Awake()
         {
@@ -117,7 +120,7 @@ namespace DungeonProto.DungeonGen
 
             previewOnGround = false; previewValid = false; previewNote = "";
             Vector3 probe; Vector3 forward = flatForward;
-            if (Physics.Raycast(head.position, head.forward, out RaycastHit hit, aimDistance, ~0, QueryTriggerInteraction.Ignore))
+            if (Cast(head.position, head.forward, aimDistance, out RaycastHit hit))
             {
                 if (hit.normal.y > 0.6f) { previewBase = hit.point; previewOnGround = true; probe = hit.point; }
                 else
@@ -143,11 +146,37 @@ namespace DungeonProto.DungeonGen
             GhostMaterial().color = previewValid ? new Color(0.2f, 1f, 0.4f, 0.45f) : new Color(1f, 0.25f, 0.2f, 0.4f);
         }
 
-        static bool DropToGround(Vector3 from, out Vector3 ground)
+        bool DropToGround(Vector3 from, out Vector3 ground)
         {
-            if (Physics.Raycast(from + Vector3.up * 0.05f, Vector3.down, out RaycastHit hit, 40f, ~0, QueryTriggerInteraction.Ignore) && hit.normal.y > 0.6f)
+            if (Cast(from + Vector3.up * 0.05f, Vector3.down, 40f, out RaycastHit hit) && hit.normal.y > 0.6f)
             { ground = hit.point; return true; }
             ground = from; return false;
+        }
+
+        /// <summary>
+        /// 자기 몸(CharacterController)을 빼고 가장 가까운 충돌체를 찾는다.
+        /// 눈이 몸의 캡슐 안에 있어서 그냥 쏘면 자기 몸에 닿고, 미리보기 밑이 눈높이에 생긴다 (2026-12-19 Play 확인에서 발견).
+        /// </summary>
+        bool Cast(Vector3 from, Vector3 direction, float distance, out RaycastHit nearest)
+        {
+            int count = Physics.RaycastNonAlloc(from, direction, hitBuffer, distance, ~0, QueryTriggerInteraction.Ignore);
+            nearest = default;
+            bool found = false;
+            for (int i = 0; i < count; i++)
+            {
+                if (hitBuffer[i].collider == controller) continue;
+                if (!found || hitBuffer[i].distance < nearest.distance) { nearest = hitBuffer[i]; found = true; }
+            }
+            return found;
+        }
+
+        /// <summary>캡슐 자리에 자기 몸 말고 다른 충돌체가 있는지.</summary>
+        bool Blocked(Vector3 bottom, Vector3 top, float radius)
+        {
+            int count = Physics.OverlapCapsuleNonAlloc(bottom, top, radius, overlapBuffer, ~0, QueryTriggerInteraction.Ignore);
+            for (int i = 0; i < count; i++)
+                if (overlapBuffer[i] != controller) return true;
+            return false;
         }
 
         /// <summary>
@@ -164,21 +193,21 @@ namespace DungeonProto.DungeonGen
             {
                 // 높이가 맞는 바닥
                 Vector3 from = new Vector3(basePoint.x, topY + 1.2f, basePoint.z) + forward * d;
-                if (Physics.Raycast(from, Vector3.down, out RaycastHit hit, 1.2f + fitTolerance + 0.05f, ~0, QueryTriggerInteraction.Ignore)
+                if (Cast(from, Vector3.down, 1.2f + fitTolerance + 0.05f, out RaycastHit hit)
                     && hit.normal.y > 0.6f && Mathf.Abs(hit.point.y - topY) <= fitTolerance && hit.point.y > basePoint.y + 0.5f)
                 {
-                    bool free = !Physics.CheckCapsule(hit.point + Vector3.up * 0.45f, hit.point + Vector3.up * 1.4f, 0.33f, ~0, QueryTriggerInteraction.Ignore);
+                    bool free = !Blocked(hit.point + Vector3.up * 0.45f, hit.point + Vector3.up * 1.4f, 0.33f);
                     if (!found || (free && !foundFree)) { landing = hit.point; found = true; foundFree = free; }
                     if (foundFree) break;
                 }
                 if (found) continue;
                 // 안 맞을 때 알려 줄 높이 차이: 위에서 길게 내려 쏘아 처음 닿는 바닥
                 Vector3 high = new Vector3(basePoint.x, basePoint.y + maxHeight + 2f, basePoint.z) + forward * d;
-                RaycastHit[] hits = Physics.RaycastAll(high, Vector3.down, maxHeight + 1.5f, ~0, QueryTriggerInteraction.Ignore);
-                for (int i = 0; i < hits.Length; i++)
+                int count = Physics.RaycastNonAlloc(high, Vector3.down, hitBuffer, maxHeight + 1.5f, ~0, QueryTriggerInteraction.Ignore);
+                for (int i = 0; i < count; i++)
                 {
-                    if (hits[i].normal.y <= 0.6f || hits[i].point.y < basePoint.y + 0.5f) continue;
-                    float g = hits[i].point.y - topY;
+                    if (hitBuffer[i].collider == controller || hitBuffer[i].normal.y <= 0.6f || hitBuffer[i].point.y < basePoint.y + 0.5f) continue;
+                    float g = hitBuffer[i].point.y - topY;
                     if (Mathf.Abs(g) < Mathf.Abs(bestGap)) bestGap = g;
                 }
             }
