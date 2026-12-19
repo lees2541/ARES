@@ -6,7 +6,7 @@ namespace DungeonProto.DungeonGen
     /// <summary>
     /// 생성한 던전을 Play 에서 걸어 보는 확인용 1인칭 이동. 게임의 플레이어가 아니다 (게임 규칙, 네트워크 없음).
     /// WASD 이동, 마우스로 둘러보기, Shift 달리기, Space 점프, F 손전등, Esc 마우스 풀기 (화면을 누르면 다시 잡는다).
-    /// L 사다리 설치 (확인용, <see cref="WalkerLadderTool"/>).
+    /// 숫자 키·휠로 아이템 슬롯을 고르고 E 로 쓴다 (확인용, <see cref="WalkerItemBar"/>).
     /// </summary>
     [RequireComponent(typeof(CharacterController))]
     public class DungeonWalker : MonoBehaviour
@@ -47,7 +47,9 @@ namespace DungeonProto.DungeonGen
             walker.BuildHead(addListener);
             walker.respawnPosition = go.transform.position;
             walker.respawnYaw = yaw;
-            go.AddComponent<WalkerLadderTool>(); // 확인용 사다리 설치 (L 키)
+            // 확인용 아이템: 붙인 순서대로 슬롯에 들어간다 (숫자 키·휠로 고르고 E 로 쓴다)
+            go.AddComponent<WalkerLadderTool>();
+            go.AddComponent<WalkerItemBar>();
             return walker;
         }
 

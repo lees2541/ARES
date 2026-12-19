@@ -5,15 +5,15 @@ using UnityEngine.InputSystem;
 namespace DungeonProto.DungeonGen
 {
     /// <summary>
-    /// Play 에서 사다리를 놓아 보는 확인용 도구 (PM 요청 2026-12-19). 게임의 사다리 아이템이 아니다 (게임 규칙, 네트워크, 저장 없음).
-    /// L: 설치 미리보기를 켜고 끈다. 미리보기에서는 보는 곳에 반투명 사다리가 보인다.
-    /// 마우스 휠, 위·아래 화살표: 사다리 높이 조절 (0.5 m 씩, Shift 를 누르면 0.1 m 씩).
-    /// 사다리 꼭대기 높이가 그 앞의 올라설 바닥과 맞으면 초록색이 되고, 마우스 왼쪽 버튼으로 설치한다. 오른쪽 버튼이나 L 로 그만둔다.
+    /// Play 에서 사다리를 놓아 보는 확인용 아이템 (PM 요청 2026-12-19). 게임의 사다리 아이템이 아니다 (게임 규칙, 네트워크, 저장 없음).
+    /// 아이템 슬롯(<see cref="WalkerItemBar"/>)에서 고른 뒤 E: 보는 곳에 반투명 사다리(미리보기)가 나온다.
+    /// 미리보기에서 마우스 휠, 위·아래 화살표: 사다리 높이 조절 (0.5 m 씩, Shift 를 누르면 0.1 m 씩).
+    /// 사다리 꼭대기 높이가 그 앞의 올라설 바닥과 맞으면 초록색이 되고, E 를 한 번 더 누르면(또는 왼쪽 버튼) 설치한다. 오른쪽 버튼이나 다른 슬롯을 고르면 그만둔다.
     /// 놓인 사다리 앞에서 W 로 붙어 오르고(W 위, S 아래, Space 뛰어내리기), 꼭대기에 닿으면 위 바닥으로 올라선다.
-    /// 위에서는 사다리 꼭대기 가까이에서 E 를 누르면 사다리에 붙어 내려갈 수 있다. Delete: 마지막에 놓은 사다리를 치운다.
+    /// 위에서는 사다리 꼭대기 가까이에서 E 를 누르면 사다리에 붙어 내려갈 수 있다 (어느 슬롯이든). Delete: 마지막에 놓은 사다리를 치운다.
     /// </summary>
     [RequireComponent(typeof(DungeonWalker))]
-    public class WalkerLadderTool : MonoBehaviour
+    public class WalkerLadderTool : WalkerItem
     {
         public float minHeight = 1f;
         public float maxHeight = 16f;
@@ -48,10 +48,48 @@ namespace DungeonProto.DungeonGen
         bool previewValid, previewOnGround;
         Vector3 previewBase, previewForward, previewLanding;
         string previewNote = "";
-        GUIStyle hudStyle;
         // 물리 질의 버퍼 (매 프레임 할당하지 않는다)
         readonly RaycastHit[] hitBuffer = new RaycastHit[32];
         readonly Collider[] overlapBuffer = new Collider[8];
+
+        public override string Label => "사다리";
+        public override bool HoldsScroll => previewing;
+
+        public override void Use()
+        {
+            if (climbing != null) return;
+            if (!previewing) SetPreview(true);
+            else if (previewValid) { Place(); SetPreview(false); }
+        }
+
+        protected override void OnDeselected() { if (previewing) SetPreview(false); }
+
+        /// <summary>위에서: 놓인 사다리의 꼭대기 가까이에서 E 를 누르면 그 사다리를 탄다. 미리보기 중에는 하지 않는다.</summary>
+        public override bool TryInteract()
+        {
+            if (previewing || climbing != null) return false;
+            Vector3 feet = transform.position;
+            for (int i = 0; i < ladders.Count; i++)
+            {
+                Ladder ladder = ladders[i];
+                if (Mathf.Abs(feet.y - ladder.landing.y) < 0.8f
+                    && Vector3.Distance(new Vector3(feet.x, 0f, feet.z), new Vector3(ladder.landing.x, 0f, ladder.landing.z)) < 1.8f)
+                { Attach(ladder, ladder.Top.y - 1.0f); return true; }
+            }
+            return false;
+        }
+
+        public override string Hint
+        {
+            get
+            {
+                if (climbing != null) return "사다리: W 위, S 아래, Space 뛰어내리기";
+                if (previewing)
+                    return "사다리 " + height.ToString("0.0") + " m   " + (previewValid ? "<color=#66ff88>설치할 수 있습니다 (E)</color>" : "<color=#ff7766>" + previewNote + "</color>")
+                        + "\n휠·화살표: 높이 (Shift 0.1 m)   오른쪽 버튼: 그만두기";
+                return "E: 사다리 놓을 자리 보기" + (ladders.Count > 0 ? "   위에서 E: 사다리 타기   Delete: 마지막 사다리 치우기 (" + ladders.Count + ")" : "");
+            }
+        }
 
         void Awake()
         {
@@ -74,7 +112,6 @@ namespace DungeonProto.DungeonGen
             Mouse mouse = Mouse.current;
             if (keyboard == null || walker == null || walker.Head == null) return;
 
-            if (keyboard.lKey.wasPressedThisFrame) SetPreview(!previewing);
             if (keyboard.deleteKey.wasPressedThisFrame && ladders.Count > 0) RemoveLast();
 
             if (previewing)
@@ -303,10 +340,6 @@ namespace DungeonProto.DungeonGen
                     Vector3 flat = new Vector3(feet.x - ladder.basePoint.x, 0f, feet.z - ladder.basePoint.z);
                     bool inHeight = feet.y > ladder.basePoint.y - 0.3f && feet.y < ladder.Top.y - 0.3f;
                     if (inHeight && flat.magnitude < 0.9f && keyboard.wKey.isPressed && Vector3.Dot(transform.forward, ladder.forward) > 0.3f) { Attach(ladder, feet.y); return; }
-                    // 위에서: 꼭대기 가까이에서 E
-                    if (keyboard.eKey.wasPressedThisFrame && Mathf.Abs(feet.y - ladder.landing.y) < 0.8f
-                        && Vector3.Distance(new Vector3(feet.x, 0f, feet.z), new Vector3(ladder.landing.x, 0f, ladder.landing.z)) < 1.8f)
-                    { Attach(ladder, ladder.Top.y - 1.0f); return; }
                 }
                 return;
             }
@@ -347,20 +380,6 @@ namespace DungeonProto.DungeonGen
             controller.enabled = false;
             transform.position = position;
             controller.enabled = true;
-        }
-
-        void OnGUI()
-        {
-            if (hudStyle == null) hudStyle = new GUIStyle(GUI.skin.label) { fontSize = 15, richText = true };
-            string text;
-            if (climbing != null) text = "사다리: W 위, S 아래, Space 뛰어내리기";
-            else if (previewing)
-                text = "사다리 " + height.ToString("0.0") + " m   " + (previewValid ? "<color=#66ff88>설치할 수 있습니다 (왼쪽 버튼)</color>" : "<color=#ff7766>" + previewNote + "</color>")
-                    + "\n휠·화살표: 높이 (Shift 0.1 m)   오른쪽 버튼·L: 그만두기";
-            else text = "L: 사다리 설치" + (ladders.Count > 0 ? "   E: 위에서 사다리 타기   Delete: 마지막 사다리 치우기 (" + ladders.Count + ")" : "");
-            var rect = new Rect(16f, Screen.height - 64f, 620f, 48f);
-            GUI.Box(new Rect(rect.x - 8f, rect.y - 4f, rect.width + 16f, rect.height + 8f), GUIContent.none);
-            GUI.Label(rect, text, hudStyle);
         }
     }
 }
