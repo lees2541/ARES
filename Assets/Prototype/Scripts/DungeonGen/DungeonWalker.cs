@@ -6,6 +6,7 @@ namespace DungeonProto.DungeonGen
     /// <summary>
     /// 생성한 던전을 Play 에서 걸어 보는 확인용 1인칭 이동. 게임의 플레이어가 아니다 (게임 규칙, 네트워크 없음).
     /// WASD 이동, 마우스로 둘러보기, Shift 달리기, Space 점프, F 손전등, Esc 마우스 풀기 (화면을 누르면 다시 잡는다).
+    /// L 사다리 설치 (확인용, <see cref="WalkerLadderTool"/>).
     /// </summary>
     [RequireComponent(typeof(CharacterController))]
     public class DungeonWalker : MonoBehaviour
@@ -25,6 +26,12 @@ namespace DungeonProto.DungeonGen
         Vector3 respawnPosition;
         float respawnYaw;
 
+        /// <summary>참이면 이 컴포넌트가 걷기와 중력을 멈춘다 (둘러보기는 그대로). 사다리를 오르는 동안 <see cref="WalkerLadderTool"/> 이 켠다.</summary>
+        [System.NonSerialized] public bool movementSuspended;
+        /// <summary>눈(카메라)의 Transform.</summary>
+        public Transform Head => head;
+        public CharacterController Controller => controller;
+
         /// <summary>걸어 다닐 사람을 만든다. 씬에 소리를 듣는 것이 이미 있으면 addListener 를 끈다.</summary>
         public static DungeonWalker Spawn(Vector3 position, float yaw, bool addListener)
         {
@@ -40,6 +47,7 @@ namespace DungeonProto.DungeonGen
             walker.BuildHead(addListener);
             walker.respawnPosition = go.transform.position;
             walker.respawnYaw = yaw;
+            go.AddComponent<WalkerLadderTool>(); // 확인용 사다리 설치 (L 키)
             return walker;
         }
 
@@ -105,6 +113,14 @@ namespace DungeonProto.DungeonGen
                 transform.Rotate(0f, delta.x * lookSensitivity, 0f);
                 pitch = Mathf.Clamp(pitch - delta.y * lookSensitivity, -88f, 88f);
                 head.localRotation = Quaternion.Euler(pitch, 0f, 0f);
+            }
+
+            if (movementSuspended)
+            {
+                // 사다리를 오르는 동안: 이동과 중력은 WalkerLadderTool 이 맡는다
+                verticalSpeed = 0f;
+                if (keyboard != null && keyboard.fKey.wasPressedThisFrame && flashlight != null) flashlight.enabled = !flashlight.enabled;
+                return;
             }
 
             float x = 0f, z = 0f;
